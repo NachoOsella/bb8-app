@@ -299,7 +299,7 @@ If this is not met after a bounded period (for example, 4 weeks of work in Phase
 | Sparse information | Spread grows between collisions | Wall following with segments (§5.3), low speed, re-anchor at home, exit criterion (§12) |
 | Particle depletion | All particles are identical and wrong | Resample only when N_eff is low; *roughening*; N = 150 |
 | Symmetric ambiguity | Jumps between two hypotheses | Report low confidence; fixed home |
-| False collisions (head, rugs) | Ghost obstacles | `Dead` time, likelihood with ε_b, suppress during animations, classifier (ideas for later) |
+| False collisions (head, rugs) | Ghost obstacles | `Dead` time, likelihood with ε_b, suppress during animations; tactile detector is a later idea, not Phase 9 (doc 13) |
 | Pushing objects | Object moves | Clamp L to ±4; gradual forgetting |
 | Systematic slip | Biased scale | `scale` in particle state |
 | Wrong yaw sign | Mirrored map | Verify `YAW_SIGN` in Phase 2 (Q15) |

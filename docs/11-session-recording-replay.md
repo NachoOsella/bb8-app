@@ -22,6 +22,8 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
  "config":{"streaming":{"N":40,"M":1,"mask":"0x0001E000","mask2":"0x0D800000"},
            "collision":{"meth":1,"xt":90,"xspd":130,"yt":90,"yspd":130,"dead":30},
            "brainParams":{"…":"…"}},
+ "ml":{"mapCompleter":{"modelId":null,"modelVersion":null,"weightsSha256":null},
+       "exploration":{"policy":"classic","modelId":null,"modelVersion":null,"weightsSha256":null}},
  "seed":12345}
 ```
 
@@ -41,6 +43,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `mark` | `label` (user's manual marks, e.g. "hit the chair") | UI |
 | `reanchor` | `source` (`button`/`returnHome`) | UI / runtime |
 | `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation) | runtime |
+| `ml` | `modelId`, `modelVersion`, `weightsSha256`, `featureVersion`, `actionSetVersion`, selected `policy`/`action` | brain / runtime (Phase 9) |
 | `footer` | `reason` (`user`, `disconnect`, `error`) | runtime |
 
 **Rule:** `rx` and `tx` are the source of truth. `sample` and `collision` are conveniences: they can always be regenerated from `rx` using the current `protocol/`. If the parser changes, replay uses `rx`.
@@ -143,3 +146,11 @@ Replaces the web UI (ADR-015). A static page, with no framework or heavy depende
 - **Controls:** play/pause, timeline, speed, toggleable layers, zoom and pan, click a cell to view its L.
 - **No logic of its own:** it only draws what replay or simulator produced. If the viewer needs data, add it to `frames.ndjson`; do not recalculate it in the viewer.
 - It can be bundled by `esbuild` into one file if reusing types from `app/src/recorder/schema.ts` is useful.
+
+## 5. Synthetic ML datasets and evaluation (Phase 9)
+
+- Generate 9A training pairs offline under `tools/ml/map-completion/` using the TypeScript simulator (`app/src/sim/`) and project SLAM: sparse/noisy map crops plus simulator ground-truth occupancy crops. Training data is synthetic only. Split by room geometry/layout before generating train, validation, and held-out test episodes; do not leak the same base layout across splits. Exact shapes, channels, and labels are in doc 18.
+- Store dataset manifests with schema/feature versions, room-layout ID, simulator/SLAM revisions, noise parameters, split, and deterministic seed. Keep large generated datasets out of the app package and do not check them into recordings or the default regression fixture set.
+- Use simulator `truth.json` and `npm run check:sim` to evaluate 9A precision, recall, and invented-wall false positives, and 9B wall coverage per minute/collision and ATE against Classic `Explore`. Use the full SLAM (N = 150) for final policy evaluation; lower particle counts are only for PPO training rollouts.
+- Record model ID/version/hash and policy in the session header and `ml` lines so replays identify the exact inference artifact and decisions. Replay recorded real sessions for regression and compare alternating Classic/RL runs; real sessions are evaluation only for the 9A model, not training data. Ground-truth comparison in a real room requires a manually surveyed reference map (doc 18).
+- A model that does not beat its classical alternative on held-out simulation and real-session evaluation remains disabled. See the quantitative gates in doc 18.

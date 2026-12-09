@@ -31,9 +31,10 @@ An Android app that gives a Sphero BB-8 a second life after its official app bec
 | 15 | [Open questions and risks](docs/15-open-questions-risks.md) | What still needs verification |
 | 16 | [References](docs/16-references.md) | Sources and further reading |
 | 17 | [Glossary](docs/17-glossary.md) | Terms used in the documentation |
+| 18 | [ML for map completion and exploration](docs/18-ml-map-exploration.md) | Offline supervised map completion, Active SLAM policy, model format, and evaluation gates |
 
 ## Stack (summary)
 
-React Native + Expo (development build) · TypeScript · native BLE library (to be chosen in Phase 0) · Skia for the map (from Phase 4; package depends on Vulkan) · `react-native-audio-api` for sound synthesis (Phase 8) · Jest for a small number of critical tests · HTML viewer for debugging on Linux. Android only.
+React Native + Expo (development build) · TypeScript · native BLE library (to be chosen in Phase 0) · Skia for the map (from Phase 4; package depends on Vulkan) · `react-native-audio-api` for sound synthesis (Phase 8) · Jest for a small number of critical tests · HTML viewer for debugging on Linux · optional Phase 9 ML: offline Python/PyTorch training in `tools/ml/`, pure-TypeScript inference in the app. Android only.
 
-> **Revision 2 (2026-12-09):** the plan was updated after an external review (SLAM, protocol, roadmap). Summary in the journal: [`.agent/journal/2026-12-09-external-review.md`](.agent/journal/2026-12-09-external-review.md).
+> **Revision 3 (2026-12-09):** adds gated Phase 9 under ADR-019. Revision 2 followed the external review of SLAM, protocol, and roadmap. See the current session report in [`.agent/journal/2026-12-09-phase9-ml-design.md`](.agent/journal/2026-12-09-phase9-ml-design.md).

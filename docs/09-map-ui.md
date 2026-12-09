@@ -8,7 +8,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 |---|---|---|
 | **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
 | **Drive** | Joystick, color selector, Stop (1A); back light, "Calibrate heading" button (*aim* flow), battery, max speed, Patrol (1B–2) | 1–2 |
-| **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence | 4–6 |
+| **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
 | **Sessions** | Recording list, duration, size, share/export, delete | 2 |
 | **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
 | **Expression** | Test sounds and gestures; volume; current mood | 8 |
@@ -27,13 +27,22 @@ type UiSnapshot = {
   pose?: { x: number; y: number; theta: number };
   confidence?: number;
   map?: {
-    sourceParticleId: number;  // which particle this map comes from
+    sourceParticleId: number;  // which particle this confirmed map comes from
     fullRefresh: boolean;      // true if the particle changed: replace EVERYTHING cached
     res: number;
     chunks: Array<{ key: ChunkKey; revision: number; data: Int8Array }>;
       // copies (not views of the live grid) of chunks with a revision newer than the last sent;
       // on fullRefresh, all active chunks (~12 KB in a 5 × 5 m room)
   };
+  predictedMap?: {
+    modelId: string;
+    modelVersion: string;
+    weightsSha256: string;
+    fullRefresh: boolean;
+    chunks: Array<{ key: ChunkKey; revision: number; data: Float32Array }>;
+      // separate predicted occupancy probabilities; never merged into confirmed map
+  };
+  explorationPolicy?: 'classic' | 'rl';
   particles?: Float32Array;    // x, y, w interleaved (subsampled to ≤ 100)
   path?: Array<[number, number]>;
   plannedRoute?: Array<[number, number]>;
@@ -68,14 +77,15 @@ This makes cost proportional to what changes, not map size.
 ### Layers (bottom to top)
 
 1. Background grid (every 50 cm) and scale.
-2. Occupancy map.
-3. Frontiers (accent-colored points), toggleable.
-4. Traversed trajectory (polyline with decreasing opacity).
-5. Planned route (dotted line).
-6. Collisions: points; red = new obstacle, green = known obstacle.
-7. Particle cloud, toggleable and useful for understanding confidence.
-8. Robot: true-size circle + heading arrow; halo grows with `spread`.
-9. *Home* marker.
+2. Confirmed occupancy map.
+3. Predicted occupancy (Phase 9): translucent or dashed walls, visually distinct from confirmed cells and toggleable.
+4. Frontiers (accent-colored points), toggleable.
+5. Traversed trajectory (polyline with decreasing opacity).
+6. Planned route (dotted line).
+7. Collisions: points; red = new obstacle, green = known obstacle.
+8. Particle cloud, toggleable and useful for understanding confidence.
+9. Robot: true-size circle + heading arrow; halo grows with `spread`.
+10. *Home* marker.
 
 ### Interaction
 
@@ -84,6 +94,7 @@ This makes cost proportional to what changes, not map size.
 - **Tap = go to**: convert the screen point to map coordinates and send `intent: { kind: 'goTo', x, y }`. If the point is in an occupied or unknown cell, show a warning before sending.
 - Long-press a cell: show its `L` and probability (diagnostic mode).
 - **"I'm at home"** button: user confirms they placed the robot at home and SLAM re-anchors (doc 07 §5.5).
+- **Classic / RL switch (Phase 9):** Classic remains selected by default. Show RL as available only when a model passed the simulator and real-session gates in doc 18 and its manifest/hash is valid. Switching modes changes the exploration policy only; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or inference fails, fall back to Classic and report the reason.
 
 ### Map jumps
 

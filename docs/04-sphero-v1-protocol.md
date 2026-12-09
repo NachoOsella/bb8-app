@@ -20,22 +20,22 @@ All multibyte integers are **big-endian**. VERIFIED [S1, S6]
 
 ### 2.1 Discovery
 
-- The advertised name starts with **`BB-`** (for example, `BB-A1B2`). VERIFIED [S1: `ToyType('BB-8', 'BB-', 'BB', .06)`]
-- Filter scans by name prefix. Do not assume the service appears in the advertisement. UNVERIFIED
+- The advertised name starts with **`BB-`** (for example, `BB-A1B2`). VERIFIED [S1: `ToyType('BB-8', 'BB-', 'BB', .06)`; hardware probe on `BB-533B`, 2026-12-09]
+- Filter scans by name prefix. On `BB-533B` (2026-12-09), the advertisement also included the Robot Control service UUID (`22bb746f-2ba0-7554-2d6f-726568705327`), but filtering by the `BB-` name prefix remains the safest default across firmware/platforms. VERIFIED (on `BB-533B`)
 
 ### 2.2 Services and characteristics
 
-| Role | UUID | Operation | Status |
+| Role | UUID | Operation / GATT properties | Status |
 |---|---|---|---|
-| "BLE" service (radio control) | `22bb746f-2bb0-7554-2d6f-726568705327` | — | VERIFIED [S1, comment with values from APK] |
-| Anti-DOS | `22bb746f-2bbd-7554-2d6f-726568705327` | write | VERIFIED [S1] |
-| TX power | `22bb746f-2bb2-7554-2d6f-726568705327` | write | VERIFIED [S1] |
-| Wake | `22bb746f-2bbf-7554-2d6f-726568705327` | write | VERIFIED [S1] |
-| "Robot Control" service | `22bb746f-2ba0-7554-2d6f-726568705327` | — | VERIFIED [S1] |
-| Commands | `22bb746f-2ba1-7554-2d6f-726568705327` | write | VERIFIED [S1] |
-| Responses | `22bb746f-2ba6-7554-2d6f-726568705327` | notify | VERIFIED [S1] |
+| "BLE" service (radio control) | `22bb746f-2bb0-7554-2d6f-726568705327` | — | VERIFIED [S1, hardware probe `BB-533B`] |
+| Anti-DOS | `22bb746f-2bbd-7554-2d6f-726568705327` | `write`, `write-without-response` | VERIFIED [S1, hardware probe `BB-533B`] |
+| TX power | `22bb746f-2bb2-7554-2d6f-726568705327` | **`write` only** (with response) | VERIFIED [S1, hardware probe `BB-533B`] |
+| Wake | `22bb746f-2bbf-7554-2d6f-726568705327` | `read`, `write`, `write-without-response` | VERIFIED [S1, hardware probe `BB-533B`] |
+| "Robot Control" service | `22bb746f-2ba0-7554-2d6f-726568705327` | — | VERIFIED [S1, hardware probe `BB-533B`] |
+| Commands | `22bb746f-2ba1-7554-2d6f-726568705327` | `write`, `write-without-response` | VERIFIED [S1, hardware probe `BB-533B`] |
+| Responses | `22bb746f-2ba6-7554-2d6f-726568705327` | `notify` | VERIFIED [S1, hardware probe `BB-533B`] |
 
-UNVERIFIED: **GATT write type** (`WRITE` with response or `WRITE_NO_RESPONSE`) for each characteristic is not documented in the sources. On Android, using the wrong type causes writes to fail. **Phase 0.1:** inspect characteristic properties with a generic BLE app and complete this table.
+VERIFIED (Phase 0.1, 2026-12-09 on `BB-533B` over BlueZ/bleak): **TX power (`…2bb2…`) only supports `write` (with response)** — sending `WRITE_NO_RESPONSE` there will fail on Android. Handshake writes (`Anti-DOS`, `TX power`, `Wake`) and command writes (`…2ba1…`) all succeeded with `write` (with response). For high-rate `roll` packets (`SOP2 = FE`), `write-without-response` is also supported by `…2ba1…` (verify stability on Android in Phase 0/1).
 
 ### 2.3 Connection sequence VERIFIED [S1]
 
@@ -44,7 +44,7 @@ UNVERIFIED: **GATT write type** (`WRITE` with response or `WRITE_NO_RESPONSE`) f
 3. **TX power:** write `07` to `…2bb2…`.
 4. **Subscribe** to notifications on `…2ba6…`.
 5. **Wake:** write `01` to `…2bbf…`.
-6. **Wait ~300 ms** and send a `ping`; if no response within 1 s, retry once. UNVERIFIED (The wait is not in `spherov2`; other projects wait several hundred ms after wake. Measure in Phase 0.)
+6. **Wait ~300 ms** and send a `ping`; if no response within 1 s, retry once. On `BB-533B` (2026-12-09), a 350 ms wait before `ping` succeeded on the first try; right after `Wake`, the robot emitted 2 stray non-`FF` bytes (`75 3E`) on `…2ba6…` before the first `FF FF` response, confirming that `Collector` must discard leading bytes until `FF` (section 5). VERIFIED (on `BB-533B`; re-check on Android in Phase 0)
 7. Only then send other commands to `…2ba1…`.
 
 In `spherov2`, steps 2–4 happen when entering the robot context, and step 5 (`wake()`) follows immediately. Wait for each write to finish before starting the next.
@@ -152,11 +152,11 @@ Under ADR-016, the two `roll` packets in the table are sent with `SOP2 = FE` (`F
 | `02` | Get versions | — | 8 bytes |
 | `10` | Set Bluetooth name | ASCII name + `00` | empty |
 | `11` | Get Bluetooth info | — | name, address |
-| `20` | Get power state | — | `>2B3H`: record version (u8), state (u8: 1 charging, 2 OK, 3 low, 4 critical), voltage (u16, UNVERIFIED: probably hundredths of a volt), number of charges (u16), seconds since last charge (u16). Confirm units in Phase 2. |
+| `20` | Get power state | — | `>2B3H`: record version (u8), state (u8: 1 charging, 2 OK, 3 low, 4 critical), voltage (u16, hundredths of a volt — `BB-533B` returned `370` = ~3.70 V in critical state on 2026-12-09; confirm full-charge value in Phase 0/2), number of charges (u16), seconds since last charge (u16). |
 | `21` | Enable power notifications | `01`/`00` | empty |
 | `22` | Sleep | `wakeup u16`, `macro u8`, `orbBasicLine u16` (`spherov2`: `0,0,0` = sleep immediately) | — |
 | `25` | Set inactivity timeout | `u16` seconds | empty |
-| `26` | Get charger state | — | `00` not on charger, `01` charging, `02` unknown |
+| `26` | Get charger state | — | CONFLICT/UNVERIFIED: docs cite `00` not on charger, `01` charging, `02` unknown, but `BB-533B` returned `0x42` on 2026-12-09 (Q13). |
 
 Inactivity: **600 s** by default, **60 s** minimum. VERIFIED [S8: `sphero.js` comments]
 
@@ -175,7 +175,7 @@ Inactivity: **600 s** by default, **60 s** minimum. VERIFIED [S8: `sphero.js` co
 | `12` | **Configure collision detection** | see section 8 | CONFLICT: parameter order |
 | `13` | **Configure locator** | see section 7 | |
 | `16` | Get temperature | — | |
-| `20` | **Set main LED (RGB)** | `R G B` | D5: API 1.x documentation specifies a 4th `FLAG` byte (save as user color). `spherov2` sends 3 and works. Use 3; if it returns `06`, try `R G B 00`. **Never** repeatedly send `FLAG = 01` (it writes flash memory). |
+| `20` | **Set main LED (RGB)** | `R G B` | D5 (protocol verified on `BB-533B`, 2026-12-09): 3 bytes returned `MRSP 00` (`FF FF 00 00 01 FE`); API 1.x docs mention a 4th `FLAG` byte. Use 3 bytes; **never** repeatedly send `FLAG = 01` (it writes flash memory). |
 | `21` | **Set back LED** | `u8` brightness | Blue back light; used for "aim." |
 | `30` | **Roll** | `speed u8`, `heading u16`, `mode u8`, `reverse u8` | CONFLICT: see note |
 | `31` | Boost | 3 bytes | Names uncertain. |
@@ -404,8 +404,9 @@ On disconnect: stop streaming (`MASK=0, MASK2=0`), `roll` STOP, and optionally `
 | D2 | `roll` DATA bytes | 4 vs 5 | Phase 1: send 5 bytes and check for MRSP `00` |
 | D3 | Configure locator DLEN | Document says 2, fields total 7 | Phase 2: send 7 bytes and verify MRSP `00` and locator reset |
 | D4 | Macros on BB-8 | Only documented for Sphero 2.0 | Ideas for later: `get macro status` and see whether it returns `04`/`05` |
-| D5 | `set main LED` bytes | 3 (`spherov2`) vs 4 with `FLAG` (API 1.x) | Phase 1B: send 3 and check for MRSP `00` |
+| D5 | `set main LED` bytes | 3 (`spherov2`) vs 4 with `FLAG` (API 1.x) | **Resolved (protocol)** on `BB-533B` (2026-12-09): 3 bytes returned `MRSP 00`; confirm visual color change in Phase 0/1B |
 | D6 | Motion timeout | Enabled by default? What value? | Phase 2: read options (`02 36`/`02 38`) and measure whether the robot stops without resends |
+| D7 | `get charger state` (`00 26`) byte value | Docs cite `00`/`01`/`02`, but `BB-533B` returned `0x42` (2026-12-09) | Read on and off the inductive charging base (Q13) |
 
 ---
 

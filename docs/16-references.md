@@ -34,6 +34,15 @@
 - B. Yamauchi — *A Frontier-Based Approach for Autonomous Exploration*, IEEE CIRA 1997.
 - P. Hart, N. Nilsson, B. Raphael — *A Formal Basis for the Heuristic Determination of Minimum Cost Paths* (A*), 1968.
 
+## ML, active exploration, and accelerators
+
+- J. Schulman, F. Wolski, P. Dhariwal, A. Radford, O. Klimov — *Proximal Policy Optimization Algorithms* (2017): <https://arxiv.org/abs/1707.06347>
+- M. P. Placed et al. — *A Survey on Active Simultaneous Localization and Mapping: State of the Art and New Frontiers*: <https://arxiv.org/abs/2207.00254>
+- O. Ronneberger, P. Fischer, T. Brox — *U-Net: Convolutional Networks for Biomedical Image Segmentation* (2015): <https://arxiv.org/abs/1505.04597>
+- PyTorch, Intel GPU / XPU backend documentation: <https://docs.pytorch.org/docs/stable/xpu.html>
+- PyTorch, getting started with Intel GPU and XPU wheels: <https://docs.pytorch.org/docs/main/notes/get_start_xpu.html>
+- Intel Extension for PyTorch (IPEX) XPU documentation and transition notice: <https://intel.github.io/intel-extension-for-pytorch/xpu/latest/>. Checked live on 2026-12-09: Intel's published notice states that active development and regular quarterly releases stopped after 2.8 and describes an EOL transition after March 2026 absent a strong reason for continued maintenance. Do not assume ongoing IPEX support; use native PyTorch XPU for an optional Arc path and re-check this notice before changing the recommendation.
+
 ## Agents
 
 - Agent Skills specification (`SKILL.md`): <https://agentskills.io/specification>

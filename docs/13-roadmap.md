@@ -2,7 +2,7 @@
 
 Short phases, each with a usable result and verifiable **acceptance criteria**. `SIM` = can be completed without hardware; `PHONE` = requires the phone and robot at some point.
 
-> **Revision 2 (2026-12-09).** Following external review: added a hardware check before everything else, split Phase 1, moved `Patrol` to Phase 2, replaced the web UI with an HTML viewer (ADR-015), defer heavy native dependencies until needed (ADR-017), added an exit criterion to Phase 5, reduced the personality scope, and moved ML to "ideas for later."
+> **Revision 3 (2026-12-09).** Adds the gated Phase 9 under ADR-019 and supersedes the previous roadmap's ML deferral. Revision 2 followed external review: it added a hardware check before everything else, split Phase 1, moved `Patrol` to Phase 2, replaced the web UI with an HTML viewer (ADR-015), deferred heavy native dependencies until needed (ADR-017), added an exit criterion to Phase 5, and reduced the personality scope.
 
 ## Estimated effort
 
@@ -15,8 +15,9 @@ Assumption: ~6–10 hours per week (study + work), agents write much of the Type
 | 5 | Particle SLAM (or return to baseline) | 4–8 weeks |
 | 6 | Autonomy | 4–6 weeks |
 | 7–8 | Persistent rooms, sounds, and gestures | 3–5 weeks |
+| 9 | Map completion and RL exploration | Estimate after Phase 5/6 readiness and CPU benchmark |
 
-Total through Phase 8: **5 to 8 months**. Something usable and fun (drive + Patrol + simple map) in **2 to 3 months**.
+Total through Phase 8: **5 to 8 months**. Phase 9 is a separate optional effort and is not included in that estimate. Something usable and fun (drive + Patrol + simple map) in **2 to 3 months**.
 
 ---
 
@@ -125,9 +126,43 @@ Only after single-session mapping works well.
 
 ---
 
+## Phase 9 — ML applied to mapping and exploration (SIM + PC + PHONE)
+
+Phase 9 is after Phase 8 and does **not** block any earlier phase. It requires working Phases 5 and 6. Before starting, confirm that Phase 5 adopted the particle filter. If Phase 5 exited to the raw-odometry baseline under doc 07 §12, stop and re-plan Phase 9 in an ADR before implementation; do not silently assume the designed ML inputs still apply. Phase 9A comes first; 9B additionally requires a 9A model that passed its own activation gate. Full design: doc 18.
+
+### Phase 9A — Supervised map completion
+
+- [ ] Freeze and version the Float32 model/feature manifest (`weights.bin` + `manifest.json`, tensor shapes, model version, SHA-256); confirm the pure TypeScript inference contract in `app/src/brain/ml/` and the no-allocation forward workspace.
+- [ ] Generate synthetic sparse-map/ground-truth pairs from at least thousands of randomized room layouts with the TypeScript simulator and project SLAM. Split train/validation/test by base room layout, not episode or seed.
+- [ ] Train a small U-Net with depthwise-separable convolutions in `tools/ml/map-completion/` using CPU-capable Python/PyTorch. Intel Arc is optional; use native PyTorch XPU wheels if available, not IPEX. Record actual training time, exported bytes, workspace, operations, and phone latency as measurements.
+- [ ] Implement the separate predicted-map layer and render predictions distinctly. Verify that predicted occupancy only adds soft A* cost and never blocks a route or mutates confirmed SLAM occupancy.
+- [ ] Compare with no prediction and classical wall-segment extrapolation on at least 100 held-out simulator room layouts. Freeze the probability threshold on validation data.
+- [ ] Evaluate, but do not train, on at least 3 manually surveyed real rooms with at least 2 sessions per room.
+
+**9A activation criteria:** on held-out simulation and surveyed real rooms, predicted occupied cells achieve precision ≥ 0.90 and false-positive rate ≤ 0.05 on true-free unknown cells. Simulation recall at that precision is at least 10 percentage points above classical wall extrapolation; real-room recall is higher than the classical alternative. Report the false-positive invented-wall rate and confidence intervals. If either evaluation gate fails or is inconclusive, keep the model disabled and record the evidence; the rest of the app remains on the confirmed map.
+
+### Phase 9B — PPO exploration policy (Active SLAM)
+
+- [ ] Only after 9A passes: freeze/version the 15 × 15 × 3 observation crop, 10 scalar features, seven-action schema, reward configuration, and `bb8-rl-rollout` version.
+- [ ] Build Node workers in `tools/ml/rl/` that run complete simulator episodes with training SLAM N ≈ 30–40; transfer one versioned observation/action/reward/log-probability buffer per completed episode to Python, not per step.
+- [ ] Train PPO in Python/PyTorch, with CPU as the required path. Apply documented domain randomization each episode and retain fixed held-out validation/test suites.
+- [ ] Implement `RlExplore` as a high-level action selector only. Dispatch through existing `GoTo`, `WallFollow`, `Relocalize`, and `ReturnHome`; keep speed limits, Stop, battery handling, and existing safety fallback.
+- [ ] Evaluate the exported policy with full SLAM N = 150 using `npm run check:sim` against classic `Explore` on at least 100 held-out episodes across at least 5 layout categories.
+- [ ] Add the Classic / RL switch to the Map screen, with Classic as default and RL unavailable unless the model passes validation and its manifest/hash is valid.
+- [ ] Run alternating Classic/RL paired sessions from home under the same fully charged start condition, room, speed limits, and procedure; aim for at least 3 pairs if battery runtime permits.
+
+**9B activation criteria:** in held-out simulation, improve true-wall coverage per minute by ≥ 15% and coverage per collision by ≥ 10%; ATE is no more than 5% worse than Classic; return-home success is ≥ 95%. In real paired sessions, the predeclared primary coverage metric must beat Classic, the secondary coverage metric and return-home/localization error must not worsen, and there must be no safety failure. If real results are too few or inconclusive, leave RL disabled and collect more evidence.
+
+All numeric criteria are proposed design gates, not verified results. The estimated parameter counts, model sizes (about 500 KB maximum design budget per artifact), operation counts, training hours, and few-millisecond phone inference objective are all **to measure**, not runtime guarantees. `npm test` adds only the single `brain/ml` PyTorch-reference/determinism test from doc 12; broader evaluation uses opt-in simulator/replay and manual real-session comparison.
+
+**Phase 9 acceptance:** each enabled model passes its simulator and real-session gate. A model that does not pass remains disabled; close/re-plan the ML branch with an ADR rather than weakening the safety or evidence criteria.
+
+---
+
 ## Ideas for later (no phase)
 
-- **Lightweight ML** (formerly Phase 9): collision classifier and drift model, only if a measured metric justifies them and enough collisions have been labeled.
+- **Learned motion controller:** local navigation policy at 10 Hz, trained on a dynamics model learned from real recordings.
+- **Tactile detector:** 1D-CNN or GRU over IMU data to classify real collisions, false collisions, scrapes, and robot-lifted events.
 - **Choreographed dances**, choreography editor, and firmware macros (D4).
 - Isometric "3D" map view.
 - PC BLE CLI (`@abandonware/noble` is nearly unmaintained; the phone already covers this use).

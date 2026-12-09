@@ -3,6 +3,7 @@
 | Term | Meaning in this project |
 |---|---|
 | **A\*** | Shortest-path search algorithm over the grid. |
+| **Active SLAM** | Exploration planning that accounts for both map-building and localization uncertainty. In this project, the Phase 9 policy selects high-level actions and leaves execution to classical behaviors. |
 | **ADR** | *Architecture Decision Record*: record of a decision, its context, and alternatives (doc 01). |
 | **Aim / heading calibration** | Set the robot's "forward" direction using the back light. |
 | **ATE** | *Absolute Trajectory Error*: mean error between estimated and ground-truth trajectories. |
@@ -14,6 +15,7 @@
 | **Copy-on-write** | Share data among particles and copy only when modifying it. |
 | **Development build** | Expo build that includes custom native modules (unlike Expo Go). |
 | **Drift** | Accumulated odometry error over time. |
+| **Domain randomization** | Vary simulator room geometry, furniture, floor slip, sensor errors, and battery conditions during training to improve robustness. |
 | **Evidence ladder** | Verification levels for a change, from compilation to hardware testing (doc 14). |
 | **Frontier** | Known free cell adjacent to an unknown cell; a natural exploration target. |
 | **Home** | Fixed place and orientation where each mapping session starts (ADR-009). |
@@ -29,8 +31,10 @@
 | **N_eff** | Effective number of particles, `1 / Σ wᵢ²`; determines when to resample. |
 | **NDJSON** | Newline-delimited JSON: one object per line. Session format. |
 | **Particle** | A hypothesis about the robot trajectory together with its own map. |
+| **PPO** | *Proximal Policy Optimization*: policy-gradient algorithm used for offline Phase 9 exploration-policy training. |
 | **RBPF** | *Rao-Blackwellized Particle Filter*: particle filter where each particle carries an analytically calculated map. |
 | **Systematic resampling** | O(N) resampling method with low variance. |
+| **U-Net** | Encoder-decoder convolutional network with skip connections; used as the proposed supervised map completer. |
 | **Replay** | Reprocess a recorded session using current code. |
 | **Roughening** | Add a small amount of noise to duplicate particles to maintain diversity. |
 | **SEQ** | Sequence number that matches a command with its response. |
@@ -40,3 +44,4 @@
 | **Spread** | Particle dispersion; measure of pose uncertainty. |
 | **Spike** | Short experiment to make a technical decision. |
 | **Streaming** | Periodic transmission of sensor data by the robot (async `03`). |
+| **XPU** | PyTorch device/backend interface for supported Intel GPUs. Optional for offline training; not used for app inference. |

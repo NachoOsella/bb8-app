@@ -17,12 +17,13 @@ This is also a **learning project**: the protocol, SLAM, and exploration layers 
 
 ## Principles
 
-- **Lightweight.** Everything runs on an ordinary Android phone. No GPU or heavy training. The developer has limited computing resources.
-- **Algorithms before ML.** Mapping uses classical probabilistic robotics (occupancy maps, particle filters), which does not need training. ML is only an optional, small improvement.
+- **Lightweight.** App runtime runs on an ordinary Android phone without a GPU or heavy training. Phase 9 training is offline on Linux and must run on CPU; an accelerator is optional. The developer has limited computing resources.
+- **Algorithms before ML.** Mapping starts with classical probabilistic robotics (occupancy maps, particle filters). The optional Phase 9 ML work is isolated: train offline on Linux, run deterministic pure-TypeScript inference on the phone, and enable a model only if it beats its classical alternative on measured simulator and real-session metrics.
 - **Testable without hardware.** Logic is pure and can be tested on Linux with a simulator and recorded sessions.
 - **Few tests, all critical.** No huge suites that slow down development (doc 12).
 - **Honest about limitations.** The BB-8 only "senses" through contact, and its position drifts. The design accounts for that instead of hiding it.
 - **Agent-friendly.** The repository is designed for coding agents to work autonomously: documentation is the source of truth, with skills, templates, and explicit completion criteria.
+- **ML stays lightweight and optional.** CPU-only offline training is required; inference in the app has no Python, PyTorch, TFLite, ONNX Runtime, or native ML dependency.
 
 ## Scope
 
@@ -63,7 +64,7 @@ This is also a **learning project**: the protocol, SLAM, and exploration layers 
 | P2 | Persistent maps per room | 7 |
 | P2 | Synthesized sounds, mood, colors, and basic gestures | 8 |
 | P3 | Choreographed dances | later |
-| P3 | Collision classifier and drift model (lightweight ML) | later |
+| P3 | Synthetic map completion and high-level Active SLAM exploration (gated ML) | 9 |
 
 ## How we will know it works
 

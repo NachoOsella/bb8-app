@@ -17,15 +17,18 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q9 | Can the 60 ms interval between packets be reduced? | doc 05 | Measure errors at 40 and 30 ms | 2 |
 | Q10 | Is attitude `yaw` more reliable than deriving heading from the locator? | doc 07 §4 | Compare across sessions | 5 |
 | Q11 | Does BB-8 support macros (CID `50`–`57`)? (D4) | doc 04, doc 10 | `get macro status` | later |
-| Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | ADR-011, doc 03 | Review Patrol sessions | 2 |
-| Q13 | Can we tell when the robot is on its charging base (`get charger state`)? | *home* ritual | Test command | 7 |
+| Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | doc 03, doc 18 | Review Patrol sessions; include measured false-collision rates in simulator randomization | 2, 9 |
+| Q13 | Can we tell when the robot is on its charging base (`get charger state`, D7)? | *home* ritual, doc 04 §4.1 | `BB-533B` returned `0x42` (not `00`/`01`/`02`) on 2026-12-09; re-test on and off charger base | 0, 7 |
 | Q14 | Exact path for `adb exec-out run-as` | doc 11 §1 | Phase 2 | 2 |
 | Q15 | Direction of IMU yaw rotation | doc 07 §2.1, simulator | 90° turn to the right | 2 |
 | Q16 | Does BB-8 have an active motion timeout? What value? (D6) | doc 04, doc 02 (safety) | Read options; stop resending `roll` and measure | 2 |
 | Q17 | Does the phone support Vulkan? | doc 09 (Skia package) | Check specs or test | 4 |
-| Q18 | GATT write type for each characteristic | doc 04 §2.2, doc 05 | Generic BLE app | 0 |
 | Q19 | **How long does the battery last?** | overall session design | Slow circular drive test | 0 |
 | Q20 | How severe is yaw drift over sessions lasting several minutes? | doc 07 | Patrol sessions + full turn | 2 |
+| Q21 | Do synthetic map-completion predictions transfer to the developer's home? | doc 18 | Evaluate against manually surveyed rooms not used in training | 9 |
+| Q22 | How realistic are randomized room shapes, furniture, floor slip, and collision errors? | docs 11 and 18 | Compare simulator inputs/outputs with real sessions and room surveys | 9 |
+| Q23 | Can CPU training and pure-TypeScript inference meet the size, workspace, and latency budgets on the actual PC/phone? | docs 12 and 18 | Measure CPU training, exported artifact bytes, workspace, and phone latency; GPU is optional | 9 |
+| Q24 | Are there enough paired real Classic/RL sessions to support an activation decision despite battery limits? | doc 18 | Run paired sessions from home with matched charge and report uncertainty | 9 |
 
 ## Risks
 
@@ -43,6 +46,10 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Firmware differs between BB-8 units | Low | Medium | Read `get versions` on connection and record it in session header |
 | JS is not fast enough for the brain loop on the phone | Low | Medium | Measure; move to worklets (ADR-013); reduce N |
 | Project grows and loses focus | Medium | Medium | Phased roadmap with criteria; explicit P3 priorities |
+| Synthetic room distribution does not transfer to the real home | High | High | Hold out layouts; evaluate on surveyed real rooms; keep the model disabled if it fails (doc 18) |
+| 9A invents walls or creates planner detours | Medium | High | Distinct prediction layer; precision gate; predictions only add soft cost and never block A* |
+| Battery limits real ML evaluation | High | Medium | Paired short sessions, same initial charge/procedure, report uncertainty; do not enable on inconclusive evidence |
+| CPU training/inference exceeds practical resources | Medium | Medium | CPU is the required baseline; measure and reduce the model; Intel Arc is optional, not assumed |
 
 ## Resolved
 
@@ -55,3 +62,4 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | R5 | Keep the app runnable on the web? | **No**; separate HTML viewer | ADR-015 (accepted by developer) |
 | R6 | Is `@shopify/react-native-skia` still the current package? | No: it stopped at 2.14; current version is `react-native-skia` 3.x (requires Vulkan on Android) | npm, December 2026 (ADR-017) |
 | R7 | Which `expo-file-system` API to use in SDK 58? | Object-oriented (`Paths`, `File`, `FileHandle`) | `expo-file-system` 58.0.17 package (doc 11 §1) |
+| R8 | GATT write type for each characteristic (was Q18) | `…2bb2…` (TX power) is `write` (with response) only; `…2bbd…`, `…2bbf…`, `…2ba1…` support both `write` and `write-without-response`; `…2ba6…` is `notify` | Linux BLE probe on `BB-533B` (2026-12-09; `.agent/journal/2026-12-09-phase0-ble-probe.md`, doc 04 §2.2) |

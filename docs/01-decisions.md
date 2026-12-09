@@ -9,7 +9,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 ## ADR-001 — Mobile app with React Native + Expo (development build)
 
 - **Status:** Accepted
-- **Context:** The app must be mobile. The developer works on Linux and does not want Python. Rust was considered (rejected: desktop BLE crates such as `btleplug` do not run on mobile), along with Flutter, native Kotlin, NitroUI, and React Native.
+- **Context:** The app must be mobile. The developer works on Linux and does not want Python for app code. Rust was considered (rejected: desktop BLE crates such as `btleplug` do not run on mobile), along with Flutter, native Kotlin, NitroUI, and React Native.
 - **Decision:** React Native with TypeScript, using Expo with a **development build** (not Expo Go, which does not allow native modules such as BLE).
 - **Rejected alternatives:**
   - *Flutter:* solid, but requires learning Dart.
@@ -92,10 +92,10 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 ## ADR-011 — No ML at first
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-019
 - **Context:** The user requested lightweight, easy-to-train ML. Mapping does not require training.
-- **Decision (revised 2026-12-09: ML moved to "ideas for later," no longer a phase):** There is no ML in the active roadmap. Potential optional improvements later: a collision classifier (logistic regression or small tree over accelerometer features) and a drift model (regression). Both can be trained on a PC in seconds from recorded data and implemented in TypeScript without libraries.
-- **Consequences:** Add ML only if a measured problem justifies it (for example, many false collisions).
+- **Historical decision (2026-12-09, superseded by ADR-019):** At that time, ML was not scheduled in the active roadmap. A collision classifier (logistic regression or a small tree over accelerometer features) and a drift model (regression) were deferred as possible improvements. This historical decision is replaced by ADR-019, which adds a gated Phase 9 for synthetic map completion and high-level RL exploration.
+- **Historical consequences:** ML was to be added only if a measured problem justified it. The current decision and constraints are in ADR-019.
 
 ## ADR-012 — Synthesized sounds, no samples
 
@@ -153,3 +153,15 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 - **Context:** An external review found numerical simulation errors in the design of doc 07: free-space likelihood penalized unknown cells (the filter "sucked" the particle cloud toward explored areas even with perfect odometry), the motion model used displacement magnitude (particles moved forward when reversing) and inflated distances through quantization, scale was modeled as independent noise, and isolated collisions provided very little information.
 - **Decision:** Free-space likelihood uses only occupied cells and only new cells; vector motion model with variances proportional to distance and scale in the state; collision likelihood based on distance to a known obstacle; **wall segments** derived from wall following; N = 150; home re-anchoring; copy-on-write by owner; **baseline and exit criterion** (doc 07 §12).
 - **Consequences:** See doc 07 (revision 2) and doc 08 (revision 2).
+
+## ADR-019 — Phase 9: ML for map completion and exploration (offline PyTorch training, pure TypeScript inference)
+
+- **Status:** Accepted
+- **Context:** The project has a sparse collision-based map and a classical frontier planner. Phase 9 may improve map completion and exploration, but the developer's PC and phone have constrained resources, the simulator may not transfer to a real home, and the robot provides few real sessions because of battery runtime. App runtime must remain lightweight and testable without native ML dependencies. ADR-011 is now superseded.
+- **Decision:** Add Phase 9 after Phase 8, conditional on working Phases 5 and 6; if Phase 5 exits to its raw-odometry baseline, re-plan before starting. Train a supervised map completer (9A) and a high-level PPO exploration policy (9B) only in `tools/ml/` using Python/PyTorch on CPU-capable Linux. Export Float32 weights plus a versioned JSON manifest and hash, and run inference in deterministic, allocation-free pure TypeScript under `app/src/brain/ml/`, importing only `shared/`. 9B requires a 9A model that passed its own activation gate. A model is enabled only after it beats its named classical alternative on held-out simulator and real-session metrics. Predictions remain separate from confirmed SLAM data and may only add soft A* cost; RL selects existing high-level behaviors and never controls motors.
+- **Rejected alternatives:**
+  - *TFLite or ONNX Runtime in the app:* adds a native runtime and platform/build surface, contrary to the lightweight Android and TypeScript-only inference constraints.
+  - *RL for motor control:* exposes the robot directly to learned low-level commands, is harder to validate, and bypasses the existing classical safety/behavior layer.
+  - *RL without map completion:* omits the predicted-occupancy feature required by the 9B observation and does not test the intended Active SLAM design; 9B therefore follows only after 9A is validated.
+- **Consequences:** Add `brain/ml/` and the separate predicted-map layer to the brain design, plus `tools/ml/` outside the app. Keep classic `Explore` as default and fallback. CPU-only training is required; an Intel Arc GPU is optional through native PyTorch `torch.xpu` wheels, not `intel_extension_for_pytorch`. Model size, operations, training time, and phone latency are estimates to measure. The one critical ML test is a PyTorch reference-vector comparison with determinism; the default test suite remains under 10 seconds. No earlier phase is blocked by Phase 9.
+- **Affected docs:** 00, 01, 02, 08, 09, 11, 12, 13, 15, 16, 17, 18, AGENTS.md, README.md, and `.agent/skills/ml-map-exploration/`.

@@ -17,7 +17,7 @@
 |---|---|---|---|
 | X/Y position (locator) | streaming, MASK2 | cm | Odometry for SLAM |
 | X/Y velocity | streaming, MASK2 | mm/s | Motion model, stuck detection |
-| X/Y/Z acceleration | streaming, MASK1 | 1/4096 g | Collision direction, detecting if lifted; collision classification (ideas for later) |
+| X/Y/Z acceleration | streaming, MASK1 | 1/4096 g | Collision direction, detecting if lifted; possible tactile detector (later idea, not Phase 9; doc 13) |
 | X/Y/Z gyroscope | streaming, MASK1 | 0.1 °/s | Detect sharp turns, gestures |
 | Attitude (pitch, roll, yaw) | streaming, MASK1 | degrees | Heading and state (tilted, overturned) |
 | Quaternion | streaming, MASK2 | 1/10000 | Alternative to attitude |
@@ -56,8 +56,8 @@ In this project:
 
 Phase 0:
 
-- [ ] **Actual battery runtime** while rolling slowly in circles (minutes). → ______
-- [ ] GATT properties of each characteristic (doc 04 §2.2).
+- [ ] **Actual battery runtime** while rolling slowly in circles (minutes). → ______ *(Initial BLE probe on `BB-533B` on 2026-12-09 reported versions `01 1E 01 04 45 48 00 06`, `state = 4 (Critical)`, voltage `3.70 V`, 95 charge cycles — charge fully before measuring runtime.)*
+- [x] GATT properties of each characteristic (doc 04 §2.2) — verified on `BB-533B` (2026-12-09); notably TX power (`…2bb2…`) supports `write` (with response) only.
 
 Phase 2:
 

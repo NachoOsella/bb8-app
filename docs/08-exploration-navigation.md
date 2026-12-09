@@ -24,7 +24,8 @@ type BehaviorResult = {
 |---|---|---|---|
 | `Manual` | Passes the joystick through as-is (SLAM keeps running if active) | User changes mode | 1 |
 | `Patrol` | Tribute to the original app and **session collector**: moves slowly, collides, reverses, turns a random angle. No planning. | User stops it or `T_patrol` minutes pass | **2** |
-| `Explore` | Chooses a frontier and heads toward it; on collision, switches to `WallFollow` | No reachable frontiers remain | 6 |
+| `Explore` | Classical baseline: chooses a frontier and heads toward it; on collision, switches to `WallFollow` | No reachable frontiers remain | 6 |
+| `RlExplore` | Selects high-level exploration intents using a validated map-completion model and policy; dispatches to the existing classical behaviors | No reachable frontiers, low/critical battery, safety event, invalid model, or policy fallback | 9 |
 | `WallFollow` | Follows the touched obstacle with intermittent contacts (§3) | See §3 | 6 |
 | `GoTo(target)` | Plans with A* and follows the route; replans after collisions | Reaches < 15 cm or no route exists | 6 |
 | `ReturnHome` | `GoTo(approach point)` + slow final approach until it touches the home walls | Touches home (re-anchor, doc 07 §5.5) | 6 |
@@ -83,7 +84,8 @@ Initial parameters: β = 15°, γ = 8°, reverse 9 cm, low wall-following speed.
 ## 4. Planning (A*)
 
 - **Graph:** map cells (8-connected), diagonal cost √2.
-- **Occupancy:** blocked cell if `L > τ_block`. Unknown: traversable with extra cost (`× 2`) during exploration; blocked in `GoTo` if the user chooses "safe route."
+- **Confirmed occupancy:** blocked cell if `L > τ_block`. Unknown: traversable with extra cost (`× 2`) during exploration; blocked in `GoTo` if the user chooses "safe route."
+- **Predicted occupancy (Phase 9, doc 18):** may add a soft cost to an otherwise traversable cell, but **never marks a cell blocked and never removes a route**. Confirmed SLAM occupancy remains authoritative.
 - **Two-level inflation** (the first version used 10 cm hard inflation, leaving the robot inside blocked cells after almost every collision):
   - **Hard:** 1 cell (5 cm) around blocked cells → impassable.
   - **Soft:** 1 additional cell → traversable at cost `× 3`.
@@ -126,7 +128,8 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 ## 6. Safety
 
 - **Battery:** state 3 (low) → `ReturnHome`; if that fails → `Idle`. State 4 (critical) → immediate `stop`.
-- **Global speed limit** for autonomous modes.
+- **Global speed limit** for autonomous modes. `RlExplore` chooses actions, not motor commands; existing classical behaviors execute them and retain their safety checks.
+- Keep `Explore` as the default and fallback. Enable `RlExplore` only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
 - **Robot lifted or overturned:** combine signals (none is sufficient alone):
   - acceleration magnitude < 0.4 g (free fall) or sustained `|az| < 0.85 g` (tilted), with `az` already included in streaming;
   - commanded speed > 0 and locator advancing, but near-zero horizontal acceleration (wheels spinning in the air);

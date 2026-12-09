@@ -14,7 +14,7 @@
 ┌──────┴──────┐ ┌─────▼─────────┐ ┌───┴─────────┐ ┌─▼──────────────┐
 │ brain/      │ │ controller/   │ │ recorder/   │ │ expression/    │
 │ SLAM, map,  │ │ robot API,    │ │ NDJSON      │ │ sounds, gestures│
-│ planner,    │ │ queue, states │ │             │ │ mood           │
+│ ML, planner,│ │ queue, states │ │             │ │ mood           │
 │ behaviors   │ └─────┬─────────┘ └─────────────┘ └────────────────┘
 └─────────────┘       │ packets
                 ┌─────▼─────────┐
@@ -51,10 +51,12 @@ src/
 │   └── connectionMachine.ts    # connection state machine
 ├── brain/
 │   ├── types.ts                # Pose, Odometry, BumpEvent, BrainInput, BrainOutput
-│   ├── map/                    # OccupancyGrid, log-odds, chunks
+│   ├── map/                    # confirmed OccupancyGrid, log-odds, chunks
+│   │   └── predicted/          # separate predicted occupancy layer; never mutates confirmed map
 │   ├── slam/                   # ParticleFilter, motion model, observation models
+│   ├── ml/                     # deterministic TypeScript inference; imports shared/ only
 │   ├── planning/               # frontiers, A*, inflation, path following
-│   ├── behaviors/              # Manual, Patrol, Explore, WallFollow, GoTo, ReturnHome, Relocalize
+│   ├── behaviors/              # Manual, Patrol, Explore, RlExplore, WallFollow, GoTo, ReturnHome, Relocalize
 │   └── Brain.ts                # step(input, dt) → output; pure and deterministic
 ├── expression/
 │   ├── mood.ts                 # mood variable from brain events
@@ -73,6 +75,16 @@ src/
     └── hooks/                  # useRuntime, useSnapshot, useConnection
 ```
 
+Offline tools live outside the app and are never included in the Android build:
+
+```
+tools/ml/
+├── map-completion/       # synthetic dataset pipeline, PyTorch training and export
+└── rl/                   # Node simulator workers and offline PPO training pipeline
+```
+
+Node workers run the TypeScript simulator/SLAM and the same `brain/ml` inference used by the app in complete episodes; Python/PyTorch is used only to train and export models. Dataset generation and evaluation use TypeScript/Node. See doc 18.
+
 ## Dependency rules
 
 | Layer | May import | Must not import |
@@ -83,7 +95,10 @@ src/
 | `transport/testing` | `shared`, `protocol`, `sim` | imported by no production code |
 | `sim` | `shared`, `protocol` (to construct real packets) | `controller`, `brain`, `ui` |
 | `controller` | `shared`, `protocol`, `BleTransport` interface | `brain`, `ui`, concrete transport implementations |
-| `brain` | `shared` | **everything else**: no protocol, controller, React, or timers |
+| `brain` core | `shared` and its internal pure modules (`brain/ml`, `brain/map/predicted`) | protocol, transport, controller, React, timers, file I/O |
+| `brain/ml` | `shared` only | every other app layer, React, native modules, Python, PyTorch, file I/O |
+| `brain/map/predicted` | `shared`; receives prediction arrays as parameters | confirmed SLAM map mutation, platform APIs, model loading |
+| `tools/ml` (offline, outside `app/`) | Python/PyTorch training/export; Node workers may call TypeScript `sim`, `brain/slam`, `brain/ml`, and `shared` | app runtime, transport, controller, Android/native packaging |
 | `expression` | `shared`, injected audio API | `brain` (receives events, does not import it), `controller` (emits requests) |
 | `recorder` | `shared`, injected `expo-file-system` | `brain`, `ui` |
 | `runtime` | everything except `ui`, `sim`, and `transport/testing` | `ui` |
@@ -98,6 +113,7 @@ These rules will be enforced with a lint rule (`eslint-plugin-boundaries` or `im
 - They do not read the clock: receive `nowMs` or `dt` as an argument.
 - They do not use `Math.random()`: receive a seeded generator (`shared/rng.ts`, such as xorshift or mulberry32).
 - They do not use `console.log` for logic: emit diagnostic events that runtime can record.
+- `brain/ml` uses fixed-order operations and preallocated workspaces; inference is deterministic and makes no per-inference allocations. It imports only `shared/`.
 
 This lets a recorded session + seed reproduce exactly the same result on Linux.
 
@@ -107,8 +123,8 @@ This lets a recorded session + seed reproduce exactly the same result on Linux.
 2. **Controller:** responses resolve the pending command promise (by `SEQ`); asynchronous messages become typed events: `SensorSample`, `Collision`, `WillSleep`, `PowerState`.
 3. **Runtime:** queues the events with their arrival timestamps and records them.
 4. **Fixed-rate loop (10 Hz):** runtime builds a `BrainInput` from events since the last tick and calls `brain.step(input)`.
-5. **Brain → output:** `BrainOutput` contains the desired movement command (`roll` or `stop`), semantic events (`NewObstacle`, `Relocalized`, `Lost`, `GoalReached`…), and UI state.
-6. **Runtime:** sends the command to the controller (which respects its own queue and maximum rate), passes semantic events to `expression/`, and publishes a UI snapshot every 250–500 ms.
+5. **Brain → output:** `BrainOutput` contains the desired movement command (`roll` or `stop`), semantic events (`NewObstacle`, `Relocalized`, `Lost`, `GoalReached`…), and UI state. When a validated model is enabled, `brain/ml` can also produce a separate predicted-map layer or a high-level `RlExplore` intent; it never emits motor commands.
+6. **Runtime:** sends the command to the controller (which respects its own queue and maximum rate), passes semantic events to `expression/`, and publishes confirmed and predicted map snapshots every 250–500 ms.
 
 ## Control loop and frequencies (initial values, to measure)
 

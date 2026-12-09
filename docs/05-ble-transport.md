@@ -84,7 +84,7 @@ Record the result as an update to ADR-005.
 
 ## Write type and MTU
 
-- Each characteristic requires a GATT write type (with or without response). Use the type listed in doc 04 §2.2 (to be completed in Phase 0.1); using the wrong one causes writes to fail on Android.
+- Each characteristic requires a GATT write type (with or without response). Use the verified properties in doc 04 §2.2; using the wrong one causes writes to fail on Android (notably TX power `…2bb2…` supports `write` with response only).
 - **MTU:** after connecting, request `requestMTU(64)` and high connection priority. Streaming and collision packets are 22 bytes and arrive split into two notifications with the default MTU (doc 04 §6.5). If the library or phone does not allow this, `Collector` still reassembles them.
 - Write fragmentation uses the negotiated payload size (MTU − 3), not a fixed 20 bytes.
 

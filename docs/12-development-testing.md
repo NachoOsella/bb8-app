@@ -46,8 +46,9 @@ Write a test **only** if it meets at least one of these conditions:
 | `brain/planning` | A* does not cross inflated obstacles; no route → `failed` | Invariant / safety |
 | `runtime` | No brain output in 500 ms → `stop` | Safety |
 | `brain` + `expression` | Collisions during an animation do not reach SLAM; canceling an animation ends with `stop` | Invariant / safety |
+| `brain/ml` (Phase 9) | **One** table-driven forward test for the exported 9A/9B models: compare outputs with fixed PyTorch reference vectors at relative tolerance ~1e-4 and verify identical repeated output | Silent cross-runtime numeric mismatch / determinism |
 
-Approximately **18 tests** for the whole project through Phase 8, with the full suite running in a few seconds.
+Approximately **18 tests through Phase 8**, plus this **single** critical ML test in Phase 9 (about 19 total). No per-operator or training-loop test suite is added to `npm test`. Model-quality gates are evaluated separately with `npm run check:sim` and real sessions (doc 18). Keep the full default suite under 10 seconds.
 
 If a phase seems to need many more, check whether the tests cover details rather than behavior.
 

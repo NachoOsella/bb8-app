@@ -1,0 +1,74 @@
+import { err, ok, type Result } from '../shared/result';
+import {
+  BYTE_MASK, CID_GET_POWER_STATE, CID_GET_VERSIONS, CID_PING, CID_ROLL,
+  CID_SET_INACTIVITY_TIMEOUT, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
+  INACTIVITY_TIMEOUT_SECONDS, MAX_HEADING_DEG, MAX_UINT16, ROLL_FORWARD, ROLL_MODE_CALIBRATE,
+  ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE,
+} from './constants';
+import { buildCommand } from './packet';
+
+export type Rgb = { r: number; g: number; b: number };
+
+export type ProtocolError =
+  | { kind: 'invalid-parameter'; field: string; value: number }
+  | { kind: 'invalid-length'; expected: number; actual: number };
+
+type CommandResult = Result<Uint8Array, ProtocolError>;
+
+function inRange(value: number, min: number, max: number): boolean {
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
+function invalid(field: string, value: number): CommandResult {
+  return err({ kind: 'invalid-parameter', field, value });
+}
+
+function coreCommand(seq: number, cid: number, data?: readonly number[]): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  return ok(buildCommand({ did: DID_CORE, cid, seq, data }));
+}
+
+export function buildPing(seq: number): CommandResult {
+  return coreCommand(seq, CID_PING);
+}
+
+export function buildGetVersions(seq: number): CommandResult {
+  return coreCommand(seq, CID_GET_VERSIONS);
+}
+
+export function buildGetPowerState(seq: number): CommandResult {
+  return coreCommand(seq, CID_GET_POWER_STATE);
+}
+
+export function buildSetInactivityTimeout(seq: number, seconds: number): CommandResult {
+  if (!inRange(seconds, INACTIVITY_TIMEOUT_SECONDS, MAX_UINT16)) return invalid('seconds', seconds);
+  return coreCommand(seq, CID_SET_INACTIVITY_TIMEOUT, [seconds >>> 8, seconds & BYTE_MASK]);
+}
+
+export function buildSetMainLed(seq: number, { r, g, b }: Rgb): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(r, 0, BYTE_MASK)) return invalid('r', r);
+  if (!inRange(g, 0, BYTE_MASK)) return invalid('g', g);
+  if (!inRange(b, 0, BYTE_MASK)) return invalid('b', b);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_SET_MAIN_LED, seq, data: [r, g, b] }));
+}
+
+export function buildRoll(
+  seq: number, speed: number, headingDeg: number, mode: number = ROLL_MODE_GO,
+  reverse: number = ROLL_FORWARD, sop2: typeof SOP2_RESPONSE | typeof SOP2_NO_RESPONSE = SOP2_NO_RESPONSE,
+): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(speed, 0, BYTE_MASK)) return invalid('speed', speed);
+  if (!inRange(headingDeg, 0, MAX_HEADING_DEG)) return invalid('headingDeg', headingDeg);
+  if (!inRange(mode, ROLL_MODE_STOP, ROLL_MODE_CALIBRATE)) return invalid('mode', mode);
+  if (!inRange(reverse, ROLL_FORWARD, ROLL_REVERSE)) return invalid('reverse', reverse);
+
+  return ok(buildCommand({
+    did: DID_SPHERO, cid: CID_ROLL, seq, sop2,
+    data: [speed, headingDeg >>> 8, headingDeg & BYTE_MASK, mode, reverse],
+  }));
+}
+
+export function buildStop(seq: number, headingDeg: number): CommandResult {
+  return buildRoll(seq, 0, headingDeg, ROLL_MODE_STOP);
+}

@@ -1,131 +1,99 @@
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
-import type { ConnectionState, DeviceInfo } from '../../runtime';
-import { Button } from '../components/Button';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { Disc } from '../components/Disc';
+import { Faceplate } from '../components/Faceplate';
+import { Tuner } from '../components/Tuner';
 import { connectionStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, radius, space } from '../theme';
+import { colors, space } from '../theme';
 
 export function ConnectScreen() {
   const runtime = useRuntime();
   const scanning = useRuntimeSnapshot(snapshot => snapshot.scanning);
   const devices = useRuntimeSnapshot(snapshot => snapshot.devices);
   const connection = useRuntimeSnapshot(snapshot => snapshot.connection);
-  const free = connection.kind === 'idle' || connection.kind === 'disconnected';
+  const [chosenId, setChosenId] = useState<string>();
+
+  // The robot being connected, else the one tapped, else the strongest (runtime sorts by signal).
+  const connectingId = 'deviceId' in connection ? connection.deviceId : undefined;
+  const targetId = connectingId ?? devices.find(({ id }) => id === chosenId)?.id ?? devices[0]?.id;
+  const targetName = devices.find(({ id }) => id === targetId)?.name ?? 'BB-8';
+  const connecting = connectingId !== undefined;
+  const status = connectionStatus(connection);
+
+  const connect = () => {
+    if (connecting) void runtime.disconnect();
+    else if (targetId) void runtime.connect(targetId);
+  };
 
   return (
-    <View style={styles.screen}>
-      <View style={styles.header}>
-        <Text accessibilityRole="header" style={styles.title}>Find your BB-8</Text>
-        <View accessibilityLiveRegion="polite" style={styles.scanStatus}>
-          {scanning && <ActivityIndicator size="small" color={colors.accent} />}
-          <Text style={styles.muted}>
-            {scanning ? 'Scanning nearby…' : free ? 'Not scanning' : 'Disconnect to scan again'}
+    <Faceplate
+      header={(
+        <>
+          <Text accessibilityRole="header" maxFontSizeMultiplier={1.3} style={styles.title}>Find your BB-8</Text>
+          <View accessibilityLiveRegion="polite" style={styles.status}>
+            <Text maxFontSizeMultiplier={1.3} style={[styles.statusText, { color: status.color }]}>{status.label}</Text>
+            {!connecting && (
+              <Text maxFontSizeMultiplier={1.3} style={styles.statusText}>
+                {scanning ? 'Scanning nearby…' : 'Not scanning'}
+              </Text>
+            )}
+          </View>
+        </>
+      )}
+      main={size => (
+        <Disc
+          size={size}
+          color={targetId ? colors.orange : colors.recess}
+          pressedColor={colors.orangePressed}
+          disabled={!targetId}
+          accessibilityLabel={connecting ? `${status.label} Cancel connecting to ${targetName}` : `Connect ${targetName}`}
+          accessibilityState={{ disabled: !targetId, busy: connecting }}
+          onPress={connect}
+        >
+          <Text maxFontSizeMultiplier={1.2} style={[styles.connect, !targetId && styles.unavailable]}>
+            {connecting ? status.label : 'Connect'}
           </Text>
-        </View>
-        {scanning
-          ? <Button label="Stop scan" onPress={() => void runtime.stopScan()} />
-          : <Button label="Scan" primary disabled={!free} onPress={() => void runtime.startScan()} />}
-      </View>
-      <FlatList
-        data={devices}
-        keyExtractor={device => device.id}
-        renderItem={({ item }) => (
-          <DeviceRow
-            device={item}
-            connection={connection}
-            onConnect={() => void runtime.connect(item.id)}
-            onDisconnect={() => void runtime.disconnect()}
-          />
-        )}
-        ListEmptyComponent={<EmptyState scanning={scanning} />}
-        contentContainerStyle={styles.list}
+          {(connecting || devices.length > 1) && (
+            <Text maxFontSizeMultiplier={1.2} style={styles.connectDetail}>
+              {connecting ? 'Tap to cancel' : targetName}
+            </Text>
+          )}
+        </Disc>
+      )}
+      side={size => (
+        <Disc
+          size={size}
+          color={connecting ? colors.recess : colors.ink}
+          pressedColor={colors.inkPressed}
+          disabled={connecting}
+          accessibilityLabel={scanning ? 'Stop scan' : 'Scan'}
+          accessibilityState={{ disabled: connecting }}
+          onPress={() => void (scanning ? runtime.stopScan() : runtime.startScan())}
+        >
+          <Text maxFontSizeMultiplier={1.2} style={[styles.scan, connecting && styles.unavailable]}>
+            {scanning ? 'Stop\nscan' : 'Scan'}
+          </Text>
+        </Disc>
+      )}
+    >
+      <Tuner
+        devices={devices}
+        selectedId={targetId}
+        scanning={scanning}
+        disabled={connecting}
+        onSelect={setChosenId}
       />
-    </View>
-  );
-}
-
-function EmptyState({ scanning }: { scanning: boolean }) {
-  return (
-    <View style={styles.empty}>
-      <Text style={styles.emptyTitle}>{scanning ? 'Looking for BB-8…' : 'No BB-8 found yet'}</Text>
-      <Text style={styles.emptyText}>
-        Wake BB-8, keep it close to your phone, and {scanning ? 'wait for it to appear here.' : 'tap Scan.'}
-      </Text>
-    </View>
-  );
-}
-
-type DeviceRowProps = {
-  device: DeviceInfo;
-  connection: ConnectionState;
-  onConnect: () => void;
-  onDisconnect: () => void;
-};
-
-function DeviceRow({ device, connection, onConnect, onDisconnect }: DeviceRowProps) {
-  const active = 'deviceId' in connection;
-  const current = active && connection.deviceId === device.id;
-  const name = device.name ?? 'BB-8';
-  const action = !current ? 'Connect' : connection.kind === 'ready' ? 'Disconnect' : 'Cancel';
-
-  return (
-    <View style={[styles.device, current && styles.currentDevice]}>
-      <View style={styles.deviceInfo}>
-        <Text style={styles.deviceName}>{name}</Text>
-        <Text style={styles.muted}>{device.id}</Text>
-        {current && <Text style={styles.state}>{connectionStatus(connection).label}</Text>}
-        <Signal rssi={device.rssi} />
-      </View>
-      <Button
-        label={action}
-        accessibilityLabel={`${action} ${name}`}
-        primary={!current}
-        disabled={active && !current}
-        onPress={current ? onDisconnect : onConnect}
-      />
-    </View>
-  );
-}
-
-const BAR_THRESHOLDS_DBM = [-Infinity, -85, -75, -65];
-
-function Signal({ rssi }: { rssi: number | null }) {
-  return (
-    <View accessible accessibilityLabel={rssi === null ? 'Signal unknown' : `Signal ${rssi} dBm`} style={styles.signal}>
-      {BAR_THRESHOLDS_DBM.map((threshold, index) => (
-        <View
-          key={threshold}
-          style={[
-            styles.bar, { height: 5 + index * 3 },
-            rssi !== null && rssi >= threshold && styles.barOn,
-          ]}
-        />
-      ))}
-      <Text style={styles.rssi}>{rssi === null ? 'Signal unknown' : `${rssi} dBm`}</Text>
-    </View>
+    </Faceplate>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  header: { padding: space.md, gap: space.sm },
-  title: { color: colors.text, fontSize: 22, fontWeight: '700' },
-  scanStatus: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 24 },
-  muted: { color: colors.muted, fontSize: 13 },
-  list: { flexGrow: 1, paddingHorizontal: space.md, paddingBottom: space.lg, gap: space.sm },
-  empty: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.lg, gap: space.sm },
-  emptyTitle: { color: colors.text, fontSize: 17, fontWeight: '600' },
-  emptyText: { color: colors.muted, fontSize: 15, lineHeight: 22, textAlign: 'center', maxWidth: 300 },
-  device: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md,
-    borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.card,
-  },
-  currentDevice: { borderColor: colors.accent },
-  deviceInfo: { flex: 1, gap: space.xs },
-  deviceName: { color: colors.text, fontSize: 17, fontWeight: '600' },
-  state: { color: colors.text, fontSize: 13, fontWeight: '600' },
-  signal: { flexDirection: 'row', alignItems: 'flex-end', gap: 3 },
-  bar: { width: 4, borderRadius: 1, backgroundColor: colors.border },
-  barOn: { backgroundColor: colors.accent },
-  rssi: { color: colors.muted, fontSize: 12, lineHeight: 14, marginLeft: space.xs, fontVariant: ['tabular-nums'] },
+  title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3 },
+  status: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md, minHeight: 20 },
+  statusText: { flexShrink: 1, color: colors.muted, fontSize: 14, lineHeight: 20 },
+  connect: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3, textAlign: 'center' },
+  connectDetail: { color: colors.ink, fontSize: 15, lineHeight: 20 },
+  scan: { color: colors.bone, fontSize: 17, lineHeight: 21, fontWeight: '500', textAlign: 'center' },
+  unavailable: { color: colors.muted },
 });

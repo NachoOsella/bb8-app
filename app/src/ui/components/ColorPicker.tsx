@@ -1,6 +1,7 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import { PanResponder, StyleSheet, Text, View } from 'react-native';
 import type { Rgb } from '../../runtime';
-import { colors, radius, space, touchTarget } from '../theme';
+import { colors, space, touchTarget } from '../theme';
 
 const SWATCHES: readonly { name: string; rgb: Rgb }[] = [
   { name: 'Orange', rgb: { r: 255, g: 80, b: 0 } },
@@ -13,43 +14,104 @@ const SWATCHES: readonly { name: string; rgb: Rgb }[] = [
   { name: 'Off', rgb: { r: 0, g: 0, b: 0 } },
 ];
 
-type Props = { value: Rgb | null; disabled: boolean; onChange: (rgb: Rgb) => void };
+type Props = {
+  value: Rgb | null;
+  /** Must be stable. Resolves once the robot accepted or rejected the color. */
+  onChange: (rgb: Rgb) => Promise<void>;
+};
 
-export function ColorPicker({ value, disabled, onChange }: Props) {
+/** One touch target as wide as the panel: tap a dot or slide to it; lifting the finger sends the color. */
+export function ColorPicker({ value, onChange }: Props) {
+  const [preview, setPreview] = useState<number | null>(null);
+  const width = useRef(1);
+
+  const commit = useCallback((index: number) => {
+    const swatch = SWATCHES[index];
+    if (!swatch) return;
+    setPreview(index);
+    void onChange(swatch.rgb).finally(() => setPreview(current => (current === index ? null : current)));
+  }, [onChange]);
+
+  const responder = useMemo(() => {
+    let origin = 0;
+    let picked = 0;
+    const pick = (x: number) => {
+      picked = clampIndex(Math.floor((x / width.current) * SWATCHES.length));
+      setPreview(picked);
+    };
+    return PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onPanResponderGrant: ({ nativeEvent }) => {
+        origin = nativeEvent.locationX;
+        pick(origin);
+      },
+      onPanResponderMove: (_, { dx }) => pick(origin + dx),
+      onPanResponderRelease: () => commit(picked),
+      onPanResponderTerminate: () => setPreview(null),
+    });
+  }, [commit]);
+
+  const confirmed = SWATCHES.findIndex(({ rgb }) => value?.r === rgb.r && value.g === rgb.g && value.b === rgb.b);
+  const selected = preview ?? confirmed;
+  const shown = SWATCHES[selected];
+  const name = shown?.name ?? 'Not set';
+
   return (
-    <View accessibilityRole="radiogroup" style={[styles.grid, disabled && styles.disabled]}>
-      {SWATCHES.map(({ name, rgb }) => {
-        const selected = value?.r === rgb.r && value.g === rgb.g && value.b === rgb.b;
-        return (
-          <Pressable
-            key={name}
-            accessibilityRole="radio"
-            accessibilityLabel={`Light color ${name}`}
-            accessibilityState={{ checked: selected, disabled }}
-            disabled={disabled}
-            onPress={() => onChange(rgb)}
-            style={({ pressed }) => [styles.option, selected && styles.selected, pressed && styles.pressed]}
-          >
-            <View style={[styles.swatch, { backgroundColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})` }]} />
-            <Text style={[styles.name, selected && styles.selectedName]}>{name}</Text>
-          </Pressable>
-        );
-      })}
+    <View style={styles.picker}>
+      <View style={styles.labels}>
+        <Text style={styles.label}>Light color</Text>
+        <Text style={styles.name}>{name}</Text>
+      </View>
+      <View style={[styles.lens, { backgroundColor: lensColor(shown) }]} />
+      <View
+        {...responder.panHandlers}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Light color"
+        accessibilityValue={{ text: name }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          commit(clampIndex(selected + (nativeEvent.actionName === 'increment' ? 1 : -1)));
+        }}
+        onLayout={({ nativeEvent }) => { width.current = nativeEvent.layout.width; }}
+        style={styles.rail}
+      >
+        {/* Dots ignore touches so locationX is always relative to the rail. */}
+        {SWATCHES.map(({ name: dot, rgb }, index) => (
+          <View key={dot} pointerEvents="none" style={styles.slot}>
+            <View style={[styles.ring, index === selected && styles.ringSelected]}>
+              <View style={[styles.dot, { backgroundColor: css(rgb) }]} />
+            </View>
+          </View>
+        ))}
+      </View>
     </View>
   );
 }
 
+const css = ({ r, g, b }: Rgb) => `rgb(${r}, ${g}, ${b})`;
+const clampIndex = (index: number) => Math.min(SWATCHES.length - 1, Math.max(0, index));
+
+function lensColor(swatch: (typeof SWATCHES)[number] | undefined) {
+  if (!swatch) return colors.recess;
+  return swatch.name === 'Off' ? colors.ink : css(swatch.rgb);
+}
+
 const styles = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  disabled: { opacity: 0.4 },
-  option: {
-    flexBasis: '22%', flexGrow: 1, minHeight: touchTarget, paddingVertical: space.xs,
-    alignItems: 'center', justifyContent: 'center', gap: space.xs,
-    borderRadius: radius.control, borderWidth: 2, borderColor: 'transparent', backgroundColor: colors.raised,
+  picker: { flexGrow: 1, justifyContent: 'center' },
+  labels: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: space.lg },
+  label: { color: colors.muted, fontSize: 14, lineHeight: 20 },
+  name: { color: colors.ink, fontSize: 14, lineHeight: 20 },
+  lens: {
+    flexGrow: 1, minHeight: 36, maxHeight: 72, marginTop: 6, marginHorizontal: space.lg,
+    borderRadius: 36, borderWidth: 2, borderColor: colors.ink,
   },
-  selected: { borderColor: colors.accent },
-  pressed: { opacity: 0.75 },
-  swatch: { width: 18, height: 18, borderRadius: 9, borderWidth: 1, borderColor: colors.muted },
-  name: { color: colors.muted, fontSize: 12 },
-  selectedName: { color: colors.text, fontWeight: '700' },
+  rail: { flexDirection: 'row', height: touchTarget, marginTop: space.xs, marginHorizontal: space.md },
+  slot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  ring: {
+    width: 34, height: 34, borderRadius: 17, borderWidth: 2, borderColor: 'transparent',
+    alignItems: 'center', justifyContent: 'center',
+  },
+  ringSelected: { borderColor: colors.ink },
+  dot: { width: 20, height: 20, borderRadius: 10, borderWidth: 1, borderColor: 'rgba(0, 0, 0, 0.25)' },
 });

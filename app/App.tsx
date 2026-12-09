@@ -5,7 +5,7 @@ import { RuntimeProvider } from './src/ui/hooks/useRuntime';
 export default function App() {
   return (
     <RuntimeProvider>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <AppShell />
     </RuntimeProvider>
   );

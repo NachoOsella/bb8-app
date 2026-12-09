@@ -24,16 +24,18 @@ export function connectionStatus(state: ConnectionState): Status {
   }
 }
 
+export type PowerStatus = Status & { surface: string };
+
 // Power state codes: doc 04 §4.1.
-const POWER_STATUS: Record<number, Status> = {
-  1: { label: 'Charging', color: colors.success },
-  2: { label: 'OK', color: colors.success },
-  3: { label: 'Low', color: colors.warning },
-  4: { label: 'Critical', color: colors.danger },
+const POWER_STATUS: Record<number, PowerStatus> = {
+  1: { label: 'Charging', color: colors.success, surface: colors.successSurface },
+  2: { label: 'OK', color: colors.success, surface: colors.successSurface },
+  3: { label: 'Low', color: colors.warning, surface: colors.warningSurface },
+  4: { label: 'Critical', color: colors.plate, surface: colors.red },
 };
 
-export function powerStatus(power: PowerState): Status {
-  return POWER_STATUS[power.state] ?? { label: 'Unknown', color: colors.muted };
+export function powerStatus(power: PowerState): PowerStatus {
+  return POWER_STATUS[power.state] ?? { label: 'Unknown', color: colors.muted, surface: colors.recess };
 }
 
 function transportMessage(error: TransportError): string {

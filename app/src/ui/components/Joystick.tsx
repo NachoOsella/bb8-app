@@ -1,8 +1,9 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react';
 import { Animated, PanResponder, StyleSheet, View, type NativeTouchEvent } from 'react-native';
 import { colors } from '../theme';
+import { Melt } from './Melt';
 
-const KNOB = 76;
+const CAP = 0.39; // of the well's diameter
 const HEARTBEAT_MS = 175; // doc 06: 150–200 ms keeps the controller's 500 ms dead man fed
 const DEAD_ZONE = 0.1; // doc 06; drawn only, the controller applies it
 
@@ -10,15 +11,15 @@ export type JoystickHandle = { cancel: () => void };
 
 type Props = {
   size: number;
-  disabled: boolean;
   /** Both callbacks must be stable: changing one ends the current drag. */
   onVector: (x: number, y: number) => void;
   onRelease: () => void;
   ref?: Ref<JoystickHandle>;
 };
 
-export function Joystick({ size, disabled, onVector, onRelease, ref }: Props) {
-  const radius = (size - KNOB) / 2;
+export function Joystick({ size, onVector, onRelease, ref }: Props) {
+  const cap = Math.round(size * CAP);
+  const radius = (size - cap) / 2 - 2;
 
   const control = useMemo(() => {
     const thumb = new Animated.ValueXY();
@@ -37,7 +38,7 @@ export function Joystick({ size, disabled, onVector, onRelease, ref }: Props) {
     };
 
     const responder = PanResponder.create({
-      onStartShouldSetPanResponder: () => !disabled,
+      onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => false,
       onPanResponderTerminationRequest: () => false,
       onPanResponderGrant: ({ nativeEvent }) => {
@@ -71,7 +72,7 @@ export function Joystick({ size, disabled, onVector, onRelease, ref }: Props) {
     });
 
     return { thumb, stop, panHandlers: responder.panHandlers };
-  }, [radius, disabled, onVector, onRelease]);
+  }, [radius, onVector, onRelease]);
 
   // Unmounting, losing the connection, or resizing ends the drag and stops the robot.
   useEffect(() => control.stop, [control]);
@@ -85,32 +86,34 @@ export function Joystick({ size, disabled, onVector, onRelease, ref }: Props) {
       accessible
       accessibilityLabel="Drive joystick"
       accessibilityHint="Drag to drive BB-8. Lift your finger to stop."
-      accessibilityState={{ disabled }}
-      style={[styles.base, { width: size, height: size, borderRadius: size / 2 }, disabled && styles.disabled]}
+      style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
     >
-      {/* Children ignore touches so every event targets the base. */}
+      {/* Children ignore touches so every event targets the well. */}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
         <View style={[styles.travel, { width: radius * 2, height: radius * 2, borderRadius: radius }]} />
-        <View style={[styles.crosshair, { width: size * 0.86, height: 1 }]} />
-        <View style={[styles.crosshair, { width: 1, height: size * 0.86 }]} />
+        <View style={[styles.deadZone, { width: deadZone, height: deadZone, borderRadius: deadZone / 2 }]} />
         <Animated.View
           style={[
-            styles.knob, !disabled && styles.knobGlow, { transform: control.thumb.getTranslateTransform() },
+            styles.cap,
+            { width: cap, height: cap, borderRadius: cap / 2, transform: control.thumb.getTranslateTransform() },
           ]}
-        />
-        <View style={[styles.deadZone, { width: deadZone, height: deadZone, borderRadius: deadZone / 2 }]} />
+        >
+          <View style={[styles.ring, { width: cap * 0.7, height: cap * 0.7, borderRadius: cap * 0.35 }]} />
+        </Animated.View>
       </View>
+      <Melt size={size} color={colors.orange} endScale={CAP * 0.7} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  base: { backgroundColor: colors.card, borderWidth: 2, borderColor: colors.border },
-  disabled: { opacity: 0.4 },
+  well: { backgroundColor: colors.ink },
   center: { alignItems: 'center', justifyContent: 'center' },
-  travel: { position: 'absolute', borderWidth: 1, borderColor: colors.border },
-  crosshair: { position: 'absolute', backgroundColor: colors.border },
-  knob: { width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: colors.accent },
-  knobGlow: { boxShadow: '0 0 24px rgba(249, 115, 22, 0.45)' },
-  deadZone: { position: 'absolute', borderWidth: 1, borderColor: colors.text },
+  travel: { position: 'absolute', borderWidth: 1, borderColor: colors.inkLine },
+  deadZone: { position: 'absolute', borderWidth: 1, borderColor: colors.faint },
+  cap: {
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: colors.bone, boxShadow: '0 8px 16px rgba(0, 0, 0, 0.5)',
+  },
+  ring: { borderWidth: 6, borderColor: colors.orange },
 });

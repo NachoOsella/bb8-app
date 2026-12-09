@@ -16,7 +16,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Native Kotlin:* most direct for Android, but UI iteration is slower and there is no web option for developing the UI on Linux.
   - *NitroUI:* a new framework that renders native views from React; its website does not mention Bluetooth and its maturity is unclear. Unnecessary risk.
   - *Rust + UniFFI:* appealing, but a lot of integration work to get started.
-- **Consequences:** TypeScript throughout the logic; tests with Jest; real BLE radio is tested only on the phone. (The initial idea of running the UI in a browser was rejected in ADR-015.)
+- **Consequences:** TypeScript throughout the logic; tests with `bun:test`; real BLE radio is tested only on the phone. (The initial idea of running the UI in a browser was rejected in ADR-015.)
 
 ## ADR-002 — Android only
 
@@ -115,7 +115,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 - **Status:** Accepted
 - **Context:** The developer explicitly requested not to end up with hundreds of tests that slow down development. With agents writing code, the natural tendency is to test everything.
-- **Decision:** Test only what meets the criteria in [`12-development-testing.md`](12-development-testing.md#test-policy-critical-tests-only): silent protocol errors, physical safety, central algorithm invariants, and real bugs. `npm test` < 10 s. Simulator and replay checks are **opt-in** (`check:sim`, `check:replay`), not part of the default suite.
+- **Decision:** Test only what meets the criteria in [`12-development-testing.md`](12-development-testing.md#test-policy-critical-tests-only): silent protocol errors, physical safety, central algorithm invariants, and real bugs. `bun test` < 10 s. Simulator and replay checks are **opt-in** (`check:sim`, `check:replay`), not part of the default suite.
 - **Rejected alternatives:**
   - *High coverage in every layer:* slow to run and maintain; many detail tests break with every refactor.
   - *No tests:* byte and safety errors would be found with the robot, which is slow and expensive.
@@ -173,5 +173,5 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 - **Decision:** Use **Bun** (`bun install`, `bun test`, `bun run`, `bunx`) as the package manager, script runner, and unit test runner for `app/` and `tools/`. Keep `bun.lock` instead of `package-lock.json`. Android builds still use standard Expo/React Native (`bunx expo prebuild`, `bunx expo run:android`).
 - **Rejected alternatives:**
   - *Node + npm + Jest:* slower installs and extra Jest/TypeScript transform dependencies for a tiny critical-test suite.
-- **Consequences:** Faster installs and sub-second `bun test` runs. Tests use `bun:test` (`describe`, `test`, `expect`, and injected clocks/schedulers where timing is tested). Offline Node/TypeScript scripts in `tools/` run directly with `bun`.
-- **Affected docs:** 01, 12, 13, AGENTS.md.
+- **Consequences:** Faster installs and sub-second `bun test` runs. Tests use `bun:test` (`describe`, `test`, `expect`, and injected clocks/schedulers where timing is tested). Offline TypeScript scripts in `tools/` run directly with `bun`.
+- **Affected docs:** 01, 02, 05, 06, 07, 08, 11, 12, 13, 14, 18, AGENTS.md, README.md, `.agent/skills/` (exploration-planning, occupancy-slam, ble-transport, android-device-testing, session-replay-sim, ml-map-exploration), and `.agent/templates/manual-test.md`.

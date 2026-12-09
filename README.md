@@ -35,6 +35,6 @@ An Android app that gives a Sphero BB-8 a second life after its official app bec
 
 ## Stack (summary)
 
-React Native + Expo (development build) · TypeScript · native BLE library (to be chosen in Phase 0) · Skia for the map (from Phase 4; package depends on Vulkan) · `react-native-audio-api` for sound synthesis (Phase 8) · Jest for a small number of critical tests · HTML viewer for debugging on Linux · optional Phase 9 ML: offline Python/PyTorch training in `tools/ml/`, pure-TypeScript inference in the app. Android only.
+React Native + Expo (development build) · TypeScript · native BLE library (to be chosen in Phase 0) · Skia for the map (from Phase 4; package depends on Vulkan) · `react-native-audio-api` for sound synthesis (Phase 8) · Bun for tooling and a small number of critical tests (`bun:test`) · HTML viewer for debugging on Linux · optional Phase 9 ML: offline Python/PyTorch training in `tools/ml/`, pure-TypeScript inference in the app. Android only.
 
 > **Revision 3 (2026-12-09):** adds gated Phase 9 under ADR-019. Revision 2 followed the external review of SLAM, protocol, and roadmap. See the current session report in [`.agent/journal/2026-12-09-phase9-ml-design.md`](.agent/journal/2026-12-09-phase9-ml-design.md).

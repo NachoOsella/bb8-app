@@ -35,7 +35,7 @@ Details are in [`docs/05-ble-transport.md`](../../../docs/05-ble-transport.md). 
 For each candidate, continue until one passes:
 
 0. Beforehand (Phase 0.1): use a generic BLE app to read the properties of each characteristic and record them in doc 04 §2.2.
-1. Install with its config plugin; run `npx expo prebuild --platform android`; then `npx expo run:android`.
+1. Install with its config plugin; run `bunx expo prebuild --platform android`; then `bunx expo run:android`.
 2. Scan → connect → handshake (doc 04 §2.3) → set main LED to red (bytes in doc 04 §3.5).
 3. Subscribe to `…2ba6…` and confirm that the response `FF FF 00 00 01 FE` arrives (MRSP 00 for SEQ 0).
 

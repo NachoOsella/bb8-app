@@ -63,10 +63,10 @@ Every change climbs as far up the ladder as possible. The agent reports **the hi
 
 | Level | Evidence | Can an agent do it? |
 |---|---|---|
-| 1 | Compiles (`tsc --noEmit`) and lint passes | Yes |
-| 2 | `npm test` passes (< 10 s) | Yes |
-| 3 | `npm run check:sim`: metrics do not worsen (only if `brain/` was touched) | Yes |
-| 4 | `npm run check:replay`: no unexpected differences (only if `protocol/` or `brain/` was touched) | Yes |
+| 1 | Compiles (`bun run typecheck`) and lint passes | Yes |
+| 2 | `bun test` passes (< 10 s) | Yes |
+| 3 | `bun run check:sim`: metrics do not worsen (only if `brain/` was touched) | Yes |
+| 4 | `bun run check:replay`: no unexpected differences (only if `protocol/` or `brain/` was touched) | Yes |
 | 5 | Result reviewed in the HTML viewer (`tools/viewer/`) when maps or trajectories are affected | Yes, if browser is available |
 | 6 | Manual test on phone + BB-8 with report and recorded session | **No**: leave instructions |
 

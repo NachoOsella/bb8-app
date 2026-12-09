@@ -56,8 +56,8 @@ Notes:
 | Class | Purpose | Runs on |
 |---|---|---|
 | `NativeBleTransport` | Real robot | Phone |
-| `FakeTransport` | Controller tests: responds to each command that requests a response with `OK` and the same SEQ, and can inject scripted asynchronous messages | Jest |
-| `SimTransport` | Connects the controller to the simulator (doc 11): decodes `roll`, moves the simulated robot, and emits streaming and collisions | Jest, simulator CLI |
+| `FakeTransport` | Controller tests: responds to each command that requests a response with `OK` and the same SEQ, and can inject scripted asynchronous messages | `bun:test` |
+| `SimTransport` | Connects the controller to the simulator (doc 11): decodes `roll`, moves the simulated robot, and emits streaming and collisions | `bun:test`, simulator CLI |
 
 There is no web UI or `ReplayTransport` (ADR-015): replay and the viewer work directly with session files (doc 11).
 

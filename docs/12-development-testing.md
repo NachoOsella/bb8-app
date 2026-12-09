@@ -48,7 +48,7 @@ Write a test **only** if it meets at least one of these conditions:
 | `brain` + `expression` | Collisions during an animation do not reach SLAM; canceling an animation ends with `stop` | Invariant / safety |
 | `brain/ml` (Phase 9) | **One** table-driven forward test for the exported 9A/9B models: compare outputs with fixed PyTorch reference vectors at relative tolerance ~1e-4 and verify identical repeated output | Silent cross-runtime numeric mismatch / determinism |
 
-Approximately **18 tests through Phase 8**, plus this **single** critical ML test in Phase 9 (about 19 total). No per-operator or training-loop test suite is added to `npm test`. Model-quality gates are evaluated separately with `npm run check:sim` and real sessions (doc 18). Keep the full default suite under 10 seconds.
+Approximately **18 tests through Phase 8**, plus this **single** critical ML test in Phase 9 (about 19 total). No per-operator or training-loop test suite is added to `bun test`. Model-quality gates are evaluated separately with `bun run check:sim` and real sessions (doc 18). Keep the full default suite under 10 seconds.
 
 If a phase seems to need many more, check whether the tests cover details rather than behavior.
 
@@ -59,12 +59,12 @@ If a phase seems to need many more, check whether the tests cover details rather
             │ Manual test on phone  │  a few, with a step list (template)
             │ + BB-8               │
             ├───────────────────────┤
-            │ Replay real sessions  │  opt-in: npm run check:replay
+            │ Replay real sessions  │  opt-in: bun run check:replay
             │ (snapshots)           │
             ├───────────────────────┤
-            │ Simulator: scenarios  │  opt-in: npm run check:sim
+            │ Simulator: scenarios  │  opt-in: bun run check:sim
             ├───────────────────────┤
-            │ Critical tests (Jest) │  npm test, < 10 s
+            │ Critical tests (Bun)  │  bun test, < 10 s
             └───────────────────────┘
 ```
 
@@ -83,15 +83,15 @@ If a phase seems to need many more, check whether the tests cover details rather
 - Heavy native dependencies (Skia, audio) are added only when needed (ADR-017): Phases 0–3 use only the BLE library.
 - **Fallback:** if local compilation fails, EAS Build (Expo cloud) can generate the development APK; install it with `adb install` and use local Metro.
 
-Reference versions (December 2026, to be pinned in Phase 0): Expo SDK 58, React Native 0.88, Jest 30, `react-native-gesture-handler` 3.5, `react-native-reanimated` 4.8. Later: `react-native-skia` 3.14 or `@shopify/react-native-skia` 2.14 depending on Vulkan (Phase 4), `react-native-audio-api` 1.0 (Phase 8).
+Reference versions (December 2026, to be pinned in Phase 0): Bun 1.4.x, Expo SDK 58, React Native 0.88, `react-native-gesture-handler` 3.5, `react-native-reanimated` 4.8. Later: `react-native-skia` 3.14 or `@shopify/react-native-skia` 2.14 depending on Vulkan (Phase 4), `react-native-audio-api` 1.0 (Phase 8).
 
 ## Expo project with development build
 
 BLE modules are native, so **Expo Go is not suitable**. Workflow:
 
 1. Add the chosen BLE library and its config plugin to `app.json` (permissions from doc 05).
-2. Run `npx expo prebuild --platform android` (generates `android/`; it can be regenerated, so do not edit manually unless necessary and documented).
-3. Run `npx expo run:android` with the phone connected: build, install, and open the app connected to Metro.
+2. Run `bunx expo prebuild --platform android` (generates `android/`; it can be regenerated, so do not edit manually unless necessary and documented).
+3. Run `bunx expo run:android` with the phone connected: build, install, and open the app connected to Metro.
 4. For JS-only changes, use hot reload; for native changes (new library, permissions), rebuild.
 
 Retrieve sessions from the phone with Share or `adb exec-out run-as` (doc 11 §1); direct `adb pull` does not work with the app's private storage.
@@ -108,9 +108,9 @@ Retrieve sessions from the phone with Share or `adb exec-out run-as` (doc 11 §1
 
 | What | How |
 |---|---|
-| Critical tests (protocol, safety, invariants) | `npm test` (Jest, Node, < 10 s) |
-| Complete behaviors | `npm run check:sim` or the simulator CLI (doc 11) |
-| Regression with real data | `npm run check:replay` |
+| Critical tests (protocol, safety, invariants) | `bun test` (`bun:test`, < 10 s) |
+| Complete behaviors | `bun run check:sim` or the simulator CLI (doc 11) |
+| Regression with real data | `bun run check:replay` |
 | View maps, trajectories, and particles | HTML viewer in `tools/viewer/` (doc 11 §4) |
 
 The app **does not** run in a browser (ADR-015): screens are tested on the phone.
@@ -129,7 +129,7 @@ A PC CLI for communicating with the BB-8 over Bluetooth was rejected: `@abandonw
 
 ## Continuous integration (when a remote repository exists)
 
-On each push: `tsc --noEmit`, lint, and `npm test`. Heavy checks (`check:sim`, `check:replay`) may run in CI because they do not slow down local development, but are never mandatory on the local machine. No step requires hardware.
+On each push: `bun run typecheck`, `bun run lint`, and `bun test`. Heavy checks (`check:sim`, `check:replay`) may run in CI because they do not slow down local development, but are never mandatory on the local machine. No step requires hardware.
 
 ## Manual test strategy
 

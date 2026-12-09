@@ -21,7 +21,7 @@ Format and tools are in [`docs/11-session-recording-replay.md`](../../../docs/11
 
 ## Analyzing a session (typical task)
 
-1. `npm run replay -- recordings/<file>.ndjson --from-rx --out out/<file>/`
+1. `bun run replay -- recordings/<file>.ndjson --from-rx --out out/<file>/`
 2. Read `summary.md`: duration, collisions, resampling, maximum spread, events.
 3. Open the session and `frames.ndjson` in the viewer (`tools/viewer/`); inspect `map.png` and `trajectory.csv`.
 4. Look for anomalies:
@@ -34,7 +34,7 @@ Format and tools are in [`docs/11-session-recording-replay.md`](../../../docs/11
 ## Adding a regression session
 
 1. Copy the session to `recordings/regression/` (no personal data in `mark`).
-2. Generate and review the snapshot: `npm run replay -- <file> --out recordings/snapshots/<name>/`.
+2. Generate and review the snapshot: `bun run replay -- <file> --out recordings/snapshots/<name>/`.
 3. Inspect the map and record in the journal why it was approved.
 
 ## Extending the simulator

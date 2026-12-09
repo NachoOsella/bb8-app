@@ -31,7 +31,7 @@ Design is in [`docs/08-exploration-navigation.md`](../../../docs/08-exploration-
 1. Add a row to the table in doc 08 §1 (inputs, output, termination, phase).
 2. If the mode machine changes, update its diagram.
 3. Implement in `behaviors/<Name>.ts`. No dedicated tests except for safety rules (doc 12).
-4. Add a simulator scenario with a measurable success criterion (`npm run check:sim`); inspect it in the viewer.
+4. Add a simulator scenario with a measurable success criterion (`bun run check:sim`); inspect it in the viewer.
 
 ## Critical tests (only two)
 

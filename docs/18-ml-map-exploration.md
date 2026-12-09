@@ -9,7 +9,7 @@ All model sizes, operation counts, training durations, and inference latencies b
 ## 1. Runtime and training boundary
 
 - `app/src/brain/ml/` contains only deterministic inference in pure TypeScript. It has no Python, PyTorch, TFLite, ONNX Runtime, native ML library, or external package dependency. It imports only `app/src/shared/`.
-- Offline training tools live under `tools/ml/`, outside `app/`. Python and PyTorch are used only to train and export models. Dataset generation, simulator episodes, replay, model inference, and post-training metric evaluation use TypeScript/Node.
+- Offline training tools live under `tools/ml/`, outside `app/`. Python and PyTorch are used only to train and export models. Dataset generation, simulator episodes, replay, model inference, and post-training metric evaluation use TypeScript/Bun.
 - No training, model conversion, Python runtime, or native ML runtime is included in the Android app.
 - The existing classical `Explore`, `WallFollow`, A*, and return-home safety behavior remains available as the default and fallback (doc 08).
 - ML inference produces a separate prediction layer or a high-level action. It never writes predictions into the confirmed SLAM map and never emits motor commands.
@@ -189,9 +189,9 @@ Rewards use simulator ground truth during training only; neither the app nor its
 
 Reward coefficients, clipping, termination conditions, and `rewardVersion` are explicit training configuration. Tune them on training/validation layouts only and record them; do not select them on the final test set.
 
-### Offline PPO and Node ↔ Python rollout protocol
+### Offline PPO and Bun ↔ Python rollout protocol
 
-Training lives in `tools/ml/rl/` and uses PPO in PyTorch. Node workers run **complete simulator episodes** using `app/src/sim/`, the training SLAM configuration (N ≈ 30–40 particles), and the frozen exported policy snapshot through the same pure-TypeScript `brain/ml` inference used by the app. Python does not call Node at each time step: a worker returns one complete episode buffer after termination/truncation.
+Training lives in `tools/ml/rl/` and uses PPO in PyTorch. Bun workers run **complete simulator episodes** using `app/src/sim/`, the training SLAM configuration (N ≈ 30–40 particles), and the frozen exported policy snapshot through the same pure-TypeScript `brain/ml` inference used by the app. Python does not call Bun at each time step: a worker returns one complete episode buffer after termination/truncation.
 
 For protocol version 1, each rollout job has a JSON header with:
 
@@ -210,7 +210,7 @@ Each completed episode returns one header plus one packed binary payload. The ep
 | `oldLogProb` | little-endian Float32 `[T]` | Log probability under the frozen behavior policy |
 | `terminated` | Uint8 `[T]` | 1 for terminal state, 0 otherwise; episode truncation is marked separately in the header |
 
-The Node worker derives each episode seed deterministically from `(baseSeed, policyVersion, workerIndex, episodeOrdinal)` and records the resulting 32-bit seed; no clock or unseeded randomness is used. Python rejects incompatible schema/feature/action versions or a policy hash mismatch. It computes value estimates/advantages and PPO updates from the returned batch, then starts the next rollout with a new immutable `policyVersion`. Store scenario, SLAM parameters, reward configuration, software revision, and artifact hashes alongside the run for reproducibility.
+The Bun worker derives each episode seed deterministically from `(baseSeed, policyVersion, workerIndex, episodeOrdinal)` and records the resulting 32-bit seed; no clock or unseeded randomness is used. Python rejects incompatible schema/feature/action versions or a policy hash mismatch. It computes value estimates/advantages and PPO updates from the returned batch, then starts the next rollout with a new immutable `policyVersion`. Store scenario, SLAM parameters, reward configuration, software revision, and artifact hashes alongside the run for reproducibility.
 
 ### Domain randomization
 
@@ -228,7 +228,7 @@ Keep separate fixed validation and test scenario suites. Domain randomization is
 
 ### Evaluation and activation gate
 
-Evaluate the exported policy with the **full SLAM (N = 150)** using `npm run check:sim`, compared against classic `Explore`, using the same room/seed set:
+Evaluate the exported policy with the **full SLAM (N = 150)** using `bun run check:sim`, compared against classic `Explore`, using the same room/seed set:
 
 - At least 100 held-out randomized episodes across at least 5 room/furniture categories.
 - Wall coverage per simulated minute improves by at least 15% over classic `Explore`.

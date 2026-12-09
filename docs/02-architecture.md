@@ -80,10 +80,10 @@ Offline tools live outside the app and are never included in the Android build:
 ```
 tools/ml/
 ├── map-completion/       # synthetic dataset pipeline, PyTorch training and export
-└── rl/                   # Node simulator workers and offline PPO training pipeline
+└── rl/                   # Bun simulator workers and offline PPO training pipeline
 ```
 
-Node workers run the TypeScript simulator/SLAM and the same `brain/ml` inference used by the app in complete episodes; Python/PyTorch is used only to train and export models. Dataset generation and evaluation use TypeScript/Node. See doc 18.
+Bun workers run the TypeScript simulator/SLAM and the same `brain/ml` inference used by the app in complete episodes; Python/PyTorch is used only to train and export models. Dataset generation and evaluation use TypeScript/Bun. See doc 18.
 
 ## Dependency rules
 
@@ -98,7 +98,7 @@ Node workers run the TypeScript simulator/SLAM and the same `brain/ml` inference
 | `brain` core | `shared` and its internal pure modules (`brain/ml`, `brain/map/predicted`) | protocol, transport, controller, React, timers, file I/O |
 | `brain/ml` | `shared` only | every other app layer, React, native modules, Python, PyTorch, file I/O |
 | `brain/map/predicted` | `shared`; receives prediction arrays as parameters | confirmed SLAM map mutation, platform APIs, model loading |
-| `tools/ml` (offline, outside `app/`) | Python/PyTorch training/export; Node workers may call TypeScript `sim`, `brain/slam`, `brain/ml`, and `shared` | app runtime, transport, controller, Android/native packaging |
+| `tools/ml` (offline, outside `app/`) | Python/PyTorch training/export; Bun workers may call TypeScript `sim`, `brain/slam`, `brain/ml`, and `shared` | app runtime, transport, controller, Android/native packaging |
 | `expression` | `shared`, injected audio API | `brain` (receives events, does not import it), `controller` (emits requests) |
 | `recorder` | `shared`, injected `expo-file-system` | `brain`, `ui` |
 | `runtime` | everything except `ui`, `sim`, and `transport/testing` | `ui` |

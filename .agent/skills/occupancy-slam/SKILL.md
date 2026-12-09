@@ -36,7 +36,7 @@ Full design is in [`docs/07-slam.md`](../../../docs/07-slam.md) (revision 2). Th
 - Determinism of a short synthetic session.
 - **No bias in empty space** (doc 07 §13).
 
-Nothing else in `npm test`. Validate the rest with `npm run check:sim` and `npm run check:replay`, always comparing against the baseline and inspecting the result in the viewer (`tools/viewer/`).
+Nothing else in `bun test`. Validate the rest with `bun run check:sim` and `bun run check:replay`, always comparing against the baseline and inspecting the result in the viewer (`tools/viewer/`).
 
 ## Exit criterion
 

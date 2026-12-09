@@ -77,10 +77,10 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 
 ## 2. Replay
 
-Command-line tool in `tools/replay/` (Node + TypeScript, runs the same code from `app/src/`).
+Command-line tool in `tools/replay/` (Bun + TypeScript, runs the same code from `app/src/`).
 
 ```
-npm run replay -- recordings/20261215-1830-living.ndjson \
+bun run replay -- recordings/20261215-1830-living.ndjson \
   [--from-rx] [--seed 12345] [--params params.json] \
   [--out out/] [--metrics] [--snapshot-check]
 ```
@@ -97,7 +97,7 @@ It:
    - when using the simulator, `metrics.json` (ATE, precision/recall, calibration; always also for the baseline, doc 07 §12–13).
 4. With `--snapshot-check`, compares the map to the approved one in `recordings/snapshots/` and fails if they differ.
 
-`npm run check:replay` replays every session in `recordings/regression/` with `--snapshot-check`.
+`bun run check:replay` replays every session in `recordings/regression/` with `--snapshot-check`.
 
 To view an animated replay, use the HTML viewer (§4).
 
@@ -105,7 +105,7 @@ To view an animated replay, use the HTML viewer (§4).
 
 ## 3. Simulator
 
-Code in `app/src/sim/` (pure, used by `SimTransport` and tools) with CLI in `tools/sim/`. `npm run check:sim` runs scenarios with multiple seeds and compares against criteria in docs 07 §12 and 08 §7.
+Code in `app/src/sim/` (pure, used by `SimTransport` and tools) with CLI in `tools/sim/`. `bun run check:sim` runs scenarios with multiple seeds and compares against criteria in docs 07 §12 and 08 §7.
 
 ### World
 
@@ -130,7 +130,7 @@ Code in `app/src/sim/` (pure, used by `SimTransport` and tools) with CLI in `too
 
 ### Integration
 
-- `SimTransport` (doc 05) connects the real controller to the simulator for controller tests and running the full runtime in Node without a robot.
+- `SimTransport` (doc 05) connects the real controller to the simulator for controller tests and running the full runtime in Bun without a robot.
 - The CLI can run complete behaviors (`Explore`, `GoTo`) in accelerated time and produce NDJSON sessions with the same format as real sessions, plus a `truth.json` file with the ground-truth trajectory and map.
 
 ### Calibrating the simulator with real data
@@ -145,12 +145,12 @@ Replaces the web UI (ADR-015). A static page, with no framework or heavy depende
 - **Drawing** in 2D `<canvas>`: map (same palette as the app), raw locator trajectory, estimated trajectory, collisions (new/known), wall segments, particle cloud, overlaid ground-truth map with transparency.
 - **Controls:** play/pause, timeline, speed, toggleable layers, zoom and pan, click a cell to view its L.
 - **No logic of its own:** it only draws what replay or simulator produced. If the viewer needs data, add it to `frames.ndjson`; do not recalculate it in the viewer.
-- It can be bundled by `esbuild` into one file if reusing types from `app/src/recorder/schema.ts` is useful.
+- It can be bundled into one file with `bun build` if reusing types from `app/src/recorder/schema.ts` is useful.
 
 ## 5. Synthetic ML datasets and evaluation (Phase 9)
 
 - Generate 9A training pairs offline under `tools/ml/map-completion/` using the TypeScript simulator (`app/src/sim/`) and project SLAM: sparse/noisy map crops plus simulator ground-truth occupancy crops. Training data is synthetic only. Split by room geometry/layout before generating train, validation, and held-out test episodes; do not leak the same base layout across splits. Exact shapes, channels, and labels are in doc 18.
 - Store dataset manifests with schema/feature versions, room-layout ID, simulator/SLAM revisions, noise parameters, split, and deterministic seed. Keep large generated datasets out of the app package and do not check them into recordings or the default regression fixture set.
-- Use simulator `truth.json` and `npm run check:sim` to evaluate 9A precision, recall, and invented-wall false positives, and 9B wall coverage per minute/collision and ATE against Classic `Explore`. Use the full SLAM (N = 150) for final policy evaluation; lower particle counts are only for PPO training rollouts.
+- Use simulator `truth.json` and `bun run check:sim` to evaluate 9A precision, recall, and invented-wall false positives, and 9B wall coverage per minute/collision and ATE against Classic `Explore`. Use the full SLAM (N = 150) for final policy evaluation; lower particle counts are only for PPO training rollouts.
 - Record model ID/version/hash and policy in the session header and `ml` lines so replays identify the exact inference artifact and decisions. Replay recorded real sessions for regression and compare alternating Classic/RL runs; real sessions are evaluation only for the 9A model, not training data. Ground-truth comparison in a real room requires a manually surveyed reference map (doc 18).
 - A model that does not beat its classical alternative on held-out simulation and real-session evaluation remains disabled. See the quantitative gates in doc 18.

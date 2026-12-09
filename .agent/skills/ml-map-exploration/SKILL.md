@@ -13,7 +13,7 @@ The design and activation gates are in [`docs/18-ml-map-exploration.md`](../../.
 ## Non-negotiable boundaries
 
 1. **No ML runtime in the app:** no Python, PyTorch, TFLite, ONNX Runtime, or native ML library under `app/`.
-2. Python/PyTorch is used only to train and export models under `tools/ml/`. Dataset generation, simulation episodes, replay, and evaluation run in TypeScript/Node workers.
+2. Python/PyTorch is used only to train and export models under `tools/ml/`. Dataset generation, simulation episodes, replay, and evaluation run in TypeScript/Bun workers.
 3. Runtime inference lives in `app/src/brain/ml/`, pure TypeScript, deterministic, no external dependencies, and imports only `shared/`.
 4. Export Float32 tensors as `weights.bin` plus `manifest.json` with model/format/feature versions, tensor shapes/offsets, and SHA-256. Check the model-package size against the ~500 KB design budget; measure rather than assume.
 5. Do not allocate in the forward pass. Build fixed workspace buffers once and reuse them.
@@ -35,4 +35,4 @@ The design and activation gates are in [`docs/18-ml-map-exploration.md`](../../.
 
 ## PPO rollout protocol review
 
-When working on `tools/ml/rl/`, verify each complete-episode buffer includes its schema, feature/action/reward versions, frozen policy hash/version, deterministic episode seed, scenario ID, array dtypes/shapes/offsets, and the full sequence of observations/actions/rewards/log-probabilities/termination flags. Keep Python↔Node communication at job/episode boundaries, not per simulation step.
+When working on `tools/ml/rl/`, verify each complete-episode buffer includes its schema, feature/action/reward versions, frozen policy hash/version, deterministic episode seed, scenario ID, array dtypes/shapes/offsets, and the full sequence of observations/actions/rewards/log-probabilities/termination flags. Keep Python↔Bun communication at job/episode boundaries, not per simulation step.

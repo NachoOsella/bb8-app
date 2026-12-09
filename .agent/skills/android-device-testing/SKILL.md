@@ -18,7 +18,7 @@ Environment details are in [`docs/12-development-testing.md`](../../../docs/12-d
 ## Before requesting a manual test
 
 - [ ] Verification levels 1–5 have been completed (doc 14 §2.5).
-- [ ] If native code changed (library, permissions, `app.json`), explain that `npx expo prebuild --platform android` and a rebuild are needed. If the PC cannot handle it (NDK/C++), mention the Gradle or EAS Build limits (doc 12).
+- [ ] If native code changed (library, permissions, `app.json`), explain that `bunx expo prebuild --platform android` and a rebuild are needed. If the PC cannot handle it (NDK/C++), mention the Gradle or EAS Build limits (doc 12).
 - [ ] Session recording is enabled in that build.
 
 ## Writing the manual test
@@ -35,7 +35,7 @@ Use `.agent/templates/manual-test.md`. Good practices:
 
 ```bash
 adb devices                                  # the phone should appear as "device"
-npx expo run:android                         # build, install, and open
+bunx expo run:android                         # build, install, and open
 adb reverse tcp:8081 tcp:8081                # Metro over USB
 adb logcat | grep -i -E "ble|bluetooth|ReactNativeJS"
 adb exec-out run-as <package> tar -cf - files/recordings | tar -xf - -C ./   # sessions (debuggable build; doc 11 §1, Q14)

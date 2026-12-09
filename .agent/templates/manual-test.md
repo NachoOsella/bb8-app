@@ -8,7 +8,7 @@
 
 - [ ] BB-8 charged (at least 15 minutes on the base) and off the base.
 - [ ] Official app closed and no other device connected to the BB-8.
-- [ ] Phone has the latest build (`npx expo run:android`).
+- [ ] Phone has the latest build (`bunx expo run:android`).
 - [ ] Floor cleared: <area and size>.
 - [ ] Session recording enabled.
 - [ ] <other requirements: measuring tape, floor-marking tape, etc.>

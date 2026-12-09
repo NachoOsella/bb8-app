@@ -280,17 +280,17 @@ If this is not met after a bounded period (for example, 4 weeks of work in Phase
 
 ## 13. How to test
 
-1. **Critical tests in `npm test`** (doc 12 policy):
+1. **Critical tests in `bun test`** (doc 12 policy):
    - copy-on-write: writing to one particle's map does not change another particle's map when they shared chunks;
    - resampling: expected proportions with known weights and a fixed seed;
    - determinism: short synthetic session + seed → same `bestPose` and map in two runs;
    - **no bias in empty space:** perfect odometry, a straight 2 m path and another parallel path 10 cm away, no collisions → particle mean stays < 1 cm from ground truth and there are no resampling events. (This test would have detected P1.)
-2. **Simulator scenarios** (`npm run check:sim`, opt-in) with known ground-truth map; metrics:
+2. **Simulator scenarios** (`bun run check:sim`, opt-in) with known ground-truth map; metrics:
    - **ATE:** RMSE between estimated and true trajectory.
    - **Occupancy precision/recall** over cells with |L| > 1, against the ground-truth map dilated by 1 cell.
    - **Calibration:** fraction of time actual error is less than 2 × `spread.posM`.
    - Always compare against the baseline (§12).
-3. **Regression** (`npm run check:replay`, opt-in): real sessions + fixed seed → approved snapshot.
+3. **Regression** (`bun run check:replay`, opt-in): real sessions + fixed seed → approved snapshot.
 
 ## 14. Known risks
 

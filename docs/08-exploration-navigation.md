@@ -139,8 +139,8 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 
 ## 7. Testing
 
-- **Critical tests** (doc 12): A* does not cross hard-inflated obstacles; no route → `failed`. Nothing else in `npm test`.
-- **Simulator** (`npm run check:sim`, opt-in): test rooms (empty, box in the middle, L-shaped, narrow corridor, chair legs). Criteria:
+- **Critical tests** (doc 12): A* does not cross hard-inflated obstacles; no route → `failed`. Nothing else in `bun test`.
+- **Simulator** (`bun run check:sim`, opt-in): test rooms (empty, box in the middle, L-shaped, narrow corridor, chair legs). Criteria:
   - `Explore` covers ≥ 90% of actual walls in < 15 simulated minutes (or within the shorter sessions allowed by battery, doc 03).
   - `GoTo` reaches an achievable target in ≥ 95% of 100 seeds.
   - `WallFollow` does not circle in open space around a chair leg (exit by accumulated turning).

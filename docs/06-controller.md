@@ -74,7 +74,7 @@ Responsibilities:
 7. **Keepalive:** while the last `roll` has `speed > 0`, resend it every **500 ms**, even if it has not changed (doc 04 §4.2: `spherov2` does this every 0.8 s). Without this, if the firmware has a motion timeout, the robot stops by itself and autonomy falsely detects a stall.
 8. **MRSP errors:** `MRSP ≠ 00` resolves with a typed error (doc 04 §3.4).
 
-The clock is injected (`scheduler.now()`, `scheduler.setTimeout`) to allow testing timing with fake Jest clocks.
+The clock is injected (`scheduler.now()`, `scheduler.setTimeout`) to allow testing timing with fake clocks in `bun:test`.
 
 ## Heading: logical frame vs robot frame
 

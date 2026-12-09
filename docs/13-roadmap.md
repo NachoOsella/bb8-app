@@ -32,7 +32,7 @@ Total through Phase 8: **5 to 8 months**. Phase 9 is a separate optional effort 
 ### 0.2 Skeleton
 
 - [ ] Expo project (TypeScript) in `app/`, **without** Skia or audio yet (ADR-017).
-- [ ] Jest + `tsc --noEmit` + ESLint with layer boundaries (doc 02). Keep `check:sim` and `check:replay` scripts separate from `npm test`.
+- [ ] `bun:test` + `bun run typecheck` + ESLint with layer boundaries (doc 02). Keep `check:sim` and `check:replay` scripts separate from `bun test`.
 - [ ] `shared/`: `Result`, seeded RNG, angles (`norm360`, `wrap`).
 - [ ] Verify Android toolchain on Linux (doc 12); use EAS Build as a fallback if the PC cannot build.
 
@@ -44,7 +44,7 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 - [ ] **Measure battery runtime:** let the robot rotate slowly in circles until it shuts off; record the minutes in doc 03.
 - [ ] Update ADR-005.
 
-**Acceptance:** `npm test` runs on Linux; the phone turns on the BB-8 LED; actual battery runtime is known.
+**Acceptance:** `bun test` runs on Linux; the phone turns on the BB-8 LED; actual battery runtime is known.
 
 ## Phase 1A — Drive it from the phone (SIM + PHONE)
 
@@ -144,16 +144,16 @@ Phase 9 is after Phase 8 and does **not** block any earlier phase. It requires w
 ### Phase 9B — PPO exploration policy (Active SLAM)
 
 - [ ] Only after 9A passes: freeze/version the 15 × 15 × 3 observation crop, 10 scalar features, seven-action schema, reward configuration, and `bb8-rl-rollout` version.
-- [ ] Build Node workers in `tools/ml/rl/` that run complete simulator episodes with training SLAM N ≈ 30–40; transfer one versioned observation/action/reward/log-probability buffer per completed episode to Python, not per step.
+- [ ] Build Bun workers in `tools/ml/rl/` that run complete simulator episodes with training SLAM N ≈ 30–40; transfer one versioned observation/action/reward/log-probability buffer per completed episode to Python, not per step.
 - [ ] Train PPO in Python/PyTorch, with CPU as the required path. Apply documented domain randomization each episode and retain fixed held-out validation/test suites.
 - [ ] Implement `RlExplore` as a high-level action selector only. Dispatch through existing `GoTo`, `WallFollow`, `Relocalize`, and `ReturnHome`; keep speed limits, Stop, battery handling, and existing safety fallback.
-- [ ] Evaluate the exported policy with full SLAM N = 150 using `npm run check:sim` against classic `Explore` on at least 100 held-out episodes across at least 5 layout categories.
+- [ ] Evaluate the exported policy with full SLAM N = 150 using `bun run check:sim` against classic `Explore` on at least 100 held-out episodes across at least 5 layout categories.
 - [ ] Add the Classic / RL switch to the Map screen, with Classic as default and RL unavailable unless the model passes validation and its manifest/hash is valid.
 - [ ] Run alternating Classic/RL paired sessions from home under the same fully charged start condition, room, speed limits, and procedure; aim for at least 3 pairs if battery runtime permits.
 
 **9B activation criteria:** in held-out simulation, improve true-wall coverage per minute by ≥ 15% and coverage per collision by ≥ 10%; ATE is no more than 5% worse than Classic; return-home success is ≥ 95%. In real paired sessions, the predeclared primary coverage metric must beat Classic, the secondary coverage metric and return-home/localization error must not worsen, and there must be no safety failure. If real results are too few or inconclusive, leave RL disabled and collect more evidence.
 
-All numeric criteria are proposed design gates, not verified results. The estimated parameter counts, model sizes (about 500 KB maximum design budget per artifact), operation counts, training hours, and few-millisecond phone inference objective are all **to measure**, not runtime guarantees. `npm test` adds only the single `brain/ml` PyTorch-reference/determinism test from doc 12; broader evaluation uses opt-in simulator/replay and manual real-session comparison.
+All numeric criteria are proposed design gates, not verified results. The estimated parameter counts, model sizes (about 500 KB maximum design budget per artifact), operation counts, training hours, and few-millisecond phone inference objective are all **to measure**, not runtime guarantees. `bun test` adds only the single `brain/ml` PyTorch-reference/determinism test from doc 12; broader evaluation uses opt-in simulator/replay and manual real-session comparison.
 
 **Phase 9 acceptance:** each enabled model passes its simulator and real-session gate. A model that does not pass remains disabled; close/re-plan the ML branch with an ADR rather than weakening the safety or evidence criteria.
 

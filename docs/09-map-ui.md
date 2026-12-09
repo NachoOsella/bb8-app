@@ -119,3 +119,15 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 - Connection states shown with text, not color alone.
 - Sounds can be disabled.
 - Keep the screen on while mapping (`expo-keep-awake`).
+
+## Visual direction (future UI polish & new screens)
+
+Apply a **clean, professional Star Wars–inspired sci-fi droid cockpit / holo-datapad aesthetic** across future UI updates and new screens, without using copyrighted Star Wars/Lucasfilm logos, fonts, or media assets (`AGENTS.md` rule 8):
+
+- **Tone:** sleek, legible, and restrained — **never cluttered or gimmicky**. Prioritize clarity, generous spacing, and instant readability while driving the robot.
+- **Palette:** deep space-black / dark obsidian surfaces paired with **subtle neon/laser accents** — holo-cyan (`#38BDF8` / `#22D3EE`) for telemetry, scan lines, and HUD details; warm BB-8 orange (`#F97316`) for primary droid actions and active drive focus; sharp laser-red (`#EF4444` / `#DC2626`) reserved strictly for **STOP** and critical alerts; crisp ceramic white for key values.
+- **Tactical HUD details (pure code, zero extra native deps):**
+  - Thin luminous borders, restrained neon/laser glow highlights (e.g., active controls, joystick knob, laser-style active tab underlines or divider accents), and subtle geometric corner brackets on key cards/viewports.
+  - Monospace / tabular-nums typography for live telemetry (RSSI, voltage, speed, heading, pose, diagnostics).
+  - Concentric holo-radar rings and crisp reticle markings for the joystick and live map viewport.
+- **Performance guardrails:** keep glows, borders, and animations lightweight (no heavy blur passes or per-frame React state updates) so driving and map rendering stay smooth on an ordinary Android phone.

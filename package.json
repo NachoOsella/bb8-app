@@ -1,0 +1,11 @@
+{
+  "name": "bb8-tools",
+  "private": true,
+  "scripts": {
+    "test": "bun run --cwd app test",
+    "typecheck": "bun run --cwd app typecheck",
+    "lint": "bun run --cwd app lint",
+    "check:sim": "bun run --cwd app check:sim",
+    "check:replay": "bun run --cwd app check:replay"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "BB-8",
+    "slug": "bb8-app",
+    "version": "0.1.0",
+    "platforms": ["android"],
+    "android": {
+      "package": "app.bb8.robot"
+    },
+    "plugins": [
+      "./plugins/withLegacyBleLocation.cjs",
+      ["react-native-ble-manager", { "neverForLocation": true }]
+    ]
+  }
+}

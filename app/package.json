@@ -1,0 +1,27 @@
+{
+  "name": "bb8-app",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "bunx --bun tsc --noEmit",
+    "lint": "bunx --bun eslint .",
+    "check:sim": "bun -e \"console.log('No simulator scenarios yet (Phase 3)')\"",
+    "check:replay": "bun -e \"console.log('No replay sessions yet (Phase 3)')\""
+  },
+  "dependencies": {
+    "expo": "~58.1.2",
+    "expo-status-bar": "~58.0.6",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-ble-manager": "13.0.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "~19.3.0",
+    "eslint": "^10.16.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0"
+  }
+}

@@ -48,11 +48,11 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 1A — Drive it from the phone (SIM + PHONE)
 
-- [ ] Minimal `protocol/`: packet, checksum, collector (with `dlen` validation), `ping`, `wake`, `set main LED`, `roll`, `stop`.
-- [ ] `transport/`: `NativeBleTransport` (no dedicated tests).
-- [ ] `controller/`: `CommandQueue` (`stop` priority, `roll` without response, keepalive, timeout), connection, MTU request, and minimal startup.
-- [ ] `FakeTransport` for critical controller tests.
-- [ ] UI: Connect and Drive (joystick heartbeat, color, Stop).
+- [x] Minimal `protocol/`: packet, checksum, collector (with `dlen` validation), `ping`, `wake`, `set main LED`, `roll`, `stop`. *(Independently reviewed.)*
+- [x] `transport/`: `NativeBleTransport` (no dedicated tests; pending Android phone verification).
+- [x] `controller/`: `CommandQueue` (`stop` priority, `roll` without response, keepalive, timeout), connection, MTU request, and minimal startup.
+- [x] `FakeTransport` for critical controller tests.
+- [x] UI: Connect and Drive (joystick heartbeat, color, Stop). *(Pending Android phone verification.)*
 
 **Acceptance:** drive the BB-8 with the joystick for 5 minutes without disconnections or spontaneous stops; `stop` on release is immediate ([manual test](manual-tests/phase-1a.md)).
 

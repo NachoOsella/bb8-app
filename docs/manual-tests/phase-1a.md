@@ -18,7 +18,7 @@
 | 1 | Turn off Bluetooth and start a scan. Turn it back on, grant the requested permissions, and scan again. | The first attempt shows Bluetooth is off. The next scan lists the `BB-` device. | [ ] |
 | 2 | Connect to the BB-8 and wait until ready. Set the main LED to red. | The app shows a battery reading and the main LED turns red. | [ ] |
 | 3 | At low speed, hold the joystick still for 3 seconds, then release it. Drive for 5 minutes, changing direction and releasing periodically. | A steady hold keeps the robot moving. Release starts braking without a visible delay. The link stays up and the robot does not stop unexpectedly. | [ ] |
-| 4 | While driving slowly, use Stop. Start moving again and put the app in the background. | Stop starts braking. On backgrounding the app attempts to stop and disconnect. Returning does not reconnect automatically. If the robot keeps moving, secure it and log the failure. | [ ] |
+| 4 | While holding the joystick with one finger, tap **STOP** with a second finger (keep the first finger down for 1 s). Then start moving again and put the app in the background. | STOP brakes immediately and cancels the active drag so the 175 ms heartbeat does not restart movement until you lift and touch again. STOP stays clear of Android system navigation buttons and Drive fits cleanly without accidental scrolling. On backgrounding, the app attempts to stop and disconnect. | [ ] |
 | 5 | Reconnect, leave the controls idle for 90 seconds, then change the LED color. Disconnect and reconnect once more. | The LED color changes after the idle period and the robot accepts a fresh connection. | [ ] |
 
 ## Record

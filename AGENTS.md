@@ -15,7 +15,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 ## Current status
 
-The Android Expo skeleton and shared utilities are in `app/` (Phase 0.2). Android build and BLE validation remain open, as does the battery runtime check.
+Phase 0.2 (Bun Expo skeleton + `shared/`) and **Phase 1A implementation** (`protocol/`, `transport/`, `controller/`, `runtime/`, and `ui/` Connect + Drive screens) are complete in `app/` with passing typecheck, layer-boundary lint, Android bundle export, and 7 critical tests (~9 ms). Android phone hardware testing (Phase 0.3 BLE spike / battery runtime and Phase 1A manual drive checklist) remains open.
 
 ## At the start of each session
 

@@ -38,6 +38,7 @@ export const ROLL_MODE_CALIBRATE = 0x02; // doc 04 §4.2 [S1]
 export const ROLL_FORWARD = 0x00; // doc 04 §4.2 [S1]
 export const ROLL_REVERSE = 0x01; // doc 04 §4.2 [S1]
 export const ASYNC_WILL_SLEEP = 0x05; // doc 04 §9 [S1]
+export const ASYNC_DID_SLEEP = 0x14; // doc 04 §9 [S1]
 export const INACTIVITY_TIMEOUT_SECONDS = 60; // doc 04 §4.1 [S8], ADR-016
 export const MAX_UINT16 = 0xffff; // doc 04 §4.1: u16 big-endian parameter limit
 export const MAX_HEADING_DEG = 359; // doc 04 §4.2 [S2]: heading 0–359°

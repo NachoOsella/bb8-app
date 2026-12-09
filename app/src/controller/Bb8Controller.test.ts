@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { CID_GET_POWER_STATE, CID_ROLL, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO, ROLL_MODE_GO, ROLL_MODE_STOP } from '../protocol';
+import {
+  ASYNC_DID_SLEEP, CID_GET_POWER_STATE, CID_ROLL, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
+  ROLL_MODE_GO, ROLL_MODE_STOP, SOP1, SOP2_ASYNC, checksum,
+} from '../protocol';
 import { FakeTransport } from '../transport/testing/FakeTransport';
 import { Bb8Controller } from './Bb8Controller';
 import type { Scheduler, TimerHandle } from './types';
@@ -121,4 +124,18 @@ test('joystick dead man stops at 500 ms unless heartbeats sustain the roll keepa
   expect(modes()).toEqual([ROLL_MODE_GO, ROLL_MODE_GO, ROLL_MODE_GO, ROLL_MODE_STOP]);
   await clock.advance(500);
   expect(transport.commands).toHaveLength(4);
+});
+
+test('didSleep disconnects remotely and drops queued commands and roll keepalive', async () => {
+  const { controller, transport, clock } = await readyController();
+  controller.driveJoystick(0, 1, 60);
+  const power = controller.getPowerState();
+  const didSleep = Uint8Array.of(SOP1, SOP2_ASYNC, ASYNC_DID_SLEEP, 0, 1, 0);
+  didSleep[5] = checksum(didSleep, 2, 5);
+  transport.inject(didSleep);
+
+  await clock.advance(1000);
+  expect(controller.state).toEqual({ kind: 'disconnected', reason: 'remote' });
+  expect(await power).toEqual({ ok: false, error: { kind: 'not-ready', state: 'disconnected' } });
+  expect(transport.commands.map(command => command.cid)).toEqual([CID_ROLL]);
 });

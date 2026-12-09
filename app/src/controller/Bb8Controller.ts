@@ -1,5 +1,6 @@
 import {
-  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, ASYNC_WILL_SLEEP, BLE_SERVICE, INACTIVITY_TIMEOUT_SECONDS,
+  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, ASYNC_DID_SLEEP, ASYNC_WILL_SLEEP, BLE_SERVICE,
+  INACTIVITY_TIMEOUT_SECONDS,
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
   buildGetPowerState, buildGetVersions, buildPing, buildSetInactivityTimeout, buildSetMainLed,
@@ -150,6 +151,8 @@ export class Bb8Controller {
         if (!session.queue.receive(packet)) {
           this.diagnose({ kind: 'unexpected-response', seq: packet.seq, receivedAtMs: this.scheduler.now() });
         }
+      } else if (packet.id === ASYNC_DID_SLEEP) {
+        void this.close('remote', false);
       } else if (packet.id === ASYNC_WILL_SLEEP && this.connection.kind === 'ready') {
         this.ping(session.queue);
       }
@@ -183,12 +186,7 @@ export class Bb8Controller {
     if (!ping.ok && ping.error.kind === 'timeout' && this.isCurrent(session)) {
       ping = await session.queue.enqueue(buildPing);
     }
-    if (!ping.ok) return ping;
-    if (!this.isCurrent(session)) return this.notReady();
-
-    const mtu = await this.transport.requestMtu(64);
-    if (!mtu.ok && this.isCurrent(session)) this.reportError({ kind: 'transport', cause: mtu.error });
-    return ok(undefined);
+    return ping.ok ? ok(undefined) : ping;
   }
 
   private async retryStartup<T>(
@@ -342,12 +340,13 @@ export class Bb8Controller {
     this.clearJoystick();
     // Queue STOP synchronously, before any pending roll can claim the next write.
     const stopped = stop ? session.queue.stop(this.lastHeading) : undefined;
+    if (!stop) this.clearSession();
     this.closing = Promise.resolve().then(async () => {
       try {
         const result = await stopped;
         if (result && !result.ok && result.error.kind !== 'not-ready') this.reportError(result.error);
-        if (this.session === session) {
-          this.clearSession();
+        if (!stop || this.session === session) {
+          if (stop) this.clearSession();
           await this.transport.disconnect();
         }
       } finally {

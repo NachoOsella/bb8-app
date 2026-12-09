@@ -162,17 +162,16 @@ export class CommandQueue {
   private async send(job: Job | undefined, seq: number, bytes: Uint8Array): Promise<void> {
     const generation = this.motionGeneration;
     const startedAt = this.scheduler.now();
-    const withResponse = bytes[1] === SOP2_RESPONSE;
+    const expectsRobotReply = bytes[1] === SOP2_RESPONSE;
     // Register before writing: notifications can arrive before the GATT write promise settles.
-    const response: Pending | undefined = withResponse && job ? { did: bytes[2]!, cid: bytes[3]!, job } : undefined;
+    const response: Pending | undefined = expectsRobotReply && job ? { did: bytes[2]!, cid: bytes[3]!, job } : undefined;
     if (response) this.pending.set(seq, response);
     const mtuPayload = this.transport.mtu - 3;
     const limit = mtuPayload > 0 ? mtuPayload : DEFAULT_MTU_PAYLOAD;
-    const options = withResponse ? GATT_WRITE : GATT_WRITE_WITHOUT_RESPONSE;
     try {
       for (let offset = 0; offset < bytes.length; offset += limit) {
         const fragment = bytes.length <= limit ? bytes : bytes.subarray(offset, offset + limit);
-        const result = await this.transport.write(ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, options);
+        const result = await this.transport.write(ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, GATT_WRITE);
         if (this.closed) return;
         if (!result.ok) {
           this.pending.delete(seq);
@@ -187,7 +186,7 @@ export class CommandQueue {
           this.pending.delete(seq);
           response.job.resolve(err({ kind: 'timeout', did, cid }));
         }, RESPONSE_TIMEOUT_MS);
-      } else if (!withResponse) {
+      } else if (!expectsRobotReply) {
         this.finish(job, ok(NO_DATA));
         if (!job && generation === this.motionGeneration && !this.rollPending && this.rollSpeed > 0) {
           this.keepalive = this.scheduler.setTimeout(() => {
@@ -210,5 +209,5 @@ export class CommandQueue {
   }
 }
 
+// Do not mix GATT write types on the command characteristic on Android (doc 05).
 const GATT_WRITE = { withResponse: true };
-const GATT_WRITE_WITHOUT_RESPONSE = { withResponse: false };

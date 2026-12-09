@@ -1,0 +1,144 @@
+# 08 — Exploration, navigation, and behaviors
+
+Lives in `brain/planning/` and `brain/behaviors/`. Like SLAM, it is pure, deterministic, and tested with the simulator.
+
+> **Revision 2 (2026-12-09).** Fixes issues found in an external review: A* inflation leaving the robot "inside" obstacles (P5), wall-following geometry (P5), frontiers with invalid centroids and no blacklist (P15), critical battery, angle normalization, and lifted-robot detection (P19).
+
+## 1. Behaviors
+
+A behavior receives brain state and returns a movement command (or none) and events. Only one behavior is active at a time.
+
+```ts
+interface Behavior {
+  readonly name: BehaviorName;
+  step(ctx: BehaviorContext): BehaviorResult;   // ctx: pose, confidence, map, events, battery, nowMs
+}
+type BehaviorResult = {
+  command: { kind: 'roll'; speed: number; headingDeg: number } | { kind: 'stop' } | { kind: 'none' };
+  status: 'running' | 'succeeded' | 'failed';
+  events?: BrainEvent[];
+};
+```
+
+| Behavior | What it does | Terminates when | Phase |
+|---|---|---|---|
+| `Manual` | Passes the joystick through as-is (SLAM keeps running if active) | User changes mode | 1 |
+| `Patrol` | Tribute to the original app and **session collector**: moves slowly, collides, reverses, turns a random angle. No planning. | User stops it or `T_patrol` minutes pass | **2** |
+| `Explore` | Chooses a frontier and heads toward it; on collision, switches to `WallFollow` | No reachable frontiers remain | 6 |
+| `WallFollow` | Follows the touched obstacle with intermittent contacts (§3) | See §3 | 6 |
+| `GoTo(target)` | Plans with A* and follows the route; replans after collisions | Reaches < 15 cm or no route exists | 6 |
+| `ReturnHome` | `GoTo(approach point)` + slow final approach until it touches the home walls | Touches home (re-anchor, doc 07 §5.5) | 6 |
+| `Relocalize` | On `Lost`: goes toward the nearest known obstacle and touches it | `Relocalized` or timeout | 6 |
+| `Dance(id)` | Plays an animation (doc 10) | Animation ends | later |
+
+`Patrol` moved up to Phase 2 because it is only a few lines, provides early satisfaction, and generates real sessions with collisions and drift for simulator and SLAM calibration without hours of manual driving.
+
+### Mode state machine (autonomy)
+
+```
+            ┌──────────── Lost ────────────┐
+            ▼                              │
+Explore ──bump──▶ WallFollow ──done──▶ Explore ──no frontiers──▶ ReturnHome ──▶ Idle
+   │                                         ▲
+   └────────── Relocalize ──Relocalized──────┘
+GoTo / ReturnHome ──Lost──▶ Relocalize ──ok──▶ (resume)
+low battery (state 3, any state) ──▶ ReturnHome ──fails──▶ Idle
+critical battery (state 4) ──▶ immediate stop ──▶ Idle
+```
+
+## 2. Frontiers (exploration)
+
+A **frontier cell** is a **free** cell (`L < τ_free`) with at least one 4-connected **unknown** neighbor (`|L| ≤ 0.5`).
+
+1. Detect frontier cells in the best particle's map (only in chunks changed since the last calculation).
+2. Group them into regions (8-connected components); discard regions smaller than 3 cells.
+3. **Split long regions** into segments no longer than 0.5 m along the frontier. (A region centroid in a U or ring shape lies in the middle of free space or inside an obstacle.)
+4. **Segment target:** the **median** frontier cell in the segment (not the centroid), adjusted to the nearest traversable free cell.
+5. Score: `score = size^a / (1 + routeCost)` using A* cost.
+6. **Blacklist:** a target that fails twice (no route, stuck, or timeout) is blocked for 60 s.
+
+Recalculate every 2 s or on `NewObstacle`.
+
+**Why frontiers are not enough:** a robot that senses only by contact "believes" an area is free because it passed through it, without knowing what is beside it. Therefore, on collision `WallFollow` takes over: wall following is the most efficient way to outline an obstacle, and its contacts form **wall segments** that help SLAM localize (doc 07 §5.3).
+
+## 3. Wall following (`WallFollow`)
+
+Intermittent-contact strategy:
+
+1. After a collision with direction `ψ` (toward the obstacle, doc 07 §5.2), **reverse 8–10 cm** (5 cm left the robot inside the inflated zone).
+2. **Turn `±(90° + β)` relative to `ψ`**, pointing slightly **away** from the wall (β = 15°). Choose the side (left/right) based on the nearest frontier and keep it until completion. (The first version turned `90° − β`, pointing toward the wall and colliding again after ~10 cm.)
+3. Move in an **arc** that curves back toward the wall (turn `+γ` every 300 ms) until colliding again.
+4. Repeat. Each collision adds a point and, if close to the previous point, a segment (doc 07 §5.3).
+
+Special cases:
+
+- **Concave corner:** 2 collisions less than 15 cm apart → reverse and turn 90° away from the wall-following side, then continue.
+- **End of wall / convex corner / chair leg:** if accumulated turning without contact exceeds 210°, or 40 cm are traveled without a collision, **exit** wall following (avoids circling in open space around a leg).
+- **Scrapes that do not trigger a collision** (at low speeds, the threshold may not be reached): if measured speed drops by > 60% for 300 ms without a collision, treat as soft contact (doc 07 §5.4).
+
+Finish after traveling `L_wf` (1.5 m), returning within < 15 cm of the entry point (the object was circled), or one of the exits above.
+
+Initial parameters: β = 15°, γ = 8°, reverse 9 cm, low wall-following speed. Tune in the simulator.
+
+## 4. Planning (A*)
+
+- **Graph:** map cells (8-connected), diagonal cost √2.
+- **Occupancy:** blocked cell if `L > τ_block`. Unknown: traversable with extra cost (`× 2`) during exploration; blocked in `GoTo` if the user chooses "safe route."
+- **Two-level inflation** (the first version used 10 cm hard inflation, leaving the robot inside blocked cells after almost every collision):
+  - **Hard:** 1 cell (5 cm) around blocked cells → impassable.
+  - **Soft:** 1 additional cell → traversable at cost `× 3`.
+- **Exit an inflated cell:** if the current pose is in a hard cell, A* starts by allowing movement to the neighbor with the **greatest distance from obstacles** until it exits, rather than returning `failed`.
+- **Heuristic:** octile distance. **Expansion order stable** on ties (replay determinism).
+- **Smoothing:** remove intermediate points with *line-of-sight* over the inflated map.
+- **Limit:** 20,000 expanded nodes; if no route exists, return `failed` (and blacklist the frontier).
+- **Cost map** precomputed by chunk; invalidate only changed chunks.
+
+### `ReturnHome`
+
+Home is next to walls, inside the inflated zone. Therefore:
+
+1. Plan with A* to the **approach point**: 20 cm in front of home, along the corner bisector.
+2. Turn toward home and move **slowly, without a planner**, until touching both walls (front and side collisions).
+3. Re-anchor (doc 07 §5.5).
+
+## 5. Path following
+
+```
+target = first waypoint more than lookahead (0.2 m) from pose
+θ_target = atan2(target.y − pose.y, target.x − pose.x)
+error = wrap(θ_target − pose.θ)
+
+with hysteresis:
+  if turning and |error| < 25°  → start moving forward
+  if moving and |error| > 50°   → start turning
+turn:     speed = 0, heading = θ_target  (roll with speed 0, mode GO: turn in place)
+move:     speed = v_nav · cos(error)
+
+headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360) + 360) % 360
+```
+
+(In JS, `%` returns negative values for negative operands; without `norm360`, the packet `u16` would be invalid.)
+
+- Initial speeds: `v_mapping ≈ 40–60`, `v_nav ≈ 60–80` on the 0–255 scale (calibrate, doc 03).
+- **Stuck detection:** over 2 s, actual travel < 3 cm while commanded speed > 0 → soft collision (doc 07 §5.4) and replan. Requires the controller to keep `roll` alive (doc 06 *keepalive*); otherwise the robot stops on its own and false stalls are detected.
+- Arrival: within < 15 cm of destination → `stop`.
+
+## 6. Safety
+
+- **Battery:** state 3 (low) → `ReturnHome`; if that fails → `Idle`. State 4 (critical) → immediate `stop`.
+- **Global speed limit** for autonomous modes.
+- **Robot lifted or overturned:** combine signals (none is sufficient alone):
+  - acceleration magnitude < 0.4 g (free fall) or sustained `|az| < 0.85 g` (tilted), with `az` already included in streaming;
+  - commanded speed > 0 and locator advancing, but near-zero horizontal acceleration (wheels spinning in the air);
+  - saturated gyroscope (async `0C`) as an additional signal, although it triggers only on very sharp turns.
+  → `stop`, pause SLAM, and prompt the user to "Return to home" (button).
+- **Autonomy dead-man:** see doc 06 (keepalive) and doc 02 (loop watchdog). In single-threaded JS, an infinite loop in `brain.step()` also blocks the watchdog; the actual safety net is the robot **stopping by itself if it stops receiving `roll`** (if firmware has a motion timeout, configure it; see doc 04 §4.2 and Q16).
+
+## 7. Testing
+
+- **Critical tests** (doc 12): A* does not cross hard-inflated obstacles; no route → `failed`. Nothing else in `npm test`.
+- **Simulator** (`npm run check:sim`, opt-in): test rooms (empty, box in the middle, L-shaped, narrow corridor, chair legs). Criteria:
+  - `Explore` covers ≥ 90% of actual walls in < 15 simulated minutes (or within the shorter sessions allowed by battery, doc 03).
+  - `GoTo` reaches an achievable target in ≥ 95% of 100 seeds.
+  - `WallFollow` does not circle in open space around a chair leg (exit by accumulated turning).
+  - Almost no collisions with known obstacles at high confidence.

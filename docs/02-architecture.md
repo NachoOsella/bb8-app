@@ -1,0 +1,154 @@
+# 02 — Architecture
+
+## Overview
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ ui/            Screens, hooks, Skia components               │
+└───────────────▲───────────────────────────┬──────────────────┘
+                │ snapshots (2–4 Hz)        │ intents (go to, explore, joystick)
+┌───────────────┴───────────────────────────▼──────────────────┐
+│ app/runtime    Orchestrator: fixed-rate loop, recording       │
+└──────▲──────────────┬───────────────▲─────────────┬──────────┘
+       │ events      │ commands      │ events     │ expression requests
+┌──────┴──────┐ ┌─────▼─────────┐ ┌───┴─────────┐ ┌─▼──────────────┐
+│ brain/      │ │ controller/   │ │ recorder/   │ │ expression/    │
+│ SLAM, map,  │ │ robot API,    │ │ NDJSON      │ │ sounds, gestures│
+│ planner,    │ │ queue, states │ │             │ │ mood           │
+│ behaviors   │ └─────┬─────────┘ └─────────────┘ └────────────────┘
+└─────────────┘       │ packets
+                ┌─────▼─────────┐
+                │ protocol/     │  pure encode/decode (Sphero v1 API)
+                └─────┬─────────┘
+                ┌─────▼─────────┐
+                │ transport/    │  BleTransport (BLE library) | FakeTransport | SimTransport
+                └───────────────┘
+```
+
+## Folders (planned, inside `app/src/`)
+
+```
+src/
+├── shared/          # types, Result, errors, math utilities (angles, seeded RNG)
+├── transport/
+│   ├── BleTransport.ts         # interface
+│   ├── NativeBleTransport.ts   # implementation using the chosen library (ADR-005)
+│   └── testing/                # tests and tools only; never imported by production
+│       ├── FakeTransport.ts    # replies OK with the same SEQ; injects scripted async messages
+│       └── SimTransport.ts     # connected to the simulator (src/sim/)
+├── sim/                        # room and robot simulator (doc 11 §3)
+├── protocol/
+│   ├── constants.ts            # UUIDs, DID/CID, masks (source in comment)
+│   ├── packet.ts               # buildCommand, checksum
+│   ├── collector.ts            # reassemble notifications → packets
+│   ├── commands.ts             # typed command builders
+│   ├── responses.ts            # parse simple responses
+│   ├── async.ts                # parse asynchronous messages (streaming, collisions, sleep)
+│   └── streaming.ts            # masks ↔ field list ↔ decoding
+├── controller/
+│   ├── Bb8Controller.ts        # high-level API
+│   ├── CommandQueue.ts         # serialization, SEQ, timeouts, response handling
+│   └── connectionMachine.ts    # connection state machine
+├── brain/
+│   ├── types.ts                # Pose, Odometry, BumpEvent, BrainInput, BrainOutput
+│   ├── map/                    # OccupancyGrid, log-odds, chunks
+│   ├── slam/                   # ParticleFilter, motion model, observation models
+│   ├── planning/               # frontiers, A*, inflation, path following
+│   ├── behaviors/              # Manual, Patrol, Explore, WallFollow, GoTo, ReturnHome, Relocalize
+│   └── Brain.ts                # step(input, dt) → output; pure and deterministic
+├── expression/
+│   ├── mood.ts                 # mood variable from brain events
+│   ├── synth/                  # sound recipes (Web Audio API)
+│   ├── timeline.ts             # animations: timed steps (roll, LED, sound)
+│   └── Expression.ts           # chooses sounds/gestures for events
+├── recorder/
+│   ├── schema.ts               # NDJSON format types (versioned)
+│   └── Recorder.ts             # append with expo-file-system FileHandle (new API, doc 11)
+├── runtime/
+│   ├── adapters.ts             # conversions to brain's internal frame (cm→m, heading→θ, yaw→θ)
+│   └── Runtime.ts              # joins everything: fixed loop, event queue, snapshots
+└── ui/
+    ├── screens/                # Connect, Drive, Map, Sessions, Settings, Debug
+    ├── components/             # Joystick, MapCanvas (Skia), Legend…
+    └── hooks/                  # useRuntime, useSnapshot, useConnection
+```
+
+## Dependency rules
+
+| Layer | May import | Must not import |
+|---|---|---|
+| `shared` | nothing from the project | everything else |
+| `protocol` | `shared` | React, BLE libraries, `controller`, `brain` |
+| `transport` | `shared`, BLE library | `protocol` (only moves bytes), `brain` |
+| `transport/testing` | `shared`, `protocol`, `sim` | imported by no production code |
+| `sim` | `shared`, `protocol` (to construct real packets) | `controller`, `brain`, `ui` |
+| `controller` | `shared`, `protocol`, `BleTransport` interface | `brain`, `ui`, concrete transport implementations |
+| `brain` | `shared` | **everything else**: no protocol, controller, React, or timers |
+| `expression` | `shared`, injected audio API | `brain` (receives events, does not import it), `controller` (emits requests) |
+| `recorder` | `shared`, injected `expo-file-system` | `brain`, `ui` |
+| `runtime` | everything except `ui`, `sim`, and `transport/testing` | `ui` |
+| `ui` | `runtime`, `shared`, UI libraries | `protocol`, `transport`, direct `brain` imports |
+
+These rules will be enforced with a lint rule (`eslint-plugin-boundaries` or `import/no-restricted-paths`) in Phase 0.
+
+## Purity and determinism
+
+`protocol/`, `brain/`, `sim/`, and `expression/mood.ts` are **pure functions or classes without I/O**:
+
+- They do not read the clock: receive `nowMs` or `dt` as an argument.
+- They do not use `Math.random()`: receive a seeded generator (`shared/rng.ts`, such as xorshift or mulberry32).
+- They do not use `console.log` for logic: emit diagnostic events that runtime can record.
+
+This lets a recorded session + seed reproduce exactly the same result on Linux.
+
+## Real-time data flow
+
+1. **Transport → controller:** BLE notifications (fragments sized according to the negotiated MTU) go to `Collector`, which reassembles complete packets.
+2. **Controller:** responses resolve the pending command promise (by `SEQ`); asynchronous messages become typed events: `SensorSample`, `Collision`, `WillSleep`, `PowerState`.
+3. **Runtime:** queues the events with their arrival timestamps and records them.
+4. **Fixed-rate loop (10 Hz):** runtime builds a `BrainInput` from events since the last tick and calls `brain.step(input)`.
+5. **Brain → output:** `BrainOutput` contains the desired movement command (`roll` or `stop`), semantic events (`NewObstacle`, `Relocalized`, `Lost`, `GoalReached`…), and UI state.
+6. **Runtime:** sends the command to the controller (which respects its own queue and maximum rate), passes semantic events to `expression/`, and publishes a UI snapshot every 250–500 ms.
+
+## Control loop and frequencies (initial values, to measure)
+
+| Element | Frequency | Reason |
+|---|---|---|
+| Robot streaming (locator + speed + accelerometer) | ~10–20 Hz | Locator document recommendation: N between 20 and 50 out of ~400 Hz |
+| Brain loop | 10 Hz | Enough for low-speed mapping |
+| `roll` commands | ≤ 10 Hz when changed; **keepalive every 500 ms** if unchanged and `speed > 0` | Avoid BLE saturation without letting the robot stop on its own (doc 04 §4.2, doc 06) |
+| Minimum interval between writes | 60 ms | `spherov2` uses `cmd_safe_interval = 0.06` s for BB-8 |
+| UI snapshot | 2–4 Hz | Cheap rendering, no JS blocking |
+
+## Global app states
+
+```
+Disconnected → Scanning → Connecting → Handshake → Awake(Ready)
+                                                    ├─ Manual
+                                                    ├─ Mapping (Explore/WallFollow)
+                                                    ├─ Navigating (GoTo/ReturnHome)
+                                                    └─ Animating (Dance/gesture)
+any state ─(disconnect / will-sleep / error)→ Disconnected (with reason)
+```
+
+Valid transitions live in `controller/connectionMachine.ts` (connection) and `brain/behaviors` (mode). `Animating` mode pauses map updates from collisions (see doc 10).
+
+## Loop watchdog (known limitation)
+
+Runtime sends `stop` if the brain produces no output in 500 ms or throws an exception. **But in single-threaded JavaScript, an infinite loop inside `brain.step()` also blocks the watchdog.** The actual safety net is the **firmware motion timeout** (doc 04 D6): if available, configure it to ~1.5 s; because the app resends `roll` every 500 ms (keepalive), if the app hangs, those resends stop and the robot stops by itself. If D6 confirms that the BB-8 does not have this timeout, a hang leaves the robot rolling until it hits something; this is accepted because autonomous speeds are low. If the brain moves to worklets (ADR-013), the watchdog on the main thread becomes effective.
+
+## Persistence
+
+| Data | Location | Format |
+|---|---|---|
+| Recorded sessions | `Paths.document/recordings/` | Versioned NDJSON (doc 11) |
+| Maps per room | `Paths.document/maps/<roomId>/` | JSON metadata + log-odds grid in a separate binary file |
+| Preferences | Key-value storage | JSON |
+
+Use the object-oriented `expo-file-system` API (`Paths`, `File`, `Directory`, `FileHandle`), current since Expo SDK 54; the old functional API (`documentDirectory`, `writeAsStringAsync`) exists only in `expo-file-system/legacy` and is not used. On Android, `Paths.document` is the app's private storage: sessions are retrieved with **Share** or `adb exec-out run-as` (doc 11 §1).
+
+## Planned extensibility
+
+- **New observation source** (for example, a future camera): add another event type to `BrainInput` and another observation model in `slam/`. The rest stays unchanged.
+- **Another BLE library:** add a new `BleTransport` implementation.
+- **Another Sphero robot (API v2):** add another protocol module and controller; `brain/` stays unchanged because it only sees odometry and collisions.

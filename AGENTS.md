@@ -1,0 +1,91 @@
+# AGENTS.md — BB-8 App
+
+Entry point for any agent (Claude Code, Codex, Cursor, etc.) working in this repository. Read it in full before changing code. It is intentionally short: details live in `docs/` and the skills in `.agent/skills/`.
+
+## About this project
+
+An **Android** app built with **React Native + Expo (development build)** to control a **Sphero BB-8**, whose official app is no longer available to install. In addition to manual control, the robot **maps a room from its collisions** (SLAM with a particle filter), **explores autonomously**, **avoids obstacles**, and has a **personality**: synthesized sounds, colors, and gestures.
+
+- Vision and scope: [`docs/00-vision.md`](docs/00-vision.md)
+- Decisions and their rationale: [`docs/01-decisions.md`](docs/01-decisions.md)
+- Architecture: [`docs/02-architecture.md`](docs/02-architecture.md)
+- Phased roadmap: [`docs/13-roadmap.md`](docs/13-roadmap.md)
+- How agents work here: [`docs/14-agent-workflow.md`](docs/14-agent-workflow.md)
+
+## Current status
+
+**Documentation only** (revision 2, following an external review of the plan). There is no code or Expo project yet. The first step is Phase 0 of the roadmap, starting with a hardware check (battery) before programming.
+
+## At the start of each session
+
+1. Read this file.
+2. Read the 2–3 latest entries in [`.agent/journal/`](.agent/journal/): this is the memory between sessions.
+3. Read the docs and skills relevant to the task.
+
+## Golden rules
+
+1. **Do not invent bytes.** Every protocol value (UUID, DID, CID, offsets, masks) must come from [`docs/04-sphero-v1-protocol.md`](docs/04-sphero-v1-protocol.md), which cites its sources. If a value is not there, add it with its source or mark it `UNVERIFIED` and open a question in [`docs/15-open-questions-risks.md`](docs/15-open-questions-risks.md).
+2. **The BB-8 uses the Sphero v1 API** (packets start with `FF FF`), not v2 (`8D … D8`) used by newer robots. Do not mix in BOLT, RVR, or Mini documentation.
+3. **Respect the layers** (see architecture). `protocol/`, `brain/`, and `expression/` are **pure**: no React, Bluetooth, real timers, or direct `Date.now()`. They receive time and data as parameters.
+4. **Critical tests only.** The developer does not want hundreds of tests: test only what meets the policy in [`docs/12-development-testing.md`](docs/12-development-testing.md#test-policy-critical-tests-only) (silent protocol errors, physical safety, algorithm invariants, real bugs). `npm test` must take less than 10 seconds. If in doubt, **do not** add the test.
+5. **You cannot test hardware.** If a task requires the BB-8 or phone, finish your part and leave manual test instructions for the person (template at [`.agent/templates/manual-test.md`](.agent/templates/manual-test.md)). Never claim something "works on the robot" without a recording or a human report confirming it.
+6. **New decisions = ADR.** If you change a decision in `docs/01-decisions.md` or make a significant new decision (library, data format, algorithm), write an ADR with the template and update affected docs in the same change.
+7. **Documentation is part of the deliverable.** If code contradicts a doc, one of them is wrong: fix it in the same change.
+8. **No Star Wars/Lucasfilm assets.** Sounds must be synthesized in code, without samples extracted from the official app.
+
+## Available skills (`.agent/skills/`)
+
+Load a skill when a task concerns its topic. Each has standard Agent Skills frontmatter ([agentskills.io](https://agentskills.io/specification)).
+
+| Skill | Use it when… |
+|---|---|
+| [`sphero-protocol`](.agent/skills/sphero-protocol/SKILL.md) | building or parsing packets, adding a command, debugging bytes |
+| [`ble-transport`](.agent/skills/ble-transport/SKILL.md) | working on scanning, connection, BLE writes, Android permissions |
+| [`occupancy-slam`](.agent/skills/occupancy-slam/SKILL.md) | working on the map, particle filter, or localization |
+| [`exploration-planning`](.agent/skills/exploration-planning/SKILL.md) | working on exploration, A*, path following, behaviors |
+| [`map-rendering`](.agent/skills/map-rendering/SKILL.md) | drawing the map or layers with Skia |
+| [`session-replay-sim`](.agent/skills/session-replay-sim/SKILL.md) | recording sessions, replaying them, or using the simulator |
+| [`droid-expression`](.agent/skills/droid-expression/SKILL.md) | creating sounds, gestures, dances, or robot mood |
+| [`android-device-testing`](.agent/skills/android-device-testing/SKILL.md) | preparing a phone test or writing manual test instructions |
+| [`docs-and-adr`](.agent/skills/docs-and-adr/SKILL.md) | writing or updating documentation or an ADR |
+
+If your tool looks for skills in another folder (`.claude/skills/`, `.agents/skills/`), create a symlink; see [`.agent/README.md`](.agent/README.md).
+
+## Repository map (planned)
+
+```
+AGENTS.md            ← you are here
+docs/                ← detailed design (source of truth)
+.agent/skills/       ← procedures for agents
+.agent/templates/    ← templates (ADR, task, manual test, report)
+app/                 ← (future) Expo project
+  src/transport/ protocol/ controller/ brain/ sim/ expression/ recorder/ runtime/ ui/ shared/
+tools/               ← (future) replay CLI, simulator CLI, HTML viewer
+recordings/          ← (future) recorded sessions (.ndjson)
+```
+
+## Definition of done for a task
+
+- [ ] Code is in the correct layer and does not violate dependencies between layers.
+- [ ] Tests **only** if the change touches something critical under the policy (bytes, safety, invariants, real bug). One good test per behavior, not variations.
+- [ ] `tsc --noEmit` and `npm test` pass, and the suite stays under 10 seconds.
+- [ ] Docs are updated (and an ADR if a decision was made).
+- [ ] If `protocol/` or `brain/slam/` is touched: **independent review** by another session or subagent that did not see the implementation (checklist in the relevant skill; doc 14 §1).
+- [ ] If hardware is involved: manual test instructions are written.
+- [ ] A new entry is added to `.agent/journal/`.
+- [ ] Final summary: what changed, what could not be verified, next steps.
+
+## Commands (to be completed in Phase 0)
+
+| Action | Command |
+|---|---|
+| Install | `npm install` |
+| Critical tests (< 10 s) | `npm test` |
+| Simulator scenarios (opt-in) | `npm run check:sim` |
+| Session regression (opt-in) | `npm run check:replay` |
+| Types | `npx tsc --noEmit` |
+| Build and run on Android | `npx expo run:android` |
+| Replay a session | `npm run replay -- recordings/<file>.ndjson` |
+| View maps and trajectories on PC | open `tools/viewer/index.html` (doc 11 §4) |
+
+The app **does not** run in a browser (ADR-015).

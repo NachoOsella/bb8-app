@@ -1,0 +1,57 @@
+# 15 — Open questions and risks
+
+Living list. When a question is resolved, move it to "Resolved" with evidence (recorded session, test, source) and update the affected doc.
+
+## Open questions
+
+| ID | Question | Affects | How to resolve | Phase |
+|---|---|---|---|---|
+| Q1 | Which BLE library works without patches with the project's Expo/RN versions? | doc 05, ADR-005 | Spike ("the first one that works") | 0 |
+| Q2 | Does `roll` accept 5 bytes (with `reverse`) in BB-8 firmware? (D2) | doc 04 §4.2 | Send and check MRSP | 1 |
+| Q3 | Actual order of collision parameters (D1) | doc 04 §8.2 | Asymmetric thresholds | 2 |
+| Q4 | Does configure locator work with 7 bytes? (D3) | doc 04 §7.1 | Send and check reset | 2 |
+| Q5 | Acceleration sign in frontal collisions | doc 04 §8.3, doc 07 §5.2, simulator | Controlled frontal collision | 2 |
+| Q6 | What is the highest stable streaming frequency on the phone? | doc 04 §6, doc 02 | Try N = 40, 20, 10 | 2 |
+| Q7 | Actual locator drift on the floors at home | doc 03, simulator, SLAM parameters | 1 m square, 5 repetitions | 2 |
+| Q8 | Latency from command to movement and command to response | doc 06, doc 10 | Recording with marks | 2 |
+| Q9 | Can the 60 ms interval between packets be reduced? | doc 05 | Measure errors at 40 and 30 ms | 2 |
+| Q10 | Is attitude `yaw` more reliable than deriving heading from the locator? | doc 07 §4 | Compare across sessions | 5 |
+| Q11 | Does BB-8 support macros (CID `50`–`57`)? (D4) | doc 04, doc 10 | `get macro status` | later |
+| Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | ADR-011, doc 03 | Review Patrol sessions | 2 |
+| Q13 | Can we tell when the robot is on its charging base (`get charger state`)? | *home* ritual | Test command | 7 |
+| Q14 | Exact path for `adb exec-out run-as` | doc 11 §1 | Phase 2 | 2 |
+| Q15 | Direction of IMU yaw rotation | doc 07 §2.1, simulator | 90° turn to the right | 2 |
+| Q16 | Does BB-8 have an active motion timeout? What value? (D6) | doc 04, doc 02 (safety) | Read options; stop resending `roll` and measure | 2 |
+| Q17 | Does the phone support Vulkan? | doc 09 (Skia package) | Check specs or test | 4 |
+| Q18 | GATT write type for each characteristic | doc 04 §2.2, doc 05 | Generic BLE app | 0 |
+| Q19 | **How long does the battery last?** | overall session design | Slow circular drive test | 0 |
+| Q20 | How severe is yaw drift over sessions lasting several minutes? | doc 07 | Patrol sessions + full turn | 2 |
+
+## Risks
+
+| Risk | Probability | Impact | Mitigation |
+|---|---|---|---|
+| **Degraded battery** after years unused (minutes of runtime or will not charge) | High | High | Measure in Phase 0 before investing; short sessions with return home; evaluate replacement |
+| No RN BLE library works well with the New Architecture | Medium | High | Early spike with 3 candidates; fallback: minimal Kotlin Expo module |
+| PC cannot build the app (NDK, C++) | Medium | High | Defer heavy dependencies (ADR-017); Gradle limits; EAS Build |
+| Drift is so large that SLAM does not converge | Medium | High | Corrected model, wall segments, home, re-anchoring; **exit criterion** to baseline (doc 07 §12) |
+| Robot stops on its own because of motion timeout | Medium | Medium | `roll` keepalive every 500 ms (ADR-016) |
+| Head causes false collisions or detaches | Low | Medium | Low speed; review Patrol sessions (Q12) |
+| BB-8 stays "busy" after abrupt app shutdown | Medium | Medium | 60 s inactivity timeout (ADR-016) |
+| Too few collisions → very incomplete maps | High | Medium | Expect map completion across multiple sessions (Phase 7) |
+| Battery drains quickly with streaming | Medium | Medium | Measure; lower frequency; pause streaming in `Idle` |
+| Firmware differs between BB-8 units | Low | Medium | Read `get versions` on connection and record it in session header |
+| JS is not fast enough for the brain loop on the phone | Low | Medium | Measure; move to worklets (ADR-013); reduce N |
+| Project grows and loses focus | Medium | Medium | Phased roadmap with criteria; explicit P3 priorities |
+
+## Resolved
+
+| ID | Question | Answer | Evidence |
+|---|---|---|---|
+| R1 | Does BB-8 use API v1 or v2? | **v1** (`FF FF …`) | `spherov2`: `BB8 → Ollie → Sphero`, `_packet = PacketV1` (ADR-004) |
+| R2 | Does BB-8 have a speaker? | No; sounds were played by the phone | Product knowledge; consistent with `spherov2` implementing audio only for R2-D2/R2-Q5 |
+| R3 | Map with or without the head? | **With the head** | Developer decision (2026-12-09): it is unlikely to come off |
+| R4 | Particle filter or pose graph? | **Corrected particle filter**, with exit criterion to baseline | ADR-007 (revised), ADR-018 |
+| R5 | Keep the app runnable on the web? | **No**; separate HTML viewer | ADR-015 (accepted by developer) |
+| R6 | Is `@shopify/react-native-skia` still the current package? | No: it stopped at 2.14; current version is `react-native-skia` 3.x (requires Vulkan on Android) | npm, December 2026 (ADR-017) |
+| R7 | Which `expo-file-system` API to use in SDK 58? | Object-oriented (`Paths`, `File`, `FileHandle`) | `expo-file-system` 58.0.17 package (doc 11 §1) |

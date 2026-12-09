@@ -1,0 +1,155 @@
+# 01 — Decision log (ADR)
+
+Every significant decision is recorded here with its context, alternatives, and consequences. To add one, use [`.agent/templates/adr.md`](../.agent/templates/adr.md) and number it in order. **Never delete an ADR**: if it changes, mark it `Superseded by ADR-XXX`.
+
+Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (decide through an experiment).
+
+---
+
+## ADR-001 — Mobile app with React Native + Expo (development build)
+
+- **Status:** Accepted
+- **Context:** The app must be mobile. The developer works on Linux and does not want Python. Rust was considered (rejected: desktop BLE crates such as `btleplug` do not run on mobile), along with Flutter, native Kotlin, NitroUI, and React Native.
+- **Decision:** React Native with TypeScript, using Expo with a **development build** (not Expo Go, which does not allow native modules such as BLE).
+- **Rejected alternatives:**
+  - *Flutter:* solid, but requires learning Dart.
+  - *Native Kotlin:* most direct for Android, but UI iteration is slower and there is no web option for developing the UI on Linux.
+  - *NitroUI:* a new framework that renders native views from React; its website does not mention Bluetooth and its maturity is unclear. Unnecessary risk.
+  - *Rust + UniFFI:* appealing, but a lot of integration work to get started.
+- **Consequences:** TypeScript throughout the logic; tests with Jest; real BLE radio is tested only on the phone. (The initial idea of running the UI in a browser was rejected in ADR-015.)
+
+## ADR-002 — Android only
+
+- **Status:** Accepted
+- **Context:** The developer's phone is Android and development is on Linux. iOS requires macOS or cloud builds and an Apple Developer account.
+- **Decision:** Android is the sole target. No iOS-specific code will be written, but nothing will be done to prevent future iOS support.
+- **Consequences:** BLE permissions and behavior are designed for Android 12+ (`BLUETOOTH_SCAN`, `BLUETOOTH_CONNECT`), with backward compatibility if inexpensive.
+
+## ADR-003 — Custom protocol, BLE transport using an existing library
+
+- **Status:** Accepted
+- **Context:** The developer wants to implement the control layer themselves, but not Bluetooth communication.
+- **Decision:** The BLE library only moves bytes (scan, connect, write, subscribe). Everything related to Sphero (packets, checksum, commands, parsing, streaming) is implemented by hand in `protocol/`. **No Sphero library** (`spherov2`, `sphero.js`, etc.) is used in the app; they are used as **read-only references**.
+- **Consequences:** More work and more learning. The `protocol/` layer needs tests with exact bytes verified against sources.
+
+## ADR-004 — The BB-8 uses the Sphero v1 API
+
+- **Status:** Accepted (corrects an initial assumption from the design conversation)
+- **Context:** The initial conversation referred to "API v2." Reading the `spherov2` reference library shows that class `BB8` inherits from `Ollie` → `Sphero`, which uses `controls.v1.Packet` ("Packet protocol v1.2"): packets `FF FF DID CID SEQ DLEN <data> CHK`. API v2 (`8D … D8`, with byte escaping) is for newer robots (BOLT, Mini, R2-D2, RVR).
+- **Decision:** Implement API v1 over the BLE services `22bb746f-…` documented in [`04-sphero-v1-protocol.md`](04-sphero-v1-protocol.md).
+- **Consequences:** The `sdk.sphero.com` documentation (targeted at RVR/v2) does not apply directly. Valid sources are Orbotix PDFs (API 1.x, Locator, Collision detection) and the code for `spherov2`, `sphero.js`, and older drivers.
+
+## ADR-005 — Choose BLE library with a Phase 0 spike
+
+- **Status:** Pending spike
+- **Context:** Candidates as of December 2026:
+  - `react-native-ble-plx` 3.5.1 (released February 2026). It has its own Expo config plugin. Its compatibility table mentions only up to RN 0.74 / Expo 51; it does not explicitly declare New Architecture support.
+  - `react-native-ble-manager` 13.0.3 (released December 2026). It states that from RN 0.76 onward it supports only the New Architecture (uses codegen) and includes `app.plugin.js`.
+  - Current RN: 0.88; Expo SDK 58. The New Architecture is the default.
+  - `react-native-ble-nitro` 1.17 (December 2026), based on Nitro Modules. Added after the external review.
+- **Decision (revised 2026-12-09):** Run a Phase 0 spike using the criterion **"the first one that works stays,"** in this order: `react-native-ble-manager` → `react-native-ble-nitro` → `react-native-ble-plx` → **fallback**: custom Expo module in Kotlin over `BluetoothGatt` (viable because Android is the only target). Details in doc 05.
+- **Consequences:** The `BleTransport` interface isolates the choice; changing libraries later only affects `transport/`.
+
+## ADR-006 — No camera or ARCore
+
+- **Status:** Accepted
+- **Context:** Scanning the room with ARCore (Depth API) to create a prior 3D map, and detecting a trained BB-8 model through the camera, were considered. Both ideas are powerful but require a native Kotlin module, a phone compatible with Depth API, and substantial computing resources.
+- **Decision:** Do not use the camera. Build the map only from the robot's sensors (collisions + odometry).
+- **Consequences:** The map is 2D and is built slowly (the robot must touch objects). In return, the system is lightweight and runs on any Android device. If more computing resources become available later, the architecture supports an additional observation source without changing SLAM.
+
+## ADR-007 — SLAM with a Rao-Blackwellized particle filter
+
+- **Status:** Accepted
+- **Context:** There is no prior map and odometry drifts. Building the map requires knowing the robot's position, and localizing it requires a map. Considered: (a) occupancy map over raw odometry; (b) map + separate Monte Carlo localization; (c) SLAM.
+- **Decision:** Use **Rao-Blackwellized particle filter SLAM** (FastSLAM / GMapping family): each particle carries a trajectory hypothesis and its own occupancy map. 150 particles (revised; previously 50–100).
+- **Rejected alternatives:**
+  - *(a)* the map "drifts" with the odometry and cannot recover.
+  - *(b)* Monte Carlo localization requires a known map, which does not exist initially.
+  - *EKF-SLAM with landmarks:* there are no identifiable landmarks; collisions are indistinguishable.
+- **Consequences:** About 2 MB of memory in the worst case (quantized log-odds chunks); inexpensive local updates. The displayed map may "jump" when the best particle changes.
+- **Review (2026-12-09):** the approach is retained, with the corrections in ADR-018 and an exit criterion. A **pose graph** over collisions (suggested by the external review) was considered and deferred: with indistinguishable collisions, the system must explicitly decide which collision corresponds to which, and a wrong match distorts the whole map; the particle filter handles that association implicitly (each particle tests its own interpretation).
+
+## ADR-008 — 5 cm cells, raw observations as source of truth
+
+- **Status:** Accepted
+- **Context:** The user wanted smaller cells to detect small objects. The actual precision limit is position uncertainty and robot size (~7 cm sphere), not cell size.
+- **Decision:** Use **5 cm** cells by default, configurable. Collisions are marked as a **Gaussian blob** proportional to uncertainty. **Raw observations** (recorded session) are the source of truth; the grid is derived and can be regenerated at another resolution.
+- **Consequences:** Lowering resolution makes sense only when localization improves; measure, do not assume.
+
+## ADR-009 — Fixed starting point ("home")
+
+- **Status:** Accepted
+- **Context:** Localization error grows over time; a known pose is the least expensive way to reduce it.
+- **Decision:** Every mapping session starts with the robot at a fixed, marked place in the room (for example, placed in a corner facing a known wall). The initial pose is position `(0, 0)` with **Sphero heading 0°**, which is **θ = π/2** in the brain's internal frame (doc 07 §2). (The first version said `(0, 0, 0°)`, ambiguous between the two frames.)
+- **Consequences:** The user must follow the startup ritual. In return, maps from different sessions share a frame and can be merged. Add an "I'm at home" button to re-anchor during long sessions (doc 07 §5.5).
+
+## ADR-010 — Record everything, develop with replay
+
+- **Status:** Accepted
+- **Context:** Testing with the robot is slow: it must be charged, the floor cleared, and there is no "ground truth" for comparison.
+- **Decision:** The app records every session (commands, streaming, collisions, events) in versioned NDJSON. Linux tools replay sessions, and a simulator generates synthetic sessions with a known ground-truth map.
+- **Consequences:** The recording format is a stable interface with a version number ([`11-session-recording-replay.md`](11-session-recording-replay.md)). `brain/` must be deterministic with a fixed seed.
+
+## ADR-011 — No ML at first
+
+- **Status:** Accepted
+- **Context:** The user requested lightweight, easy-to-train ML. Mapping does not require training.
+- **Decision (revised 2026-12-09: ML moved to "ideas for later," no longer a phase):** There is no ML in the active roadmap. Potential optional improvements later: a collision classifier (logistic regression or small tree over accelerometer features) and a drift model (regression). Both can be trained on a PC in seconds from recorded data and implemented in TypeScript without libraries.
+- **Consequences:** Add ML only if a measured problem justifies it (for example, many false collisions).
+
+## ADR-012 — Synthesized sounds, no samples
+
+- **Status:** Accepted
+- **Context:** Sounds in the original app belonged to Lucasfilm. The BB-8 has no speaker (sounds were played by the phone).
+- **Decision:** Generate droid sounds through synthesis (oscillators, sweeps, FM, envelopes) using `react-native-audio-api` (Web Audio API for RN). The same code can be tested in a browser.
+- **Consequences:** No rights issues; variable sounds tied to robot state. The library is not installed until Phase 8 (ADR-017). No web UI (ADR-015); recipes are played in the app's Expression screen.
+
+## ADR-013 — Brain in JS, fixed rate, separate from UI
+
+- **Status:** Accepted
+- **Context:** SLAM and planning must not block the UI, and the UI must not block SLAM.
+- **Decision:** `brain/` runs in a fixed-time loop (initially 10 Hz), consuming queued events. The UI reads a *snapshot* at 2–4 Hz. If the loop becomes expensive, move it to a worklet thread (`react-native-worklets`) without changing the API.
+- **Consequences:** Interfaces are based on messages/snapshots, not mutable shared objects.
+
+## ADR-014 — Critical tests only
+
+- **Status:** Accepted
+- **Context:** The developer explicitly requested not to end up with hundreds of tests that slow down development. With agents writing code, the natural tendency is to test everything.
+- **Decision:** Test only what meets the criteria in [`12-development-testing.md`](12-development-testing.md#test-policy-critical-tests-only): silent protocol errors, physical safety, central algorithm invariants, and real bugs. `npm test` < 10 s. Simulator and replay checks are **opt-in** (`check:sim`, `check:replay`), not part of the default suite.
+- **Rejected alternatives:**
+  - *High coverage in every layer:* slow to run and maintain; many detail tests break with every refactor.
+  - *No tests:* byte and safety errors would be found with the robot, which is slow and expensive.
+- **Consequences:** UI, audio, mood, and gestures are validated manually. Agents must justify every new test against the policy.
+- **Review (2026-12-09):** add 3 critical tests for silent errors identified by the external review: `Collector` recovery after corrupt `dlen`, angle conversion with negative values, and no SLAM bias in empty space. Approximately 18 tests total.
+
+## ADR-015 — No web UI: separate HTML viewer for Linux debugging
+
+- **Status:** Accepted (2026-12-09)
+- **Context:** The initial plan ran the full app in a browser (Expo web) with the simulator. The external review noted that making Skia work (through CanvasKit/WASM), along with gestures, audio, and the file system on web, would take hours of configuration and would add nothing to the real app, which targets Android only. The developer accepted the change.
+- **Decision:** Do not maintain a web app. For Linux debugging, use a **standalone HTML viewer** in `tools/viewer/` (2D canvas, no heavy dependencies) to open NDJSON sessions, replay results, and simulations with their ground-truth map (doc 11 §4). Real screens are tested only on the phone.
+- **Rejected alternative:** *Expo web with `SimTransport`*: high configuration and maintenance cost.
+- **Consequences:** Remove `ReplayTransport` and the "web only" panel. App UI cannot be tested without a phone; the map and algorithm can be tested with the viewer.
+- **Affected docs:** 02, 05, 09, 10, 11, 12, 13, AGENTS.md, skills.
+
+## ADR-016 — `roll` without response, keepalive, and 60 s inactivity timeout
+
+- **Status:** Accepted (2026-12-09)
+- **Context:** The plan requested a response for every command, but `roll` is sent frequently and the queue would block waiting for ACKs (a lost ACK delayed `stop`). Also, sending `roll` "only when it changes" can make the robot stop if the firmware has a motion timeout (`spherov2` resends speed every 0.8 s). And a 600 s inactivity timeout leaves the BB-8 "busy" for 10 minutes if the app dies without disconnecting.
+- **Decision:** Send `roll`/`stop`/rotate with `SOP2 = FE` (no response, resets inactivity); all other commands use `FF`. Keepalive `roll` every 500 ms when `speed > 0`. Joystick heartbeat every 150–200 ms. Set inactivity timeout to **60 s** (the minimum) and send periodic `ping` while the app is open.
+- **Consequences:** Each `roll` is not acknowledged (observe its effect in streaming). The robot releases itself one minute after an abrupt shutdown.
+- **Affected docs:** 02, 04, 05, 06.
+
+## ADR-017 — Defer heavy native dependencies until they are needed
+
+- **Status:** Accepted (2026-12-09)
+- **Context:** Skia, audio, and other libraries compile C++ with the NDK; on a low-resource PC, the first build may take a long time or fail due to memory. Also, `@shopify/react-native-skia` stopped at 2.14 and the current version is published as `react-native-skia` 3.x, whose backend requires **Vulkan** on Android.
+- **Decision:** Phases 0–3 use the minimum native dependencies (BLE only). Add Skia in Phase 4, after checking whether the phone supports Vulkan (`react-native-skia` 3.x if supported; `@shopify/react-native-skia` 2.x otherwise). Add `react-native-audio-api` in Phase 8. Use EAS Build as a fallback if the PC cannot build.
+- **Consequences:** Faster initial builds and fewer failure points at the most critical stage.
+- **Affected docs:** 09, 12, 13.
+
+## ADR-018 — SLAM corrections after external review
+
+- **Status:** Accepted (2026-12-09)
+- **Context:** An external review found numerical simulation errors in the design of doc 07: free-space likelihood penalized unknown cells (the filter "sucked" the particle cloud toward explored areas even with perfect odometry), the motion model used displacement magnitude (particles moved forward when reversing) and inflated distances through quantization, scale was modeled as independent noise, and isolated collisions provided very little information.
+- **Decision:** Free-space likelihood uses only occupied cells and only new cells; vector motion model with variances proportional to distance and scale in the state; collision likelihood based on distance to a known obstacle; **wall segments** derived from wall following; N = 150; home re-anchoring; copy-on-write by owner; **baseline and exit criterion** (doc 07 §12).
+- **Consequences:** See doc 07 (revision 2) and doc 08 (revision 2).

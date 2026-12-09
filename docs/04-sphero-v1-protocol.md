@@ -35,7 +35,7 @@ All multibyte integers are **big-endian**. VERIFIED [S1, S6]
 | Commands | `22bb746f-2ba1-7554-2d6f-726568705327` | `write`, `write-without-response` | VERIFIED [S1, hardware probe `BB-533B`] |
 | Responses | `22bb746f-2ba6-7554-2d6f-726568705327` | `notify` | VERIFIED [S1, hardware probe `BB-533B`] |
 
-VERIFIED (Phase 0.1, 2026-12-09 on `BB-533B` over BlueZ/bleak): **TX power (`…2bb2…`) only supports `write` (with response)** — sending `WRITE_NO_RESPONSE` there will fail on Android. Handshake writes (`Anti-DOS`, `TX power`, `Wake`) and command writes (`…2ba1…`) all succeeded with `write` (with response). For high-rate `roll` packets (`SOP2 = FE`), `write-without-response` is also supported by `…2ba1…` (verify stability on Android in Phase 0/1).
+VERIFIED (Phase 0.1, 2026-12-09 on `BB-533B` over BlueZ/bleak): **TX power (`…2bb2…`) only supports `write` (with response)** — sending `WRITE_NO_RESPONSE` there will fail on Android. Handshake writes (`Anti-DOS`, `TX power`, `Wake`) and command writes (`…2ba1…`) all succeeded with `write` (with response). Although `…2ba1…` supports both GATT write types, Phase 1A uses GATT writes with response for every command. `SOP2 = FE` still suppresses the BB-8 protocol reply for `roll` and `stop`. See doc 05 for the Android BLE issue.
 
 ### 2.3 Connection sequence VERIFIED [S1]
 
@@ -45,7 +45,7 @@ VERIFIED (Phase 0.1, 2026-12-09 on `BB-533B` over BlueZ/bleak): **TX power (`…
 4. **Subscribe** to notifications on `…2ba6…`.
 5. **Wake:** write `01` to `…2bbf…`.
 6. **Wait ~300 ms** and send a `ping`; if no response within 1 s, retry once. On `BB-533B` (2026-12-09), a 350 ms wait before `ping` succeeded on the first try; right after `Wake`, the robot emitted 2 stray non-`FF` bytes (`75 3E`) on `…2ba6…` before the first `FF FF` response, confirming that `Collector` must discard leading bytes until `FF` (section 5). VERIFIED (on `BB-533B`; re-check on Android in Phase 0)
-7. Only then send other commands to `…2ba1…`.
+7. Only then send other commands to `…2ba1…`. Phase 1A keeps the default ATT MTU and connection priority (doc 05).
 
 In `spherov2`, steps 2–4 happen when entering the robot context, and step 5 (`wake()`) follows immediately. Wait for each write to finish before starting the next.
 

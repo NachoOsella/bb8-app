@@ -50,7 +50,7 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 - [x] Minimal `protocol/`: packet, checksum, collector (with `dlen` validation), `ping`, `wake`, `set main LED`, `roll`, `stop`. *(Independently reviewed.)*
 - [x] `transport/`: `NativeBleTransport` (no dedicated tests; pending Android phone verification).
-- [x] `controller/`: `CommandQueue` (`stop` priority, `roll` without response, keepalive, timeout), connection, MTU request, and minimal startup.
+- [x] `controller/`: `CommandQueue` (`stop` priority, `roll` without a robot reply, keepalive, timeout), connection, and minimal startup at the default MTU.
 - [x] `FakeTransport` for critical controller tests.
 - [x] UI: Connect and Drive (joystick heartbeat, color, Stop). *(Pending Android phone verification.)*
 
@@ -66,7 +66,7 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 2 — Sensors, recording, Patrol, and measurements (SIM + PHONE)
 
-- [ ] Streaming (doc 04 §6.5), collisions, battery notifications.
+- [ ] Streaming (doc 04 §6.5), collisions, battery notifications. Revisit a larger MTU and high connection priority on Android.
 - [ ] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing.
 - [ ] `Patrol` behavior (doc 08) as a session collector.
 - [ ] Resolve D1, D3, Q5 (collision sign), Q15 (yaw sign), Q16 (motion timeout).

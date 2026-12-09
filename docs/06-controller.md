@@ -57,7 +57,7 @@ idle ──connect──▶ connecting ──ok──▶ handshaking ──ok─
 ready ──disconnect / remote / willSleep without session──▶ disconnected
 ```
 
-- `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3); then `requestMtu` (doc 05).
+- `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3). Phase 1A does not request a larger MTU (doc 05). On `didSleep` (async `14`), close the session as a remote disconnect and discard queued commands without sending `stop`.
 - `configuring`: Phase 1A reads versions and power state, then sets the inactivity timeout to 60 s. Later phases add the remaining steps in doc 04 §10. If a step fails, retry once, then abort and report which step failed.
 - Implement it as a pure function `transition(state, event) → state`. No dedicated tests: validate it with the manual connection test (critical-test policy, doc 12).
 

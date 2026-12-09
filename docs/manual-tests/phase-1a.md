@@ -25,6 +25,7 @@
 
 - Time from tapping Connect to ready (s):
 - Release and Stop observations:
+- Any GATT write errors or unexpected disconnects during the five-minute drive, including `status=133` in `adb logcat`:
 - Phone / Android / BB-8:
 - Result: PASS / PASS WITH NOTES / FAIL
 

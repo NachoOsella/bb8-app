@@ -4,6 +4,8 @@
 
 ## Public API
 
+The interface below includes later phases. Phase 1A implements connection, `roll`, `stop`, `driveJoystick`, main LED, power state, and diagnostics. It does not implement aim, raw motors, streaming, or collision handling.
+
 ```ts
 export interface Bb8Controller {
   // Connection
@@ -56,7 +58,7 @@ ready ──disconnect / remote / willSleep without session──▶ disconnecte
 ```
 
 - `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3); then `requestMtu` (doc 05).
-- `configuring`: startup sequence (doc 04 §10). If a step fails, retry once, then abort and report which step failed.
+- `configuring`: Phase 1A reads versions and power state, then sets the inactivity timeout to 60 s. Later phases add the remaining steps in doc 04 §10. If a step fails, retry once, then abort and report which step failed.
 - Implement it as a pure function `transition(state, event) → state`. No dedicated tests: validate it with the manual connection test (critical-test policy, doc 12).
 
 ## `CommandQueue`
@@ -121,8 +123,14 @@ type ControllerError =
   | { kind: 'timeout'; cid: number; did: number }
   | { kind: 'robot'; code: MrspCode; cid: number; did: number }
   | { kind: 'not-ready'; state: ConnectionState['kind'] }
-  | { kind: 'handshake'; step: 'antiDos' | 'txPower' | 'subscribe' | 'wake' };
+  | { kind: 'handshake'; step: 'antiDos' | 'txPower' | 'subscribe' | 'wake'; cause: TransportError }
+  | { kind: 'protocol'; cause: ProtocolError }
+  | { kind: 'startup'; step: 'getVersions' | 'getPowerState' | 'setInactivityTimeout'; cause: ControllerError };
 ```
+
+## Phase 1A runtime
+
+The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 60 (on the robot's 0–255 scale). Battery is read during startup; it is not polled in Phase 1A. The LED color is null until the robot acknowledges a color command.
 
 ## Critical tests (with `FakeTransport` and fake clocks)
 

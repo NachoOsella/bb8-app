@@ -86,7 +86,7 @@ Record the result as an update to ADR-005.
 
 - Each characteristic requires a GATT write type (with or without response). Use the verified properties in doc 04 §2.2; using the wrong one causes writes to fail on Android (notably TX power `…2bb2…` supports `write` with response only).
 - **MTU:** after connecting, request `requestMTU(64)` and high connection priority. Streaming and collision packets are 22 bytes and arrive split into two notifications with the default MTU (doc 04 §6.5). If the library or phone does not allow this, `Collector` still reassembles them.
-- Write fragmentation uses the negotiated payload size (MTU − 3), not a fixed 20 bytes.
+- Write fragmentation uses the negotiated payload size (MTU − 3), not a fixed 20 bytes. The adapter passes the fragment length as the library's `maxByteSize` so the library does not split the fragment again. The controller keeps the default MTU when negotiation fails.
 
 ## Android permissions
 
@@ -96,6 +96,8 @@ Android 12 (API 31) and later:
 - `BLUETOOTH_CONNECT`.
 
 Android 11 or earlier: `ACCESS_FINE_LOCATION` for scanning (`maxSdkVersion="30"`).
+
+The Phase 1A adapter uses the installed `react-native-ble-manager` 13.0.3. It calls `retrieveServices` after connecting and uses the library's typed event methods. `scan({ seconds })` takes whole seconds on Android, so the adapter rounds the requested duration up. The app filters advertised names in JavaScript because the native name filter matches whole names, not prefixes.
 
 The Phase 0.2 skeleton sets `neverForLocation: true` on the `react-native-ble-manager` plugin. The local `withLegacyBleLocation.cjs` plugin converts its capped location permissions to `<uses-permission>` entries so they merge with the BLE library's otherwise uncapped declarations. `ensureReady()` will request permissions at runtime and return a clear error if they are denied or Bluetooth is off.
 
@@ -125,7 +127,7 @@ A stuck connection leaves the BB-8 "busy": it will not accept another connection
 
 ## Diagnostics
 
-Transport emits diagnostic events (duration of each write, size of each notification, errors) that the recorder saves. They help measure latency and detect interruptions in real sessions.
+In Phase 1A the adapter reports native operation errors through `Result`. The controller emits collector and command diagnostics. Recording write durations and notification sizes is deferred until session recording.
 
 ## Tests
 

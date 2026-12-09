@@ -50,15 +50,15 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 - [ ] Minimal `protocol/`: packet, checksum, collector (with `dlen` validation), `ping`, `wake`, `set main LED`, `roll`, `stop`.
 - [ ] `transport/`: `NativeBleTransport` (no dedicated tests).
-- [ ] `controller/`: `CommandQueue` (`stop` priority, `roll` without response, keepalive, timeout), connection and minimal startup.
+- [ ] `controller/`: `CommandQueue` (`stop` priority, `roll` without response, keepalive, timeout), connection, MTU request, and minimal startup.
+- [ ] `FakeTransport` for critical controller tests.
 - [ ] UI: Connect and Drive (joystick heartbeat, color, Stop).
 
-**Acceptance:** drive the BB-8 with the joystick for 5 minutes without disconnections or spontaneous stops; `stop` on release is immediate (manual report).
+**Acceptance:** drive the BB-8 with the joystick for 5 minutes without disconnections or spontaneous stops; `stop` on release is immediate ([manual test](manual-tests/phase-1a.md)).
 
 ## Phase 1B — Complete control (SIM + PHONE)
 
 - [ ] Remaining doc 04 §4 commands that will be used; back light; *aim* flow.
-- [ ] `FakeTransport` (for controller tests).
 - [ ] Diagnostics screen (recent packets in hex, latency).
 - [ ] Resolve D2 (`roll` 4 vs 5 bytes) and D5 (LED 3 vs 4 bytes).
 
@@ -66,7 +66,7 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 2 — Sensors, recording, Patrol, and measurements (SIM + PHONE)
 
-- [ ] Streaming (doc 04 §6.5), collisions, battery, sleep warning; `requestMTU` (doc 05).
+- [ ] Streaming (doc 04 §6.5), collisions, battery notifications.
 - [ ] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing.
 - [ ] `Patrol` behavior (doc 08) as a session collector.
 - [ ] Resolve D1, D3, Q5 (collision sign), Q15 (yaw sign), Q16 (motion timeout).

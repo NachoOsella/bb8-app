@@ -1,0 +1,31 @@
+# Manual test: Phase 1A drive
+
+- Phase: [1A](../13-roadmap.md#phase-1a--drive-it-from-the-phone-sim--phone)
+- App build / commit:
+- Estimated time: 10 minutes
+
+## Before starting
+
+- [ ] Install the Android development build with the Connect and Drive screens. From `app/`, run `bunx --bun expo run:android`. Expo Go cannot run the BLE module.
+- [ ] Charge the BB-8, take it off the base, and close other apps or tools connected to it.
+- [ ] Clear a flat 2 m by 2 m area. Use a low speed and stay close enough to secure the robot if it does not stop.
+- [ ] Note the phone model, Android version, and BB-8 name. Phase 1A does not record sessions. Use a stopwatch and, if possible, video for the release and background checks.
+
+## Steps
+
+| # | Action | Expected result | Pass |
+|---|---|---|---|
+| 1 | Turn off Bluetooth and start a scan. Turn it back on, grant the requested permissions, and scan again. | The first attempt shows Bluetooth is off. The next scan lists the `BB-` device. | [ ] |
+| 2 | Connect to the BB-8 and wait until ready. Set the main LED to red. | The app shows a battery reading and the main LED turns red. | [ ] |
+| 3 | At low speed, hold the joystick still for 3 seconds, then release it. Drive for 5 minutes, changing direction and releasing periodically. | A steady hold keeps the robot moving. Release starts braking without a visible delay. The link stays up and the robot does not stop unexpectedly. | [ ] |
+| 4 | While driving slowly, use Stop. Start moving again and put the app in the background. | Stop starts braking. On backgrounding the app attempts to stop and disconnect. Returning does not reconnect automatically. If the robot keeps moving, secure it and log the failure. | [ ] |
+| 5 | Reconnect, leave the controls idle for 90 seconds, then change the LED color. Disconnect and reconnect once more. | The LED color changes after the idle period and the robot accepts a fresh connection. | [ ] |
+
+## Record
+
+- Time from tapping Connect to ready (s):
+- Release and Stop observations:
+- Phone / Android / BB-8:
+- Result: PASS / PASS WITH NOTES / FAIL
+
+If a step fails, note its number, the app error, the robot's behavior, and the approximate time. If available, save relevant `adb logcat` output and the video. Do not repeat a failed movement step until the robot can be stopped safely.

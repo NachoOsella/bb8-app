@@ -165,3 +165,13 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *RL without map completion:* omits the predicted-occupancy feature required by the 9B observation and does not test the intended Active SLAM design; 9B therefore follows only after 9A is validated.
 - **Consequences:** Add `brain/ml/` and the separate predicted-map layer to the brain design, plus `tools/ml/` outside the app. Keep classic `Explore` as default and fallback. CPU-only training is required; an Intel Arc GPU is optional through native PyTorch `torch.xpu` wheels, not `intel_extension_for_pytorch`. Model size, operations, training time, and phone latency are estimates to measure. The one critical ML test is a PyTorch reference-vector comparison with determinism; the default test suite remains under 10 seconds. No earlier phase is blocked by Phase 9.
 - **Affected docs:** 00, 01, 02, 08, 09, 11, 12, 13, 15, 16, 17, 18, AGENTS.md, README.md, and `.agent/skills/ml-map-exploration/`.
+
+## ADR-020 — Use Bun instead of Node/npm/Jest for tooling, scripts, and tests
+
+- **Status:** Accepted (2026-12-09)
+- **Context:** The developer prefers Bun (`bun 1.4.x`) over Node/npm for local development, package installation, running TypeScript CLI tools, and running the critical test suite. Using `bun test` also eliminates Jest, `ts-jest`, and Babel test-transform overhead, keeping installs smaller and test runs well under 1 second.
+- **Decision:** Use **Bun** (`bun install`, `bun test`, `bun run`, `bunx`) as the package manager, script runner, and unit test runner for `app/` and `tools/`. Keep `bun.lock` instead of `package-lock.json`. Android builds still use standard Expo/React Native (`bunx expo prebuild`, `bunx expo run:android`).
+- **Rejected alternatives:**
+  - *Node + npm + Jest:* slower installs and extra Jest/TypeScript transform dependencies for a tiny critical-test suite.
+- **Consequences:** Faster installs and sub-second `bun test` runs. Tests use `bun:test` (`describe`, `test`, `expect`, and injected clocks/schedulers where timing is tested). Offline Node/TypeScript scripts in `tools/` run directly with `bun`.
+- **Affected docs:** 01, 12, 13, AGENTS.md.

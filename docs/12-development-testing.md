@@ -24,12 +24,12 @@ Write a test **only** if it meets at least one of these conditions:
 
 ### Budget
 
-- **Default suite (`npm test`): under 10 seconds** total. If it exceeds that, trim it before adding anything.
+- **Default suite (`bun run test` / `bun test`): under 10 seconds** total (ADR-020). If it exceeds that, trim it before adding anything.
 - Expected order of magnitude for the whole project: **dozens of tests, not hundreds.**
 - Heavy checks **do not run by default**:
-  - `npm run check:sim` → simulator scenarios with multiple seeds (manual; before closing a phase or after touching SLAM/planner).
-  - `npm run check:replay` → replay regression sessions with snapshots (manual or in CI).
-- In watch mode, Jest runs only tests related to changed files (default `--watch` behavior).
+  - `bun run check:sim` → simulator scenarios with multiple seeds (manual; before closing a phase or after touching SLAM/planner).
+  - `bun run check:replay` → replay regression sessions with snapshots (manual or in CI).
+- Uses `bun:test` natively with TypeScript (no Jest/Babel overhead).
 
 ### Initial list of critical tests (reference)
 
@@ -72,9 +72,9 @@ If a phase seems to need many more, check whether the tests cover details rather
 
 ## Linux environment
 
-- Current Node LTS and npm.
+- Current Bun (`bun` 1.4+, ADR-020).
 - Android SDK: platform-tools (`adb`), build-tools, one platform, **NDK and CMake** (React Native and several libraries compile C++), and a JDK compatible with the Expo/RN version. Android Studio is optional; command-line tools (`sdkmanager`) are enough.
-- Expo CLI via `npx expo`.
+- Expo CLI via `bunx expo`.
 - No emulator required: **emulators do not have a BLE radio**.
 
 ### Low-resource PC

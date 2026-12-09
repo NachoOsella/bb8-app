@@ -28,7 +28,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 1. **Do not invent bytes.** Every protocol value (UUID, DID, CID, offsets, masks) must come from [`docs/04-sphero-v1-protocol.md`](docs/04-sphero-v1-protocol.md), which cites its sources. If a value is not there, add it with its source or mark it `UNVERIFIED` and open a question in [`docs/15-open-questions-risks.md`](docs/15-open-questions-risks.md).
 2. **The BB-8 uses the Sphero v1 API** (packets start with `FF FF`), not v2 (`8D … D8`) used by newer robots. Do not mix in BOLT, RVR, or Mini documentation.
 3. **Respect the layers** (see architecture). `protocol/`, `brain/`, and `expression/` are **pure**: no React, Bluetooth, real timers, or direct `Date.now()`. They receive time and data as parameters.
-4. **Critical tests only.** The developer does not want hundreds of tests: test only what meets the policy in [`docs/12-development-testing.md`](docs/12-development-testing.md#test-policy-critical-tests-only) (silent protocol errors, physical safety, algorithm invariants, real bugs). `npm test` must take less than 10 seconds. If in doubt, **do not** add the test.
+4. **Critical tests only.** The developer does not want hundreds of tests: test only what meets the policy in [`docs/12-development-testing.md`](docs/12-development-testing.md#test-policy-critical-tests-only) (silent protocol errors, physical safety, algorithm invariants, real bugs). `bun test` must take less than 10 seconds. If in doubt, **do not** add the test.
 5. **You cannot test hardware.** If a task requires the BB-8 or phone, finish your part and leave manual test instructions for the person (template at [`.agent/templates/manual-test.md`](.agent/templates/manual-test.md)). Never claim something "works on the robot" without a recording or a human report confirming it.
 6. **New decisions = ADR.** If you change a decision in `docs/01-decisions.md` or make a significant new decision (library, data format, algorithm), write an ADR with the template and update affected docs in the same change.
 7. **Documentation is part of the deliverable.** If code contradicts a doc, one of them is wrong: fix it in the same change.
@@ -73,7 +73,7 @@ recordings/          ← (future) recorded sessions (.ndjson)
 
 - [ ] Code is in the correct layer and does not violate dependencies between layers.
 - [ ] Tests **only** if the change touches something critical under the policy (bytes, safety, invariants, real bug). One good test per behavior, not variations.
-- [ ] `tsc --noEmit` and `npm test` pass, and the suite stays under 10 seconds.
+- [ ] `bun run typecheck`, `bun run lint`, and `bun test` pass, and the suite stays under 10 seconds.
 - [ ] Docs are updated (and an ADR if a decision was made).
 - [ ] If `protocol/` or `brain/slam/` is touched: **independent review** by another session or subagent that did not see the implementation (checklist in the relevant skill; doc 14 §1).
 - [ ] If hardware is involved: manual test instructions are written.
@@ -81,17 +81,18 @@ recordings/          ← (future) recorded sessions (.ndjson)
 - [ ] Work is committed in small, atomic commits (one logical change per commit).
 - [ ] Final summary: what changed, what could not be verified, next steps.
 
-## Commands (to be completed in Phase 0)
+## Commands (Bun — ADR-020)
 
 | Action | Command |
 |---|---|
-| Install | `npm install` |
-| Critical tests (< 10 s) | `npm test` |
-| Simulator scenarios (opt-in) | `npm run check:sim` |
-| Session regression (opt-in) | `npm run check:replay` |
-| Types | `npx tsc --noEmit` |
-| Build and run on Android | `npx expo run:android` |
-| Replay a session | `npm run replay -- recordings/<file>.ndjson` |
+| Install | `bun install` (in `app/`) |
+| Critical tests (< 10 s) | `bun run test` |
+| Simulator scenarios (opt-in) | `bun run check:sim` |
+| Session regression (opt-in) | `bun run check:replay` |
+| Types | `bun run typecheck` |
+| Lint (layer boundaries) | `bun run lint` |
+| Build and run on Android | `bunx expo run:android` (in `app/`) |
+| Replay a session | `bun run replay -- recordings/<file>.ndjson` |
 | View maps and trajectories on PC | open `tools/viewer/index.html` (doc 11 §4) |
 
 The app **does not** run in a browser (ADR-015).

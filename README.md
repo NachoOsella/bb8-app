@@ -2,7 +2,7 @@
 
 An Android app that gives a Sphero BB-8 a second life after its official app became unavailable: manual control, autonomous room mapping through collisions, and its own personality with sounds, colors, and gestures.
 
-> **Status:** design and documentation only. There is no code yet.
+> **Status:** Phase 0.2 has an Android Expo skeleton and shared utilities. The Android build and BLE spike are not yet verified.
 
 ## Where to start
 

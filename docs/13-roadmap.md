@@ -31,9 +31,9 @@ Total through Phase 8: **5 to 8 months**. Phase 9 is a separate optional effort 
 
 ### 0.2 Skeleton
 
-- [ ] Expo project (TypeScript) in `app/`, **without** Skia or audio yet (ADR-017).
-- [ ] `bun:test` + `bun run typecheck` + ESLint with layer boundaries (doc 02). Keep `check:sim` and `check:replay` scripts separate from `bun test`.
-- [ ] `shared/`: `Result`, seeded RNG, angles (`norm360`, `wrap`).
+- [x] Expo project (TypeScript) in `app/`, **without** Skia or audio yet (ADR-017).
+- [x] `bun:test` + `bun run typecheck` + ESLint with layer boundaries (doc 02). Keep `check:sim` and `check:replay` scripts separate from `bun test`.
+- [x] `shared/`: `Result`, seeded RNG, angle normalization and frame conversion.
 - [ ] Verify Android toolchain on Linux (doc 12); use EAS Build as a fallback if the PC cannot build.
 
 ### 0.3 BLE spike (ADR-005)

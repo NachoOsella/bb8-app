@@ -15,7 +15,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 ## Current status
 
-**Documentation only** (roadmap revision 3, including the gated Phase 9 design). There is no code or Expo project yet. The first step remains Phase 0 of the roadmap, starting with a hardware check (battery) before programming.
+The Android Expo skeleton and shared utilities are in `app/` (Phase 0.2). Android build and BLE validation remain open, as does the battery runtime check.
 
 ## At the start of each session
 
@@ -62,7 +62,7 @@ AGENTS.md            ← you are here
 docs/                ← detailed design (source of truth)
 .agent/skills/       ← procedures for agents
 .agent/templates/    ← templates (ADR, task, manual test, report)
-app/                 ← (future) Expo project
+app/                 ← Expo project
   src/transport/ protocol/ controller/ brain/ sim/ expression/ recorder/ runtime/ ui/ shared/
   src/brain/ml/        ← (future) deterministic pure-TypeScript model inference
 tools/               ← (future) replay CLI, simulator CLI, HTML viewer, offline training under ml/
@@ -91,7 +91,7 @@ recordings/          ← (future) recorded sessions (.ndjson)
 | Session regression (opt-in) | `bun run check:replay` |
 | Types | `bun run typecheck` |
 | Lint (layer boundaries) | `bun run lint` |
-| Build and run on Android | `bunx expo run:android` (in `app/`) |
+| Build and run on Android | `bunx --bun expo run:android` (in `app/`) |
 | Replay a session | `bun run replay -- recordings/<file>.ndjson` |
 | View maps and trajectories on PC | open `tools/viewer/index.html` (doc 11 §4) |
 

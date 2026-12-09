@@ -74,7 +74,7 @@ If a phase seems to need many more, check whether the tests cover details rather
 
 - Current Bun (`bun` 1.4+, ADR-020).
 - Android SDK: platform-tools (`adb`), build-tools, one platform, **NDK and CMake** (React Native and several libraries compile C++), and a JDK compatible with the Expo/RN version. Android Studio is optional; command-line tools (`sdkmanager`) are enough.
-- Expo CLI via `bunx expo`.
+- Expo CLI via `bunx --bun expo` to run it with Bun rather than the executable's default runtime.
 - No emulator required: **emulators do not have a BLE radio**.
 
 ### Low-resource PC
@@ -83,15 +83,15 @@ If a phase seems to need many more, check whether the tests cover details rather
 - Heavy native dependencies (Skia, audio) are added only when needed (ADR-017): Phases 0–3 use only the BLE library.
 - **Fallback:** if local compilation fails, EAS Build (Expo cloud) can generate the development APK; install it with `adb install` and use local Metro.
 
-Reference versions (December 2026, to be pinned in Phase 0): Bun 1.4.x, Expo SDK 58, React Native 0.88, `react-native-gesture-handler` 3.5, `react-native-reanimated` 4.8. Later: `react-native-skia` 3.14 or `@shopify/react-native-skia` 2.14 depending on Vulkan (Phase 4), `react-native-audio-api` 1.0 (Phase 8).
+Phase 0.2 uses Bun 1.4, Expo SDK 58, React Native 0.88, and `react-native-ble-manager` 13. See `app/bun.lock` for exact installed versions. Skia (Phase 4) and `react-native-audio-api` (Phase 8) are not installed.
 
 ## Expo project with development build
 
-BLE modules are native, so **Expo Go is not suitable**. Workflow:
+BLE modules are native, so **Expo Go is not suitable**. Run these commands in `app/`:
 
-1. Add the chosen BLE library and its config plugin to `app.json` (permissions from doc 05).
-2. Run `bunx expo prebuild --platform android` (generates `android/`; it can be regenerated, so do not edit manually unless necessary and documented).
-3. Run `bunx expo run:android` with the phone connected: build, install, and open the app connected to Metro.
+1. Run `bun install --frozen-lockfile`. The first BLE candidate and its config plugins are already in `app.json` (permissions in doc 05).
+2. Run `bunx --bun expo prebuild --platform android` to generate `android/`. Do not edit generated files unless necessary and documented.
+3. Run `bunx --bun expo run:android` with the phone connected to build, install, and open the app connected to Metro.
 4. For JS-only changes, use hot reload; for native changes (new library, permissions), rebuild.
 
 Retrieve sessions from the phone with Share or `adb exec-out run-as` (doc 11 §1); direct `adb pull` does not work with the app's private storage.

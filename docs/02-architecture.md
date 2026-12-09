@@ -92,7 +92,7 @@ Bun workers run the TypeScript simulator/SLAM and the same `brain/ml` inference 
 | `shared` | nothing from the project | everything else |
 | `protocol` | `shared` | React, BLE libraries, `controller`, `brain` |
 | `transport` | `shared`, BLE library | `protocol` (only moves bytes), `brain` |
-| `transport/testing` | `shared`, `protocol`, `sim` | imported by no production code |
+| `transport/testing` | `shared`, `protocol`, `sim`, `BleTransport` interface | imported by no production code |
 | `sim` | `shared`, `protocol` (to construct real packets) | `controller`, `brain`, `ui` |
 | `controller` | `shared`, `protocol`, `BleTransport` interface | `brain`, `ui`, concrete transport implementations |
 | `brain` core | `shared` and its internal pure modules (`brain/ml`, `brain/map/predicted`) | protocol, transport, controller, React, timers, file I/O |
@@ -104,7 +104,7 @@ Bun workers run the TypeScript simulator/SLAM and the same `brain/ml` inference 
 | `runtime` | everything except `ui`, `sim`, and `transport/testing` | `ui` |
 | `ui` | `runtime`, `shared`, UI libraries | `protocol`, `transport`, direct `brain` imports |
 
-These rules will be enforced with a lint rule (`eslint-plugin-boundaries` or `import/no-restricted-paths`) in Phase 0.
+`app/eslint.config.mjs` checks static imports and re-exports with ESLint's `no-restricted-imports`. Use normalized relative imports in app code. Controller tests ending in `.test.ts` may import `transport/testing`; production code may not.
 
 ## Purity and determinism
 

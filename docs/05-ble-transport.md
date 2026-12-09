@@ -95,9 +95,9 @@ Android 12 (API 31) and later:
 - `BLUETOOTH_SCAN` (with `android:usesPermissionFlags="neverForLocation"` if possible: the app does not derive location from scans).
 - `BLUETOOTH_CONNECT`.
 
-Android 11 or earlier: `ACCESS_FINE_LOCATION` for scanning.
+Android 11 or earlier: `ACCESS_FINE_LOCATION` for scanning (`maxSdkVersion="30"`).
 
-Both candidate libraries have config plugin options to declare these. `ensureReady()` requests permissions at runtime and returns a clear error if they are denied or Bluetooth is off.
+The Phase 0.2 skeleton sets `neverForLocation: true` on the `react-native-ble-manager` plugin. The local `withLegacyBleLocation.cjs` plugin converts its capped location permissions to `<uses-permission>` entries so they merge with the BLE library's otherwise uncapped declarations. `ensureReady()` will request permissions at runtime and return a clear error if they are denied or Bluetooth is off.
 
 > The `neverForLocation` flag can filter some devices from scan results; if the BB-8 does not appear, try without it before assuming another problem.
 

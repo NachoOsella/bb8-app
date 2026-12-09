@@ -15,7 +15,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 | **Diagnostics** | Recent packets (hex), latency, error counters, raw streaming data | 1–2 |
 | **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection | ongoing |
 
-Navigation: standard Expo library (`expo-router` or React Navigation; decide in Phase 0).
+Navigation: in Phase 1A the connection state picks the screen (Drive while ready, Connect otherwise). Choose a navigation library (`expo-router` or React Navigation) when a phase adds more screens.
 
 ## UI snapshot
 
@@ -120,14 +120,15 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 - Sounds can be disabled.
 - Keep the screen on while mapping (`expo-keep-awake`).
 
-## Visual direction (future UI polish & new screens)
+## Visual direction: Ceramic
 
-Apply a **clean, professional Star Wars–inspired sci-fi droid cockpit / holo-datapad aesthetic** across future UI updates and new screens, without using copyrighted Star Wars/Lucasfilm logos, fonts, or media assets (`AGENTS.md` rule 8):
+The app looks and behaves like a piece of hardware made for this droid: a **light ceramic housing**, in the spirit of Braun and Teenage Engineering. The user chose this direction over two dark alternatives on 2026-12-09. Apply it to every new screen. It is built only from React Native Views, borders, and shadows (no Skia, SVG, gradients, or blur; ADR-017) and uses no Star Wars/Lucasfilm logos, fonts, or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
 
-- **Tone:** sleek, legible, and restrained — **never cluttered or gimmicky**. Prioritize clarity, generous spacing, and instant readability while driving the robot.
-- **Palette:** deep space-black / dark obsidian surfaces paired with **subtle neon/laser accents** — holo-cyan (`#38BDF8` / `#22D3EE`) for telemetry, scan lines, and HUD details; warm BB-8 orange (`#F97316`) for primary droid actions and active drive focus; sharp laser-red (`#EF4444` / `#DC2626`) reserved strictly for **STOP** and critical alerts; crisp ceramic white for key values.
-- **Tactical HUD details (pure code, zero extra native deps):**
-  - Thin luminous borders, restrained neon/laser glow highlights (e.g., active controls, joystick knob, laser-style active tab underlines or divider accents), and subtle geometric corner brackets on key cards/viewports.
-  - Monospace / tabular-nums typography for live telemetry (RSSI, voltage, speed, heading, pose, diagnostics).
-  - Concentric holo-radar rings and crisp reticle markings for the joystick and live map viewport.
-- **Performance guardrails:** keep glows, borders, and animations lightweight (no heavy blur passes or per-frame React state updates) so driving and map rendering stay smooth on an ordinary Android phone.
+- **Color does a job.** The housing is warm off-white (`#E8E5DC`) and nearly everything printed on it is ink (`#1D1C19`). Orange (`#E4570B`) marks the robot and the action that reaches it: the selected station, Connect, the ring on the joystick. Red (`#C4161C`) is reserved for **STOP**, errors, and a critical battery. The robot's own light color may appear at full strength on its color control. No neon, glow, or dark cockpit.
+- **Physical controls.** Discs, a slide switch, a color rail, a recessed joystick well. Shadows only where a part is really raised or sunk. Panels meet at a seam (a shadow line over a lit edge), not in cards.
+- **One place per control.** Every screen uses `Faceplate`: a header, a flexible middle, and two discs that never move. Connect (orange) becomes the joystick well; Scan (ink) becomes STOP. Errors, large text, and short phones take space from the middle; the discs stay put above the system bar.
+- **Readouts mean something.** The Connect screen is a tuning scale from -100 to -30 dBm, and each robot sits at its real signal strength. Do not add dials, rings, or meters that show no data.
+- **Type.** System font, weights 400 and 500 (700 only for STOP), sentence case, tabular numbers for anything measured. Text contrast is at least 4.5:1.
+- **Motion.** Short and spatial: a disc melts into the control that replaces it, the switch knob slides, the needle sweeps while scanning. Native driver only, never blocking touch, and off when Android asks for reduced motion. No React state updates per frame.
+
+Phase 1A has no tabs: Drive shows while the robot is ready, and Connect otherwise. Screens added later need their own entry point (decide with the Map screen).

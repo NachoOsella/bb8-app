@@ -11,10 +11,11 @@ An **Android** app built with **React Native + Expo (development build)** to con
 - Architecture: [`docs/02-architecture.md`](docs/02-architecture.md)
 - Phased roadmap: [`docs/13-roadmap.md`](docs/13-roadmap.md)
 - How agents work here: [`docs/14-agent-workflow.md`](docs/14-agent-workflow.md)
+- Phase 9 ML design: [`docs/18-ml-map-exploration.md`](docs/18-ml-map-exploration.md)
 
 ## Current status
 
-**Documentation only** (revision 2, following an external review of the plan). There is no code or Expo project yet. The first step is Phase 0 of the roadmap, starting with a hardware check (battery) before programming.
+**Documentation only** (roadmap revision 3, including the gated Phase 9 design). There is no code or Expo project yet. The first step remains Phase 0 of the roadmap, starting with a hardware check (battery) before programming.
 
 ## At the start of each session
 
@@ -32,6 +33,8 @@ An **Android** app built with **React Native + Expo (development build)** to con
 6. **New decisions = ADR.** If you change a decision in `docs/01-decisions.md` or make a significant new decision (library, data format, algorithm), write an ADR with the template and update affected docs in the same change.
 7. **Documentation is part of the deliverable.** If code contradicts a doc, one of them is wrong: fix it in the same change.
 8. **No Star Wars/Lucasfilm assets.** Sounds must be synthesized in code, without samples extracted from the official app.
+9. **Respect the ML boundary.** Training is offline in `tools/ml/` on CPU-capable Linux. The app uses deterministic pure-TypeScript inference in `brain/ml/` only; no Python, PyTorch, TFLite, ONNX Runtime, or native ML dependencies in `app/`. Predictions never change confirmed SLAM occupancy or block A*, and RL never issues motor commands (doc 18).
+10. **Atomic commits.** Commit work in small, logical, self-contained atomic commits (one cohesive change per commit — e.g., a layer, feature, fix, or doc update — with passing checks) so history stays clean and easy to review or revert across sessions. Do not bundle unrelated changes into one commit.
 
 ## Available skills (`.agent/skills/`)
 
@@ -48,6 +51,7 @@ Load a skill when a task concerns its topic. Each has standard Agent Skills fron
 | [`droid-expression`](.agent/skills/droid-expression/SKILL.md) | creating sounds, gestures, dances, or robot mood |
 | [`android-device-testing`](.agent/skills/android-device-testing/SKILL.md) | preparing a phone test or writing manual test instructions |
 | [`docs-and-adr`](.agent/skills/docs-and-adr/SKILL.md) | writing or updating documentation or an ADR |
+| [`ml-map-exploration`](.agent/skills/ml-map-exploration/SKILL.md) | designing, training, evaluating, or integrating Phase 9 map-completion / exploration ML |
 
 If your tool looks for skills in another folder (`.claude/skills/`, `.agents/skills/`), create a symlink; see [`.agent/README.md`](.agent/README.md).
 
@@ -60,7 +64,8 @@ docs/                ← detailed design (source of truth)
 .agent/templates/    ← templates (ADR, task, manual test, report)
 app/                 ← (future) Expo project
   src/transport/ protocol/ controller/ brain/ sim/ expression/ recorder/ runtime/ ui/ shared/
-tools/               ← (future) replay CLI, simulator CLI, HTML viewer
+  src/brain/ml/        ← (future) deterministic pure-TypeScript model inference
+tools/               ← (future) replay CLI, simulator CLI, HTML viewer, offline training under ml/
 recordings/          ← (future) recorded sessions (.ndjson)
 ```
 
@@ -73,6 +78,7 @@ recordings/          ← (future) recorded sessions (.ndjson)
 - [ ] If `protocol/` or `brain/slam/` is touched: **independent review** by another session or subagent that did not see the implementation (checklist in the relevant skill; doc 14 §1).
 - [ ] If hardware is involved: manual test instructions are written.
 - [ ] A new entry is added to `.agent/journal/`.
+- [ ] Work is committed in small, atomic commits (one logical change per commit).
 - [ ] Final summary: what changed, what could not be verified, next steps.
 
 ## Commands (to be completed in Phase 0)

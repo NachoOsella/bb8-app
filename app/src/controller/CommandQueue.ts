@@ -1,0 +1,214 @@
+import {
+  buildRoll, buildStop, BYTE_MASK, CMD_SAFE_INTERVAL_MS, DEFAULT_MTU_PAYLOAD, MRSP,
+  SOP2_RESPONSE, COMMAND_CHARACTERISTIC, ROBOT_SERVICE,
+  type ProtocolError, type ResponsePacket,
+} from '../protocol';
+import { err, ok, type Result } from '../shared/result';
+import type { BleTransport } from '../transport/BleTransport';
+import type { ControllerError, Scheduler, TimerHandle } from './types';
+
+const RESPONSE_TIMEOUT_MS = 1000; // doc 06
+const ROLL_KEEPALIVE_MS = 500; // doc 06
+const NO_DATA = new Uint8Array();
+const CLOSED: Result<never, ControllerError> = err({ kind: 'not-ready', state: 'disconnected' });
+
+type CommandResult = Result<Uint8Array, ControllerError>;
+type Build = (seq: number) => Result<Uint8Array, ProtocolError>;
+type Job = { build: Build; resolve: (result: CommandResult) => void };
+type Pending = { did: number; cid: number; job: Job; timer?: TimerHandle };
+
+export class CommandQueue {
+  private readonly jobs: Job[] = [];
+  private readonly pending = new Map<number, Pending>();
+  private seq = 0;
+  private writing = false;
+  private activeJob?: Job;
+  private closed = false;
+  private nextWriteAt = -Infinity;
+  private wakeTimer?: TimerHandle;
+  private stopJob?: Job;
+  private stopResult?: Promise<CommandResult>;
+  private rollPending = false;
+  private rollSpeed = 0;
+  private rollHeading = 0;
+  private keepalive?: TimerHandle;
+  private motionGeneration = 0;
+
+  constructor(
+    private readonly transport: BleTransport,
+    private readonly scheduler: Scheduler,
+    private readonly onRollError: (error: ControllerError) => void,
+    private readonly canSendRoll: () => boolean = () => true,
+  ) {}
+
+  get moving(): boolean {
+    return this.rollSpeed > 0;
+  }
+
+  enqueue(build: Build): Promise<CommandResult> {
+    if (this.closed) return Promise.resolve(CLOSED);
+    return new Promise(resolve => {
+      this.jobs.push({ build, resolve });
+      this.drain();
+    });
+  }
+
+  roll(speed: number, heading: number): void {
+    if (this.closed) return;
+    this.rollSpeed = speed;
+    this.rollHeading = heading;
+    this.rollPending = true;
+    this.cancelKeepalive();
+    this.drain();
+  }
+
+  stop(heading: number): Promise<CommandResult> {
+    if (this.closed) return Promise.resolve(CLOSED);
+    this.rollPending = false;
+    this.rollSpeed = 0;
+    this.motionGeneration++;
+    this.cancelKeepalive();
+    if (this.stopResult) return this.stopResult;
+
+    this.stopResult = new Promise(resolve => {
+      this.stopJob = {
+        build: seq => buildStop(seq, heading),
+        resolve: result => {
+          this.stopResult = undefined;
+          resolve(result);
+        },
+      };
+    });
+    this.drain();
+    return this.stopResult;
+  }
+
+  receive({ seq, mrsp, data }: ResponsePacket): boolean {
+    const response = this.pending.get(seq);
+    if (!response) return false;
+
+    this.pending.delete(seq);
+    if (response.timer !== undefined) this.scheduler.clearTimeout(response.timer);
+    response.job.resolve(mrsp === MRSP.OK
+      ? ok(data)
+      : err({ kind: 'robot', code: mrsp, did: response.did, cid: response.cid }));
+    return true;
+  }
+
+  close(): void {
+    this.closed = true;
+    this.rollPending = false;
+    this.rollSpeed = 0;
+    this.cancelKeepalive();
+    if (this.wakeTimer !== undefined) this.scheduler.clearTimeout(this.wakeTimer);
+    this.stopJob?.resolve(CLOSED);
+    this.stopJob = undefined;
+    this.activeJob?.resolve(CLOSED);
+    for (const job of this.jobs) job.resolve(CLOSED);
+    this.jobs.length = 0;
+    for (const response of this.pending.values()) {
+      if (response.timer !== undefined) this.scheduler.clearTimeout(response.timer);
+      response.job.resolve(CLOSED);
+    }
+    this.pending.clear();
+  }
+
+  private cancelKeepalive(): void {
+    if (this.keepalive !== undefined) this.scheduler.clearTimeout(this.keepalive);
+    this.keepalive = undefined;
+  }
+
+  private readonly drain = (): void => {
+    if (this.closed || this.writing || this.wakeTimer !== undefined ||
+        (!this.stopJob && this.jobs.length === 0 && !this.rollPending)) return;
+
+    const delay = this.nextWriteAt - this.scheduler.now();
+    if (delay > 0) {
+      this.wakeTimer = this.scheduler.setTimeout(() => {
+        this.wakeTimer = undefined;
+        this.drain();
+      }, delay);
+      return;
+    }
+
+    const job = this.stopJob ?? this.jobs.shift();
+    this.stopJob = undefined;
+    if (!job) {
+      this.rollPending = false;
+      if (!this.canSendRoll()) return;
+    }
+
+    // Skip outstanding SEQs if the counter wraps before all replies arrive.
+    if (this.pending.size > BYTE_MASK) {
+      this.finish(job, CLOSED);
+      return;
+    }
+    while (this.pending.has(this.seq)) this.seq = (this.seq + 1) & BYTE_MASK;
+    const seq = this.seq;
+    this.seq = (seq + 1) & BYTE_MASK;
+    const built = job ? job.build(seq) : buildRoll(seq, this.rollSpeed, this.rollHeading);
+    if (!built.ok) {
+      this.finish(job, err({ kind: 'protocol', cause: built.error }));
+      this.drain();
+      return;
+    }
+
+    this.writing = true;
+    this.activeJob = job;
+    this.nextWriteAt = this.scheduler.now() + CMD_SAFE_INTERVAL_MS;
+    void this.send(job, seq, built.value);
+  };
+
+  private async send(job: Job | undefined, seq: number, bytes: Uint8Array): Promise<void> {
+    const generation = this.motionGeneration;
+    const startedAt = this.scheduler.now();
+    const withResponse = bytes[1] === SOP2_RESPONSE;
+    // Register before writing: notifications can arrive before the GATT write promise settles.
+    const response: Pending | undefined = withResponse && job ? { did: bytes[2]!, cid: bytes[3]!, job } : undefined;
+    if (response) this.pending.set(seq, response);
+    const mtuPayload = this.transport.mtu - 3;
+    const limit = mtuPayload > 0 ? mtuPayload : DEFAULT_MTU_PAYLOAD;
+    const options = withResponse ? GATT_WRITE : GATT_WRITE_WITHOUT_RESPONSE;
+    try {
+      for (let offset = 0; offset < bytes.length; offset += limit) {
+        const fragment = bytes.length <= limit ? bytes : bytes.subarray(offset, offset + limit);
+        const result = await this.transport.write(ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, options);
+        if (this.closed) return;
+        if (!result.ok) {
+          this.pending.delete(seq);
+          this.finish(job, err({ kind: 'transport', cause: result.error }));
+          return;
+        }
+      }
+
+      if (response && this.pending.get(seq) === response) {
+        const { did, cid } = response;
+        response.timer = this.scheduler.setTimeout(() => {
+          this.pending.delete(seq);
+          response.job.resolve(err({ kind: 'timeout', did, cid }));
+        }, RESPONSE_TIMEOUT_MS);
+      } else if (!withResponse) {
+        this.finish(job, ok(NO_DATA));
+        if (!job && generation === this.motionGeneration && !this.rollPending && this.rollSpeed > 0) {
+          this.keepalive = this.scheduler.setTimeout(() => {
+            this.keepalive = undefined;
+            this.rollPending = true;
+            this.drain();
+          }, Math.max(0, ROLL_KEEPALIVE_MS - (this.scheduler.now() - startedAt)));
+        }
+      }
+    } finally {
+      this.activeJob = undefined;
+      this.writing = false;
+      this.drain();
+    }
+  }
+
+  private finish(job: Job | undefined, result: CommandResult): void {
+    if (job) job.resolve(result);
+    else if (!result.ok) this.onRollError(result.error);
+  }
+}
+
+const GATT_WRITE = { withResponse: true };
+const GATT_WRITE_WITHOUT_RESPONSE = { withResponse: false };

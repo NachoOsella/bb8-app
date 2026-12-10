@@ -1,9 +1,10 @@
 import {
   ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, ASYNC_DID_SLEEP, ASYNC_WILL_SLEEP, BLE_SERVICE,
-  INACTIVITY_TIMEOUT_SECONDS,
+  BYTE_MASK, CMD_SAFE_INTERVAL_MS, INACTIVITY_TIMEOUT_SECONDS,
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
-  buildGetPowerState, buildGetVersions, buildPing, buildSetInactivityTimeout, buildSetMainLed,
+  buildGetPowerState, buildGetVersions, buildPing, buildSetBackLed, buildSetHeading,
+  buildSetInactivityTimeout, buildSetMainLed,
   parsePowerState, parseVersions, type ProtocolError,
 } from '../protocol';
 import { norm360, wrapDeg } from '../shared/angles';
@@ -18,8 +19,11 @@ import {
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_PING_MS = 30_000; // doc 06
-const JOYSTICK_INTERVAL_MS = 100; // doc 06
+const JOYSTICK_DEAD_ZONE = 0.1; // doc 06
+const JOYSTICK_MIN_SPEED = 34;
+const JOYSTICK_CURVE_EXPONENT = 1.35;
 const DEAD_MAN_MS = 500; // doc 06
+const LED_OFF: Rgb = { r: 0, g: 0, b: 0 };
 
 type Outcome<T> = Result<T, ControllerError>;
 type HandshakeStep = Extract<ControllerError, { kind: 'handshake' }>['step'];
@@ -246,8 +250,12 @@ export class Bb8Controller {
     const queue = this.readyQueue();
     if (!queue) return;
     const radius = Number.isFinite(x) && Number.isFinite(y) ? Math.min(1, Math.hypot(x, y)) : 0;
-    const speed = radius > 0.1 && Number.isFinite(maxSpeed)
-      ? Math.round(Math.min(255, Math.max(0, maxSpeed)) * radius * radius) : 0;
+    const clampedMax = Number.isFinite(maxSpeed) ? Math.min(BYTE_MASK, Math.max(0, maxSpeed)) : 0;
+    const minSpeed = Math.min(clampedMax, JOYSTICK_MIN_SPEED);
+    const speed = radius > JOYSTICK_DEAD_ZONE
+      ? Math.round(minSpeed + (clampedMax - minSpeed) *
+        Math.pow((radius - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE), JOYSTICK_CURVE_EXPONENT))
+      : 0;
     if (speed === 0) {
       if (queue.moving) this.stopAndReport();
       return;
@@ -260,10 +268,12 @@ export class Bb8Controller {
     }
 
     const heading = norm360(Math.round(Math.atan2(x, y) * 180 / Math.PI));
-    if (this.lastJoystickSpeed !== 0 &&
-        (now - this.lastJoystickSentAt < JOYSTICK_INTERVAL_MS ||
-         (Math.abs(wrapDeg(heading - this.lastHeading)) <= 3 &&
-          Math.abs(speed - this.lastJoystickSpeed) <= 5))) return;
+    if (this.lastJoystickSpeed !== 0) {
+      const headingChange = Math.abs(wrapDeg(heading - this.lastHeading));
+      const speedChange = Math.abs(speed - this.lastJoystickSpeed);
+      if (headingChange <= 3 && speedChange <= 5) return;
+      if (now - this.lastJoystickSentAt < CMD_SAFE_INTERVAL_MS && headingChange < 12 && speedChange < 20) return;
+    }
 
     this.lastJoystickSentAt = now;
     this.lastJoystickSpeed = speed;
@@ -300,9 +310,48 @@ export class Bb8Controller {
   }
 
   async setMainLed(rgb: Rgb): Promise<Outcome<void>> {
+    return this.sendSetting(this.readyQueue(), seq => buildSetMainLed(seq, rgb));
+  }
+
+  async setBackLed(brightness: number): Promise<Outcome<void>> {
+    return this.sendSetting(this.readyQueue(), seq => buildSetBackLed(seq, brightness));
+  }
+
+  async beginAim(): Promise<Outcome<void>> {
     const queue = this.readyQueue();
     if (!queue) return this.notReady();
-    const result = await queue.enqueue(seq => buildSetMainLed(seq, rgb));
+    const stopped = await this.stop();
+    if (!stopped.ok) return stopped;
+    const main = await this.sendSetting(queue, seq => buildSetMainLed(seq, LED_OFF));
+    if (!main.ok) return main;
+    return this.sendSetting(queue, seq => buildSetBackLed(seq, BYTE_MASK));
+  }
+
+  aimHeading(headingDeg: number): void {
+    const queue = this.readyQueue();
+    if (!queue || !Number.isFinite(headingDeg)) return;
+    this.clearJoystick();
+    this.lastHeading = norm360(Math.round(headingDeg));
+    queue.roll(0, this.lastHeading);
+  }
+
+  async endAim(confirm: boolean, restoreLed?: Rgb | null): Promise<Outcome<void>> {
+    const queue = this.readyQueue();
+    if (!queue) return this.notReady();
+    const stopped = await this.stop();
+    const aim = stopped.ok && confirm ? await this.sendSetting(queue, seq => buildSetHeading(seq, 0)) : stopped;
+    if (confirm && aim.ok && this.readyQueue() === queue) this.lastHeading = 0;
+
+    const back = await this.sendSetting(queue, seq => buildSetBackLed(seq, 0));
+    const main = restoreLed ? await this.sendSetting(queue, seq => buildSetMainLed(seq, restoreLed)) : ok(undefined);
+    return !aim.ok ? aim : !back.ok ? back : main;
+  }
+
+  private async sendSetting(
+    queue: CommandQueue | undefined, build: (seq: number) => Result<Uint8Array, ProtocolError>,
+  ): Promise<Outcome<void>> {
+    if (!queue || this.readyQueue() !== queue) return this.notReady();
+    const result = await queue.enqueue(build);
     return result.ok ? ok(undefined) : result;
   }
 

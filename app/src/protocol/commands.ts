@@ -1,7 +1,7 @@
 import { err, ok, type Result } from '../shared/result';
 import {
   BYTE_MASK, CID_GET_POWER_STATE, CID_GET_VERSIONS, CID_PING, CID_ROLL,
-  CID_SET_INACTIVITY_TIMEOUT, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
+  CID_SET_BACK_LED, CID_SET_HEADING, CID_SET_INACTIVITY_TIMEOUT, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
   INACTIVITY_TIMEOUT_SECONDS, MAX_HEADING_DEG, MAX_UINT16, ROLL_FORWARD, ROLL_MODE_CALIBRATE,
   ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE,
 } from './constants';
@@ -51,6 +51,20 @@ export function buildSetMainLed(seq: number, { r, g, b }: Rgb): CommandResult {
   if (!inRange(g, 0, BYTE_MASK)) return invalid('g', g);
   if (!inRange(b, 0, BYTE_MASK)) return invalid('b', b);
   return ok(buildCommand({ did: DID_SPHERO, cid: CID_SET_MAIN_LED, seq, data: [r, g, b] }));
+}
+
+export function buildSetHeading(seq: number, headingDeg: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(headingDeg, 0, MAX_HEADING_DEG)) return invalid('headingDeg', headingDeg);
+  return ok(buildCommand({
+    did: DID_SPHERO, cid: CID_SET_HEADING, seq, data: [headingDeg >>> 8, headingDeg & BYTE_MASK],
+  }));
+}
+
+export function buildSetBackLed(seq: number, brightness: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(brightness, 0, BYTE_MASK)) return invalid('brightness', brightness);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_SET_BACK_LED, seq, data: [brightness] }));
 }
 
 export function buildRoll(

@@ -1,9 +1,10 @@
 import { Bb8Controller, type ConnectionState, type ControllerError, type PowerState, type Rgb } from '../controller';
 import { NAME_PREFIX } from '../protocol';
+import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 
 const SCAN_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_SPEED = 60;
+const DEFAULT_MAX_SPEED = 130;
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
 
 export type RuntimeSnapshot = Readonly<{
@@ -15,6 +16,8 @@ export type RuntimeSnapshot = Readonly<{
   battery: PowerState | null;
   ledColor: Rgb | null;
   maxSpeed: number;
+  aiming: boolean;
+  aimHeadingDeg: number;
   lastError: ControllerError | null;
 }>;
 
@@ -29,6 +32,8 @@ export class Runtime {
   private disposed = false;
   private ledRequest = 0;
   private ledApplied = 0;
+  private aimBusy = false;
+  private savedAimLed: Rgb | null = null;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -38,6 +43,8 @@ export class Runtime {
     battery: null,
     ledColor: null,
     maxSpeed: DEFAULT_MAX_SPEED,
+    aiming: false,
+    aimHeadingDeg: 0,
     lastError: null,
   };
 
@@ -56,7 +63,9 @@ export class Runtime {
           battery: this.controller.powerState ?? null,
         });
       } else {
-        this.update({ connection, connectedDevice: null, battery: null, ledColor: null });
+        this.aimBusy = false;
+        this.savedAimLed = null;
+        this.update({ connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0 });
       }
     });
     this.controller.onDiagnostic(event => {
@@ -166,7 +175,9 @@ export class Runtime {
   }
 
   setJoystick(x: number, y: number): void {
-    if (!this.disposed) this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
+    if (!this.disposed && !this.aimBusy && !this.snapshot.aiming) {
+      this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
+    }
   }
 
   releaseJoystick(): Promise<void> {
@@ -179,13 +190,61 @@ export class Runtime {
     if (!result.ok && result.error.kind !== 'not-ready') this.report(result.error);
   }
 
+  async beginAim(): Promise<void> {
+    const connection = this.controller.state;
+    if (this.disposed || connection.kind !== 'ready' || this.aimBusy || this.snapshot.aiming) return;
+    this.aimBusy = true;
+    this.savedAimLed = this.snapshot.ledColor;
+
+    const result = await this.controller.beginAim();
+    if (this.disposed || this.controller.state !== connection) return;
+    if (!result.ok) {
+      // Setup may have switched the main LED off before the back LED command failed.
+      await this.controller.endAim(false, this.savedAimLed);
+      if (this.disposed || this.controller.state !== connection) return;
+      this.savedAimLed = null;
+      this.aimBusy = false;
+      this.report(result.error);
+      return;
+    }
+    this.aimBusy = false;
+    this.update({ aiming: true, aimHeadingDeg: 0 });
+  }
+
+  setAimHeading(headingDeg: number): void {
+    if (this.disposed || this.aimBusy || !this.snapshot.aiming || !Number.isFinite(headingDeg)) return;
+    const heading = norm360(Math.round(headingDeg));
+    this.controller.aimHeading(heading);
+    this.update({ aimHeadingDeg: heading });
+  }
+
+  confirmAim(): Promise<void> {
+    return this.finishAim(true);
+  }
+
+  cancelAim(): Promise<void> {
+    return this.finishAim(false);
+  }
+
+  private async finishAim(confirm: boolean): Promise<void> {
+    if (this.disposed || this.aimBusy || !this.snapshot.aiming) return;
+    const connection = this.controller.state;
+    this.aimBusy = true;
+    const result = await this.controller.endAim(confirm, this.savedAimLed);
+    if (this.disposed || this.controller.state !== connection) return;
+    this.aimBusy = false;
+    this.savedAimLed = null;
+    this.update({ aiming: false, aimHeadingDeg: 0 });
+    if (!result.ok) this.report(result.error);
+  }
+
   async setMainLed(rgb: Rgb): Promise<void> {
-    if (this.disposed) return;
+    if (this.disposed || this.aimBusy || this.snapshot.aiming) return;
     const request = ++this.ledRequest;
     const connection = this.controller.state;
     const color = { ...rgb };
     const result = await this.controller.setMainLed(color);
-    if (this.controller.state !== connection) return;
+    if (this.controller.state !== connection || this.aimBusy || this.snapshot.aiming) return;
     if (!result.ok) {
       this.report(result.error);
       return;

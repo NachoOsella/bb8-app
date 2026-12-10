@@ -3,7 +3,7 @@ import { LOG_ODDS_SCALE } from '../../app/src/shared/mapPalette';
 import type { TruthData } from '../../app/src/sim/types';
 import type { Trajectory } from './run';
 
-export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: TruthData) {
+function computeTrajectoryMetrics(trajectory: Trajectory, truth: TruthData['trajectory']) {
   let sumSquared = 0;
   let matches = 0;
   let spreadSamples = 0;
@@ -19,9 +19,9 @@ export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: 
       sumSpreadPosM += spread;
       maxSpreadPosM = Math.max(maxSpreadPosM ?? spread, spread);
     }
-    while (truth.trajectory[index + 1] && truth.trajectory[index + 1]!.t <= t) index++;
-    const a = truth.trajectory[index];
-    const b = truth.trajectory[index + 1];
+    while (truth[index + 1] && truth[index + 1]!.t <= t) index++;
+    const a = truth[index];
+    const b = truth[index + 1];
     if (!a || t < a.t || (!b && t !== a.t)) continue;
     const fraction = b ? (t - a.t) / (b.t - a.t) : 0;
     const tx = a.x + ((b?.x ?? a.x) - a.x) * fraction;
@@ -33,7 +33,17 @@ export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: 
       if (Math.hypot(x - tx, y - ty) < 2 * spread) calibratedSamples++;
     }
   }
+  return {
+    ateRmseM: matches ? Math.sqrt(sumSquared / matches) : null, matchedSamples: matches,
+    calibration: matchedSpreadSamples ? calibratedSamples / matchedSpreadSamples : null,
+    meanSpreadPosM: spreadSamples ? sumSpreadPosM / spreadSamples : null,
+    maxSpreadPosM,
+  };
+}
 
+export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: TruthData, meanTrajectory?: Trajectory) {
+  const trajectoryMetrics = computeTrajectoryMetrics(trajectory, truth.trajectory);
+  const meanAteRmseM = meanTrajectory ? computeTrajectoryMetrics(meanTrajectory, truth.trajectory).ateRmseM : null;
   const { grid } = truth;
   const solid = (i: number, j: number) => grid.cells[j * grid.width + i] === 1;
   const inBounds = (i: number, j: number) => i >= 0 && i < grid.width && j >= 0 && j < grid.height;
@@ -71,11 +81,9 @@ export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: 
     }
   }
   return {
-    ateRmseM: matches ? Math.sqrt(sumSquared / matches) : null, matchedSamples: matches,
+    ...trajectoryMetrics,
+    meanAteRmseM,
     occupancyPrecision: estimatedOccupied ? truePositive / estimatedOccupied : null,
     occupancyRecall: classified.size ? covered.size / classified.size : null,
-    calibration: matchedSpreadSamples ? calibratedSamples / matchedSpreadSamples : null,
-    meanSpreadPosM: spreadSamples ? sumSpreadPosM / spreadSamples : null,
-    maxSpreadPosM,
   };
 }

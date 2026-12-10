@@ -57,7 +57,7 @@ async function main(): Promise<void> {
     const slam = mapper === 'slam' ? result : other;
     metrics = {
       baseline: computeMetrics(baseline.snapshot, baseline.trajectory, truth),
-      slam: computeMetrics(slam.snapshot, slam.trajectory, truth),
+      slam: computeMetrics(slam.snapshot, slam.trajectory, truth, slam.meanTrajectory),
     };
   }
 

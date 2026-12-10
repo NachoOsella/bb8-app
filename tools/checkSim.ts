@@ -20,7 +20,9 @@ const seeds = exitCheck ? EXIT_SEEDS : SEEDS;
 const worlds = exitCheck ? EXIT_WORLDS : Object.values(WORLDS);
 
 type ReplayResult = ReturnType<typeof replay>;
-type Score = { ate: number; precision: number | null; recall: number | null; calibration: number | null; msPerTick: number };
+type Score = {
+  ate: number; meanAte: number | null; precision: number | null; recall: number | null; calibration: number | null; msPerTick: number;
+};
 type Comparison = { baseline: Score; slam: Score };
 type SummaryScore = Score & { precision: number; recall: number };
 type ComparisonSummary = { baseline: SummaryScore; slam: SummaryScore };
@@ -52,7 +54,7 @@ if (overall) {
   const recallOk = overall.slam.recall >= overall.baseline.recall;
   const passed = reduction >= REQUIRED_ATE_REDUCTION_PERCENT && precisionOk && recallOk;
   console.log(`Doc 07 §12 simulator criterion: ${passed ? 'MET' : 'NOT MET'} (overall means; require ≥ ${REQUIRED_ATE_REDUCTION_PERCENT}% ATE reduction and no drop in either occupancy metric).`);
-  console.log(`ATE reduction ${reduction.toFixed(1)}%; occupancy precision ${precisionOk ? 'did not decrease' : 'decreased'}, recall ${recallOk ? 'did not decrease' : 'decreased'}. Real-session review is separate.`);
+  console.log(`ATE reduction ${reduction.toFixed(1)}%; SLAM meanPose ATE ${overall.slam.meanAte!.toFixed(3)} m; occupancy precision ${precisionOk ? 'did not decrease' : 'decreased'}, recall ${recallOk ? 'did not decrease' : 'decreased'}. Real-session review is separate.`);
 } else {
   console.log(`Passed ${allScores.length} scenarios (simulator and mapper determinism; decoded/RX parity for both mappers; no accuracy threshold).`);
 }
@@ -86,12 +88,12 @@ function runMapper(
       throw new Error(`${label} ${mapper}: decoded replay and RX replay disagree`);
     }
   }
-  const { ateRmseM: ate, occupancyPrecision: precision, occupancyRecall: recall, calibration } =
-    computeMetrics(decoded.snapshot, decoded.trajectory, truth);
-  if (ate === null || (mapper === 'slam' && calibration === null)) {
+  const { ateRmseM: ate, meanAteRmseM: meanAte, occupancyPrecision: precision, occupancyRecall: recall, calibration } =
+    computeMetrics(decoded.snapshot, decoded.trajectory, truth, decoded.meanTrajectory);
+  if (ate === null || (mapper === 'slam' && (calibration === null || meanAte === null))) {
     throw new Error(`${label} ${mapper}: incomplete trajectory metrics`);
   }
-  return { ate, precision, recall, calibration, msPerTick: decoded.elapsedMs / decoded.tickCount };
+  return { ate, meanAte, precision, recall, calibration, msPerTick: decoded.elapsedMs / decoded.tickCount };
 }
 
 function replayFingerprint({ elapsedMs: _elapsedMs, snapshot, ...state }: ReplayResult): string {
@@ -105,7 +107,8 @@ function summarize(scores: Comparison[], worst: boolean): ComparisonSummary {
     const high = worst ? (values: number[]) => Math.max(...values) : mean;
     const low = worst ? (values: number[]) => Math.min(...values) : mean;
     return {
-      ate: high(runs.map(run => run.ate)), precision: low(runs.map(run => run.precision ?? 0)),
+      ate: high(runs.map(run => run.ate)), meanAte: mapper === 'slam' ? high(runs.map(run => run.meanAte!)) : null,
+      precision: low(runs.map(run => run.precision ?? 0)),
       recall: low(runs.map(run => run.recall ?? 0)), msPerTick: high(runs.map(run => run.msPerTick)),
       calibration: mapper === 'slam' ? low(runs.map(run => run.calibration!)) : null,
     };

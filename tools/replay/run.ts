@@ -33,6 +33,7 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
     palette: { minQ: -127, rgba: Array.from({ length: 255 }, (_, i) => quantizedToRgba(i - 127)) },
   }] : [];
   const trajectory: Trajectory = [];
+  const meanTrajectory: Trajectory | undefined = filter ? [] : undefined;
   const cache = { sourceParticleId: null as MapExportCache['sourceParticleId'], revisions: new Map<ChunkKey, number>() };
   const collisions: FrameCollision[] = [];
   const events: Frame['events'] = [];
@@ -93,7 +94,7 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
   if (options.fromRx && decodedSamples === 0) throw new Error('No streaming samples decoded from RX');
   if (emitFrames && frames.length === 1) frame();
   return {
-    mapper, frames, trajectory, snapshot: grid().exportSnapshot(), durationMs: t, collisionCount, rxErrors,
+    mapper, frames, trajectory, meanTrajectory, snapshot: grid().exportSnapshot(), durationMs: t, collisionCount, rxErrors,
     resampleCount, maxSpreadPosM, lostCount, tickCount, elapsedMs: elapsedUs / 1000,
   };
 
@@ -161,7 +162,13 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
   }
 
   function recordPose(): void {
-    trajectory.push(filter ? { ...pose(), t, spreadPosM: filter.output.spread.posM } : { ...pose(), t });
+    if (filter) {
+      const { bestPose, meanPose, spread } = filter.output;
+      trajectory.push({ ...bestPose, t, spreadPosM: spread.posM });
+      meanTrajectory?.push({ ...meanPose, t });
+    } else {
+      trajectory.push({ ...pose(), t });
+    }
   }
 
   function frame(): void {

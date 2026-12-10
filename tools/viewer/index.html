@@ -1108,6 +1108,7 @@ function markLog() {
 const meters = v => (v == null ? '–' : `${number(v, 3)} m`);
 const SCORES = {
   ateRmseM: ['ATE RMSE', meters],
+  meanAteRmseM: ['Mean ATE', meters],
   occupancyPrecision: ['Precision', v => number(v, 3)],
   occupancyRecall: ['Recall', v => number(v, 3)],
   calibration: ['Calibration', v => (v == null ? '–' : `${number(v * 100, 1)}%`)],

@@ -1,0 +1,167 @@
+import { useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { PacketTrace } from '../../runtime';
+import { Key } from '../components/Key';
+import { Seam } from '../components/Seam';
+import { connectionStatus, measure } from '../format';
+import { useRuntimeSnapshot } from '../hooks/useRuntime';
+import { colors, space } from '../theme';
+
+// Runtime refreshes these readings four times a second, so each block selects its own fields.
+
+export function DiagnosticsSubtitle() {
+  const device = useRuntimeSnapshot(snapshot => snapshot.connectedDevice);
+  const connection = useRuntimeSnapshot(snapshot => snapshot.connection);
+  return (
+    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.muted}>
+      {device ? device.name ?? 'BB-8' : connectionStatus(connection).label}
+    </Text>
+  );
+}
+
+export function DiagnosticsBody() {
+  return (
+    <ScrollView>
+      <Sensors />
+      <Seam />
+      <Link />
+      <Seam />
+      <Packets />
+    </ScrollView>
+  );
+}
+
+const AXES: Record<number, string> = { 1: 'X axis', 2: 'Y axis', 3: 'X and Y axes' }; // doc 04 §8.3
+
+function Sensors() {
+  const sample = useRuntimeSnapshot(snapshot => snapshot.latestSample);
+  const bumps = useRuntimeSnapshot(snapshot => snapshot.collisionCount);
+  const last = useRuntimeSnapshot(snapshot => snapshot.lastCollision);
+  const ready = useRuntimeSnapshot(snapshot => snapshot.connection.kind === 'ready');
+
+  return (
+    <View style={styles.block}>
+      {!sample && (
+        <Text style={[styles.muted, styles.note]}>{ready ? 'No sensor data yet.' : 'Connect BB-8 to see live readings.'}</Text>
+      )}
+      <View style={styles.row}>
+        <Text style={[styles.name, styles.ink]}>Sensors</Text>
+        {['X', 'Y', 'Z'].map(axis => <Text key={axis} style={[styles.value, styles.column]}>{axis}</Text>)}
+        <Text style={styles.unit} />
+      </View>
+      <Reading name="Position" values={[measure(sample?.locatorX), measure(sample?.locatorY)]} unit="cm" />
+      <Reading name="Velocity" values={[measure(sample?.vx), measure(sample?.vy)]} unit="mm/s" />
+      <Reading name="Acceleration" values={[sample?.ax, sample?.ay, sample?.az].map(g => measure(g, 2))} unit="g" />
+      <Reading name="Yaw" values={[measure(sample?.yaw)]} unit="°" />
+      <Reading name="Bumps" values={[String(bumps)]} unit="" />
+      {last && (
+        <>
+          <Reading name="Last bump" values={[last.ax, last.ay, last.az].map(g => measure(g, 2))} unit="g" />
+          <Text style={styles.muted}>
+            {AXES[last.axes] ?? 'Unknown axis'}, speed {last.speed}, strength {last.magX} X, {last.magY} Y
+          </Text>
+        </>
+      )}
+    </View>
+  );
+}
+
+function Reading({ name, values, unit }: { name: string; values: readonly string[]; unit: string }) {
+  const [x = '', y = '', z = ''] = values;
+  return (
+    <View accessible accessibilityLabel={`${name} ${values.filter(Boolean).join(', ')} ${unit}`} style={styles.row}>
+      <Text maxFontSizeMultiplier={1.15} style={styles.name}>{name}</Text>
+      {[x, y, z].map((value, axis) => (
+        <Text key={axis} maxFontSizeMultiplier={1.15} numberOfLines={1} style={styles.value}>{value}</Text>
+      ))}
+      <Text maxFontSizeMultiplier={1.15} style={styles.unit}>{unit}</Text>
+    </View>
+  );
+}
+
+function Link() {
+  const latency = useRuntimeSnapshot(snapshot => snapshot.diagnostics.avgLatencyMs);
+  const errors = useRuntimeSnapshot(snapshot => snapshot.diagnostics.errorCount);
+  return (
+    <View style={[styles.block, styles.link]}>
+      <View accessible>
+        <Text style={styles.muted}>Average reply</Text>
+        <Text maxFontSizeMultiplier={1.3} style={styles.big}>{latency === null ? '–' : `${measure(latency)} ms`}</Text>
+      </View>
+      <View accessible style={styles.right}>
+        <Text style={styles.muted}>Errors</Text>
+        <Text maxFontSizeMultiplier={1.3} style={[styles.big, errors > 0 && styles.error]}>{errors}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Packets() {
+  const live = useRuntimeSnapshot(snapshot => snapshot.diagnostics.recentPackets);
+  const [held, setHeld] = useState<readonly PacketTrace[] | null>(null);
+  const packets = held ?? live;
+
+  return (
+    <View style={styles.block}>
+      <View style={styles.packetsHeader}>
+        <View style={styles.packetsTitle}>
+          <Text style={styles.ink}>Packets</Text>
+          <Text style={styles.muted}>{packets.length ? 'Newest first' : 'Nothing sent or received yet'}</Text>
+        </View>
+        {packets.length > 0 && (
+          <View>
+            <Key
+              label={held ? 'Resume' : 'Hold'}
+              accessibilityLabel={held ? 'Resume packets' : 'Hold packets'}
+              latched={!!held}
+              onPress={() => setHeld(held ? null : live)}
+            />
+          </View>
+        )}
+      </View>
+      {packets.map((packet, index) => <Packet key={index} packet={packet} />).reverse()}
+    </View>
+  );
+}
+
+function Packet({ packet: { dir, hex, rttMs } }: { packet: PacketTrace }) {
+  const sent = dir === 'tx';
+  return (
+    <View style={styles.packet}>
+      <Text maxFontSizeMultiplier={1.15} style={[styles.direction, sent && styles.sent]}>{sent ? 'TX' : 'RX'}</Text>
+      <Text maxFontSizeMultiplier={1.15} selectable style={styles.hex}>{hex}</Text>
+      {rttMs !== undefined && <Text maxFontSizeMultiplier={1.15} style={styles.rtt}>{measure(rttMs)} ms</Text>}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  block: { paddingHorizontal: space.lg, paddingVertical: 12 },
+  muted: { color: colors.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  note: { marginBottom: space.sm },
+  ink: { color: colors.ink, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  row: { flexDirection: 'row', alignItems: 'baseline', paddingVertical: 4 },
+  name: { flex: 1, color: colors.muted, fontSize: 14, lineHeight: 20 },
+  value: {
+    width: 56, color: colors.ink, fontSize: 15, lineHeight: 20, textAlign: 'right', fontVariant: ['tabular-nums'],
+  },
+  column: { color: colors.muted },
+  unit: { width: 42, paddingLeft: space.sm, color: colors.muted, fontSize: 13, lineHeight: 20 },
+  link: { flexDirection: 'row', justifyContent: 'space-between' },
+  right: { alignItems: 'flex-end' },
+  big: {
+    color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
+  },
+  error: { color: colors.danger },
+  packetsHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: space.xs },
+  packetsTitle: { flex: 1 },
+  packet: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingVertical: 3 },
+  direction: {
+    width: 26, borderRadius: 4, overflow: 'hidden', textAlign: 'center', fontSize: 11, lineHeight: 18, fontWeight: '500',
+    color: colors.ink, backgroundColor: colors.recess,
+  },
+  sent: { color: colors.bone, backgroundColor: colors.ink },
+  hex: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18, fontFamily: 'monospace' },
+  rtt: { color: colors.muted, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
+});

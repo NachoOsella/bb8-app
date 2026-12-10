@@ -61,3 +61,30 @@ export function errorMessage(error: ControllerError): string {
     case 'not-ready': return 'BB-8 is not connected. Connect it and try again.';
   }
 }
+
+/** Critical battery, doc 04 §4.1: the runtime refuses to patrol. */
+export const isCritical = (power: PowerState | null) => power?.state === 4;
+
+/** A reading with a true minus sign and no "-0", or a dash when there is none. */
+export function measure(value: number | null | undefined, digits = 0): string {
+  if (value === null || value === undefined) return '–';
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? text.replace('-', '') : text.replace('-', '−');
+}
+
+export const plural = (count: number, noun: string) => `${count.toLocaleString()} ${noun}${count === 1 ? '' : 's'}`;
+
+export function duration(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return minutes < 60
+    ? `${minutes}:${pad(seconds % 60)}`
+    : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(seconds % 60)}`;
+}
+
+export const fileSize = (bytes: number) =>
+  bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+export const moment = (ms: number) =>
+  new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });

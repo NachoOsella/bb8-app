@@ -6,11 +6,13 @@ import { colors, space, touchTarget } from '../theme';
 export function ErrorBanner() {
   const runtime = useRuntime();
   const error = useRuntimeSnapshot(snapshot => snapshot.lastError);
-  if (!error) return null;
+  const sessionError = useRuntimeSnapshot(snapshot => snapshot.sessionError);
+  const message = error ? errorMessage(error) : sessionError && `Recording problem: ${sessionError}`;
+  if (!message) return null;
 
   return (
     <View accessibilityLiveRegion="assertive" style={styles.banner}>
-      <Text numberOfLines={5} style={styles.message}>{errorMessage(error)}</Text>
+      <Text numberOfLines={5} style={styles.message}>{message}</Text>
       <Pressable
         accessibilityRole="button"
         onPress={() => runtime.clearError()}

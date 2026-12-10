@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Disc } from '../components/Disc';
 import { Faceplate } from '../components/Faceplate';
+import { HeaderLink } from '../components/HeaderLink';
 import { Tuner } from '../components/Tuner';
 import { connectionStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, space } from '../theme';
+import type { SheetName } from '../sheets/Sheet';
+import { colors } from '../theme';
 
-export function ConnectScreen() {
+export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   const runtime = useRuntime();
   const scanning = useRuntimeSnapshot(snapshot => snapshot.scanning);
   const devices = useRuntimeSnapshot(snapshot => snapshot.devices);
@@ -31,13 +33,18 @@ export function ConnectScreen() {
       header={(
         <>
           <Text accessibilityRole="header" maxFontSizeMultiplier={1.3} style={styles.title}>Find your BB-8</Text>
-          <View accessibilityLiveRegion="polite" style={styles.status}>
-            <Text maxFontSizeMultiplier={1.3} style={[styles.statusText, { color: status.color }]}>{status.label}</Text>
-            {!connecting && (
-              <Text maxFontSizeMultiplier={1.3} style={styles.statusText}>
-                {scanning ? 'Scanning nearby…' : 'Not scanning'}
-              </Text>
-            )}
+          <View style={styles.status}>
+            <Text
+              accessibilityLiveRegion="polite"
+              maxFontSizeMultiplier={1.3}
+              style={[styles.statusText, { color: scanning ? colors.muted : status.color }]}
+            >
+              {scanning ? 'Scanning nearby…' : status.label}
+            </Text>
+            <HeaderLink label="Sessions" onPress={() => onOpen('sessions')} />
+            <View style={styles.lastLink}>
+              <HeaderLink label="Diagnostics" onPress={() => onOpen('diagnostics')} />
+            </View>
           </View>
         </>
       )}
@@ -90,8 +97,9 @@ export function ConnectScreen() {
 
 const styles = StyleSheet.create({
   title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3 },
-  status: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md, minHeight: 20 },
-  statusText: { flexShrink: 1, color: colors.muted, fontSize: 14, lineHeight: 20 },
+  status: { flexDirection: 'row', alignItems: 'flex-end' },
+  statusText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  lastLink: { marginRight: -7 },
   connect: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3, textAlign: 'center' },
   connectDetail: { color: colors.ink, fontSize: 15, lineHeight: 20 },
   scan: { color: colors.bone, fontSize: 17, lineHeight: 21, fontWeight: '500', textAlign: 'center' },

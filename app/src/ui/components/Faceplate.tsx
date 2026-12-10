@@ -11,9 +11,9 @@ const MAX_WIDTH = 480;
 type Props = {
   header: ReactNode;
   children: ReactNode;
-  /** The big disc on the right and the small one on the left, given their diameter. */
-  main: (size: number) => ReactNode;
-  side: (size: number) => ReactNode;
+  /** The big disc on the right and the small one on the left, given their diameter. Only a sheet has none. */
+  main?: (size: number) => ReactNode;
+  side?: (size: number) => ReactNode;
 };
 
 /**
@@ -35,12 +35,14 @@ export function Faceplate({ header, children, main, side }: Props) {
         <ErrorBanner />
         {children}
       </View>
-      <View style={[styles.discs, { width, height: disc.height }]}>
-        <View style={[styles.main, { width: disc.main, height: disc.main }]}>{main(disc.main)}</View>
-        <View style={[styles.side, { top: disc.sideTop, width: disc.side, height: disc.side }]}>
-          {side(disc.side)}
+      {main && side && (
+        <View style={[styles.discs, { width, height: disc.height }]}>
+          <View style={[styles.main, { width: disc.main, height: disc.main }]}>{main(disc.main)}</View>
+          <View style={[styles.side, { top: disc.sideTop, width: disc.side, height: disc.side }]}>
+            {side(disc.side)}
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }

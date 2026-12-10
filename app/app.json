@@ -2,6 +2,7 @@
   "expo": {
     "name": "BB-8",
     "slug": "bb8-app",
+    "scheme": "bb8",
     "version": "0.1.1",
     "orientation": "portrait",
     "platforms": ["android"],

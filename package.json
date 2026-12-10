@@ -2,6 +2,7 @@
   "name": "bb8-tools",
   "private": true,
   "scripts": {
+    "start": "bun run --cwd app start",
     "test": "bun run --cwd app test",
     "typecheck": "bun run --cwd app typecheck",
     "lint": "bun run --cwd app lint",

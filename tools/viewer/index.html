@@ -6,13 +6,13 @@
 <title>BB-8 map viewer</title>
 <link rel="icon" href="data:,">
 <style>
-/* Ceramic: docs/09-map-ui.md, tokens from app/src/ui/theme.ts. --truth is this page's own color. */
+/* Ceramic: docs/09-map-ui.md, tokens from app/src/ui/theme.ts. --truth and --plan are this page's own colors. */
 :root {
   color-scheme: light;
   --shell: #E8E5DC; --plate: #F8F6F1; --recess: #CFCBBF; --seam: #C6C2B5;
   --ink: #1D1C19; --muted: #635F55; --ink-pressed: #3D3A33; --bone: #F1EEE6;
   --orange: #E4570B; --orange-pressed: #C94A06; --red: #C4161C; --green: #2C5A33; --danger: #A8121A;
-  --truth: #1F5C94;
+  --truth: #1F5C94; --plan: #7B2A91;
   --raised: 0 1px 3px rgba(0, 0, 0, 0.28);
 }
 * { box-sizing: border-box; }
@@ -243,7 +243,7 @@ th:first-child { text-align: left; }
 const $ = id => document.getElementById(id);
 const css = getComputedStyle(document.documentElement);
 const color = Object.fromEntries(
-  ['shell', 'plate', 'recess', 'seam', 'ink', 'muted', 'bone', 'orange', 'red', 'green', 'truth']
+  ['shell', 'plate', 'recess', 'seam', 'ink', 'muted', 'bone', 'orange', 'red', 'green', 'truth', 'plan']
     .map(name => [name, css.getPropertyValue('--' + name).trim()]));
 const ROBOT_RADIUS = 0.035; // m, doc 03
 const FONT = getComputedStyle(document.body).fontFamily;
@@ -348,7 +348,8 @@ const clearNotes = () => $('notes').replaceChildren();
 
 // One shape for both sources: { mapped, res, size, palette, frames, times, hits, marks, log, checkpoints, located }.
 // located: a particle filter wrote spread and confidence.
-// A frame is { t, pose, rawPose, mode, refresh, chunks, particles, spread, confidence, jump }.
+// A frame is { t, pose, rawPose, mode, refresh, chunks, particles, route, frontiers, spread, confidence, jump }.
+// route and frontiers are [x, y] pairs, missing when the robot had none.
 let run = null;
 let now = 0; // ms of replay time
 let index = 0; // last frame at or before now
@@ -386,7 +387,7 @@ function runFromFrames({ meta, frames }) {
     const spot = row.pose ?? row.rawPose;
     built.frames.push({
       t: row.t, pose: row.pose, rawPose: row.rawPose, mode: row.mode, refresh: row.fullRefresh, particles: row.particles,
-      spread: row.spread, confidence: row.confidence,
+      route: row.plannedRoute, frontiers: row.frontiers, spread: row.spread, confidence: row.confidence,
       jump: events.some(event => event.kind === 'Reanchored'),
       chunks: (row.chunks ?? []).map(({ cx, cy, rev, q }) => ({ cx, cy, rev, q: Int8Array.from(q) })),
     });
@@ -581,7 +582,11 @@ function fit() {
     y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
   };
   add({ x: 0, y: 0 });
-  run?.frames.forEach(frame => { add(frame.pose); add(frame.rawPose); });
+  run?.frames.forEach(({ pose, rawPose, route = [], frontiers = [] }) => {
+    add(pose);
+    add(rawPose);
+    for (const [x, y] of [...route, ...frontiers]) add({ x, y });
+  });
   run?.hits.forEach(add);
   files.truth?.data.bounds.forEach(([x, y]) => add({ x, y }));
   files.truth?.data.trajectory.forEach(add);
@@ -617,6 +622,8 @@ function setFollow(on) {
 
 // ---------- Drawing ----------
 
+// Keys are 1 to 9 in order, except where a layer has its own. An optional layer is hidden, not
+// disabled, when nothing has it.
 const LAYERS = [
   { id: 'grid', name: 'Grid', icon: '<path d="M0 4.5h22M0 10.5h22M5.5 0v14M16.5 0v14" stroke="#8F8A7C"/>' },
   { id: 'map', name: 'Map', icon: '<path d="M0 0h22v14H0z" fill="#C2BDB1"/><path d="M0 4h14v10H0z" fill="#F4F1EA"/><path d="M0 0h16v4H0z" fill="#1D1C19"/>', has: () => run?.mapped },
@@ -627,7 +634,10 @@ const LAYERS = [
   { id: 'particles', name: 'Particles', icon: '<path d="M4 3h2v2H4zM10 7h2v2h-2zM15 3h2v2h-2zM6 10h2v2H6zM13 11h2v2h-2zM9 2h2v2H9z" fill="#1D1C19"/>', has: () => run?.frames.some(frame => frame.particles?.length) },
   { id: 'marks', name: 'Marks', icon: `<path d="M7 13.5V1h9l-2.5 3L16 7H8.5" fill="${color.ink}" stroke="${color.ink}" stroke-width="1.5"/>`, has: () => run?.marks.length },
   { id: 'robot', name: 'Robot', icon: `<circle cx="11" cy="7" r="5" fill="${color.plate}" stroke="${color.orange}" stroke-width="3"/>`, has: () => run },
+  { id: 'route', name: 'Route', key: 'r', optional: true, icon: `<path d="M1 11 7 5l5 4" fill="none" stroke="${color.plan}" stroke-width="2" stroke-dasharray="4 2"/><path d="M17 1v12M11 7h11" stroke="${color.plan}"/><circle cx="17" cy="7" r="3.5" fill="${color.shell}" stroke="${color.plan}" stroke-width="1.5"/>`, has: () => run?.frames.some(frame => frame.route?.length) },
+  { id: 'frontiers', name: 'Frontiers', key: 't', optional: true, icon: `<path d="M2 5h6v6H2zM14 3h6v6h-6z" fill="${color.plan}"/>`, has: () => run?.frames.some(frame => frame.frontiers?.length) },
 ];
+LAYERS.forEach((layer, n) => { layer.key ??= String(n + 1); });
 const on = Object.fromEntries(LAYERS.map(layer => [layer.id, true]));
 
 let pending = false;
@@ -655,12 +665,14 @@ function paint() {
   if (on.truth && files.truth) drawTruthRoom(files.truth.data);
   if (on.grid) drawGrid();
   if (run) {
+    if (on.frontiers && frame.frontiers) drawFrontiers(frame.frontiers);
     if (on.robot && frame.pose) drawHalo(frame); // under the paths and hits, so it never tints them
     if (on.raw) drawPath(upTo(index, 'rawPose'), color.ink, 4, 0.3);
     if (on.truth && files.truth) drawTruthPath(files.truth.data);
     if (on.path) drawPath(upTo(index, 'pose'), color.orange, 2, 1);
     if (on.particles && frame.particles) drawParticles(frame.particles);
     drawHome();
+    if (on.route && frame.route?.length) drawRoute(frame.route);
     if (on.hits) drawHits();
     if (on.robot && robot) drawRobot(robot);
     if (on.marks) drawMarks();
@@ -873,6 +885,42 @@ function disc(x, y, radius, fill) {
   pen.fill();
 }
 
+/** Square, so they never look like collisions. */
+function drawFrontiers(points) {
+  const square = (x, y, half, fill) => {
+    pen.fillStyle = fill;
+    pen.fillRect(Math.round(X(x) - half), Math.round(Y(y) - half), Math.round(2 * half), Math.round(2 * half));
+  };
+  for (const [x, y] of points) {
+    square(x, y, 5 * dpr, color.plate); // edged, to show on walls
+    square(x, y, 3.5 * dpr, color.plan);
+  }
+}
+
+/** The waypoints as written, with a ring and crosshair on the last. The first is not the robot. */
+function drawRoute(points) {
+  const [x, y] = points.at(-1);
+  const px = X(x), py = Y(y), radius = 9 * dpr;
+  // A pale edge first, to show on walls and over the estimate.
+  for (const [stroke, extra] of [[color.plate, 2.5], [color.plan, 0]]) {
+    pen.strokeStyle = stroke;
+    pen.lineJoin = 'round';
+    pen.lineWidth = (2 + extra) * dpr;
+    pen.setLineDash(extra ? [] : [6 * dpr, 4 * dpr]);
+    pen.beginPath();
+    points.forEach(([a, b], n) => (n ? pen.lineTo(X(a), Y(b)) : pen.moveTo(X(a), Y(b))));
+    pen.stroke();
+    pen.setLineDash([]);
+    pen.beginPath();
+    pen.arc(px, py, radius, 0, 2 * Math.PI);
+    for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      pen.moveTo(px + dx * radius, py + dy * radius);
+      pen.lineTo(px + dx * (radius + 5 * dpr), py + dy * (radius + 5 * dpr));
+    }
+    pen.stroke();
+  }
+}
+
 const PULSE_MS = 800;
 
 function drawHits() {
@@ -1071,7 +1119,11 @@ function showFiles() {
 }
 
 function showLayers() {
-  for (const { id, has } of LAYERS) $('layer-' + id).disabled = has ? !has() : false;
+  for (const { id, has, optional } of LAYERS) {
+    const input = $('layer-' + id);
+    input.disabled = has ? !has() : false;
+    input.closest('li').hidden = !!optional && input.disabled;
+  }
 }
 
 let logRows = [];
@@ -1324,7 +1376,7 @@ addEventListener('keydown', event => {
     '0': () => $('fit').click(),
     f: () => setFollow(!view.follow),
   };
-  const layer = LAYERS[Number(event.key) - 1];
+  const layer = LAYERS.find(({ key }) => key === event.key);
   const action = keys[event.key] ?? (layer && (() => $('layer-' + layer.id).click()));
   if (!action || (event.key === ' ' && onControl) || (event.key.startsWith('Arrow') && radio)) return;
   event.preventDefault();
@@ -1333,8 +1385,8 @@ addEventListener('keydown', event => {
 
 // ---------- Start ----------
 
-$('layers').querySelector('ul').innerHTML = LAYERS.map(({ id, name, icon }, n) =>
-  `<li><label><input type="checkbox" id="layer-${id}" checked><svg viewBox="0 0 22 14" aria-hidden="true">${icon}</svg><span>${name}</span><kbd>${n + 1}</kbd></label></li>`).join('');
+$('layers').querySelector('ul').innerHTML = LAYERS.map(({ id, name, icon, key }) =>
+  `<li><label><input type="checkbox" id="layer-${id}" checked><svg viewBox="0 0 22 14" aria-hidden="true">${icon}</svg><span>${name}</span><kbd>${key.toUpperCase()}</kbd></label></li>`).join('');
 for (const { id } of LAYERS) $('layer-' + id).onchange = event => { on[id] = event.target.checked; draw(); };
 
 $('speed').insertAdjacentHTML('beforeend', [0.5, 1, 2, 4, 8].map(value =>

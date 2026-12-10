@@ -19,7 +19,9 @@ export function SetupSubtitle() {
   );
 }
 
-export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: () => void; onClose: () => void }) {
+export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
+  onOpenDiagnostics: () => void; onOpenPersonality: () => void; onClose: () => void;
+}) {
   const runtime = useRuntime();
   const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
   const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
@@ -89,6 +91,18 @@ export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: (
       <View style={styles.rail}><Rail /></View>
 
       <View style={styles.section}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Personality"
+          onPress={onOpenPersonality}
+          style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+        >
+          <View style={styles.toggleText}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Personality</Text>
+            <Body>Sounds, light flashes and gestures, and buttons to try each one.</Body>
+          </View>
+          <Label color={colors.cream}>Open</Label>
+        </Pressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Open Diagnostics"

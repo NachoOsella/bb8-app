@@ -59,7 +59,7 @@ async function readyController(drop: (did: number, cid: number) => boolean = () 
   });
   const controller = new Bb8Controller(transport, clock);
   const connected = controller.connect('BB-test');
-  await clock.advance(840);
+  await clock.advance(900);
   expect(await connected).toEqual({ ok: true, value: undefined });
   transport.commands.length = 0;
   return { controller, transport, clock };
@@ -124,6 +124,21 @@ test('joystick dead man stops at 500 ms unless heartbeats sustain the roll keepa
   expect(modes()).toEqual([ROLL_MODE_GO, ROLL_MODE_GO, ROLL_MODE_GO, ROLL_MODE_STOP]);
   await clock.advance(500);
   expect(transport.commands).toHaveLength(4);
+});
+
+test('the joystick frame turns what pushing up means, across north', async () => {
+  const { controller, transport, clock } = await readyController();
+  const heading = () => {
+    const { data } = transport.commands.at(-1)!;
+    return (data[1]! << 8) | data[2]!;
+  };
+
+  controller.driveJoystick(0, 1, 60, 90);
+  await clock.advance(120);
+  expect(heading()).toBe(90);
+  controller.driveJoystick(1, 0, 60, 300);
+  await clock.advance(120);
+  expect(heading()).toBe(30);
 });
 
 test('didSleep disconnects remotely and drops queued commands and roll keepalive', async () => {

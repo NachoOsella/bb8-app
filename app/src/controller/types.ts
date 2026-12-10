@@ -23,7 +23,7 @@ export type ControllerError =
   | { kind: 'robot'; code: number; cid: number; did: number }
   | { kind: 'not-ready'; state: ConnectionState['kind'] }
   | { kind: 'handshake'; step: 'antiDos' | 'txPower' | 'subscribe' | 'wake'; cause: TransportError }
-  | { kind: 'startup'; step: 'getVersions' | 'getPowerState' | 'setInactivityTimeout' | 'resetLocator'
+  | { kind: 'startup'; step: 'getVersions' | 'getPowerState' | 'setInactivityTimeout' | 'setHeading' | 'resetLocator'
       | 'configureCollisions' | 'enablePowerNotifications' | 'configureStreaming'; cause: ControllerError };
 
 export type DiagnosticEvent = { receivedAtMs: number } & (

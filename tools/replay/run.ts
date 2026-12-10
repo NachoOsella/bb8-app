@@ -9,7 +9,7 @@ import type { SessionHeader, SessionLine } from '../../app/src/recorder/schema';
 import { wrapRad } from '../../app/src/shared/angles';
 import { cmToM, yawDegToThetaRad } from '../../app/src/runtime/adapters';
 import { quantizedToRgba } from '../../app/src/shared/mapPalette';
-import type { Frame, FrameCollision, FrameMark, FramesLine } from './framesSchema';
+import type { Frame, FrameCollision, FrameMark, FramesLine, NavigationBrainLine } from './framesSchema';
 
 const FRAME_MS = 100;
 const METERS_PER_SPEED_UNIT = 0.0045; // Matches Simulator.ts.
@@ -44,6 +44,8 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
   let firstLocator: { x: number; y: number } | undefined;
   let rawPose = pose();
   let mode = 'manual';
+  let plannedRoute: Frame['plannedRoute'];
+  let frontiers: Frame['frontiers'];
   let animation = false;
   let commandedSpeedMps: number | undefined;
   let collisionCount = 0;
@@ -76,7 +78,21 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
       case 'rx': if (options.fromRx) collector.push(hexBytes(line.hex)); break;
       case 'sample': if (!options.fromRx) sample(line.x, line.y, line.yaw, line.vx, line.vy); break;
       case 'collision': if (!options.fromRx) bump(); break;
-      case 'behavior': mode = line.name; animation = /dance|animat/i.test(mode); break;
+      case 'behavior':
+        mode = line.name;
+        animation = /dance|animat/i.test(mode);
+        if (mode === 'manual') plannedRoute = frontiers = undefined;
+        break;
+      case 'brain': {
+        const brain: NavigationBrainLine = line;
+        if (brain.softCollision) bump(false);
+        if (brain.mode === 'manual') plannedRoute = frontiers = undefined;
+        else {
+          if (brain.plannedRoute) plannedRoute = brain.plannedRoute.map(([x, y]) => [x, y]);
+          if (brain.frontiers) frontiers = brain.frontiers.map(([x, y]) => [x, y]);
+        }
+        break;
+      }
       case 'cmd':
         animation = line.source === 'animation';
         commandedSpeedMps = line.kind === 'roll' ? (line.speed ?? 0) * METERS_PER_SPEED_UNIT : 0;
@@ -111,14 +127,10 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
     recordPose();
   }
 
-  function bump(): void {
-    collisionCount++;
-    const wallFollow = /^WallFollow(?::(left|right))?$/.exec(mode);
-    const side = wallFollow?.[1];
-    step({ collisions: [{
-      duringAnimation: animation, fromWallFollow: wallFollow !== null,
-      side: side === 'left' || side === 'right' ? side : undefined,
-    }] });
+  function bump(hardware = true): void {
+    if (hardware) collisionCount++;
+    const side = mode === 'WallFollow:left' ? 'left' : mode === 'WallFollow:right' ? 'right' : undefined;
+    step({ collisions: [{ duringAnimation: animation, fromWallFollow: side !== undefined || mode === 'WallFollow', side }] });
   }
 
   function step({ odometry, collisions: hits, reanchor }: Omit<SlamStepInput, 'nowMs' | 'commandedSpeedMps'>): void {
@@ -186,6 +198,8 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
         return { cx, cy, rev: revision, q: Array.from(data) };
       }),
       collisions: collisions.splice(0), events: events.splice(0), marks: marks.splice(0),
+      ...(plannedRoute?.length && { plannedRoute }),
+      ...(frontiers?.length && { frontiers }),
       ...(output && {
         particles: output.particles.flatMap(({ x, y, w }) => [x, y, w]),
         spread: output.spread, confidence: output.confidence,

@@ -1,7 +1,9 @@
+import { BaselineMapper } from '../brain/map/BaselineMapper';
 import type { ChunkKey, MapSnapshot } from '../brain/map/ChunkedGrid';
 import type { Pose } from '../brain/map/params';
 import { ParticleFilter, type MapExportCache, type SlamEvent, type SlamOutput } from '../brain/slam';
 import type { SensorSample } from '../controller';
+import { wrapRad } from '../shared/angles';
 import { cmToM, mmPerSecToMPerSec, yawDegToThetaRad } from './adapters';
 
 const PATH_SPACING_M = 0.03;
@@ -13,15 +15,17 @@ const MPS_PER_SPEED_UNIT = 0.0045;
 const COMMAND_SPEED_TTL_MS = 550; // matches the controller's 500 ms joystick dead-man
 const HOME_POINT = [0, 0] as const;
 
+export type LiveMapperKind = 'baseline' | 'slam';
 export type LiveMapDelta = { seq: number } & MapSnapshot;
 export type MapCollision = Readonly<{ x: number; y: number; known: boolean; t: number }>;
 export type MapSpread = SlamOutput['spread'];
 export type LocalizationEvent = Readonly<{ kind: 'Lost' | 'Relocalized'; atMs: number }>;
 
 export class LiveMap {
-  private filter: ParticleFilter;
+  private mapper: BaselineMapper | ParticleFilter;
   private initialYawDeg?: number;
   private lastYawDeg = 0;
+  private lastBaselineOdometry?: Pose;
   private commandedSpeedMps = 0;
   private commandedSpeedAtMs = -Infinity;
   private slamLost = false;
@@ -37,20 +41,20 @@ export class LiveMap {
   private cachedCollisions: readonly MapCollision[] = [];
   private particleCloud?: { output: SlamOutput; data: Float32Array };
 
-  constructor(seed = 0) {
-    this.filter = new ParticleFilter(seed);
+  constructor(readonly kind: LiveMapperKind = 'baseline', seed = 0) {
+    this.mapper = kind === 'slam' ? new ParticleFilter(seed) : new BaselineMapper();
   }
 
   get pose(): Readonly<Pose> {
-    return this.filter.output.bestPose;
+    return this.mapper instanceof ParticleFilter ? this.mapper.output.bestPose : this.mapper.pose;
   }
 
-  get spread(): MapSpread {
-    return this.filter.output.spread;
+  get spread(): MapSpread | null {
+    return this.mapper instanceof ParticleFilter ? this.mapper.output.spread : null;
   }
 
-  get confidence(): number {
-    return this.filter.output.confidence;
+  get confidence(): number | null {
+    return this.mapper instanceof ParticleFilter ? this.mapper.output.confidence : null;
   }
 
   get lost(): boolean {
@@ -61,8 +65,8 @@ export class LiveMap {
     return this.localizationEvent;
   }
 
-  get params() {
-    return this.filter.params;
+  get slamParticleCount(): number | undefined {
+    return this.mapper instanceof ParticleFilter ? this.mapper.params.N : undefined;
   }
 
   setCommandedSpeed(speedUnits: number, nowMs = -Infinity): void {
@@ -82,8 +86,9 @@ export class LiveMap {
     return this.cachedCollisions;
   }
 
-  copyParticles(): Float32Array {
-    const output = this.filter.output;
+  copyParticles(): Float32Array | null {
+    if (!(this.mapper instanceof ParticleFilter)) return null;
+    const output = this.mapper.output;
     if (this.particleCloud?.output !== output) {
       const data = new Float32Array(output.particles.length * 3);
       let i = 0;
@@ -110,24 +115,34 @@ export class LiveMap {
       theta: yawDegToThetaRad(this.lastYawDeg, this.initialYawDeg ?? this.lastYawDeg),
       speedMps: vx != null && vy != null ? mmPerSecToMPerSec(Math.hypot(vx, vy)) : undefined,
     } : undefined;
-    const { bestPose: pose, spread, events } = this.filter.step({
-      nowMs, odometry, commandedSpeedMps: this.effectiveCommandedSpeed(nowMs),
-    });
+    const mapper = this.mapper;
+    let events: readonly SlamEvent[];
+    if (mapper instanceof ParticleFilter) {
+      events = mapper.step({ nowMs, odometry, commandedSpeedMps: this.effectiveCommandedSpeed(nowMs) }).events;
+    } else {
+      const previous = this.lastBaselineOdometry ?? odometry;
+      events = mapper.step({ nowMs, odometry: odometry && previous ? {
+        dx: odometry.x - previous.x, dy: odometry.y - previous.y,
+        dTheta: wrapRad(odometry.theta - previous.theta),
+      } : undefined });
+      if (odometry) this.lastBaselineOdometry = odometry;
+    }
+    const pose = this.pose;
     const [lastX, lastY] = this.path[this.path.length - 1] ?? HOME_POINT;
     if (Math.hypot(pose.x - lastX, pose.y - lastY) >= PATH_SPACING_M) this.appendPath([pose.x, pose.y]);
 
     const localizationChanged = this.trackLocalization(events);
     const logBrain = localizationChanged || nowMs - this.lastBrainLogAtMs >= BRAIN_LOG_INTERVAL_MS;
     if (logBrain) this.lastBrainLogAtMs = nowMs;
-    return { pose, spread: spread.posM, events, logBrain };
+    return { pose, spread: this.spread?.posM ?? 0, events, logBrain };
   }
 
   onCollision(nowMs: number): readonly SlamEvent[] {
-    const { events } = this.filter.step({
-      nowMs,
-      collisions: [{ duringAnimation: false, fromWallFollow: false }],
-      commandedSpeedMps: this.effectiveCommandedSpeed(nowMs),
-    });
+    const input = { nowMs, collisions: [{ duringAnimation: false, fromWallFollow: false }] };
+    const mapper = this.mapper;
+    const events = mapper instanceof ParticleFilter
+      ? mapper.step({ ...input, commandedSpeedMps: this.effectiveCommandedSpeed(nowMs) }).events
+      : mapper.step(input);
     let addedCollision = false;
     for (const event of events) {
       if (event.kind !== 'NewObstacle' && event.kind !== 'KnownObstacleHit') continue;
@@ -141,16 +156,18 @@ export class LiveMap {
   }
 
   reanchor(nowMs: number): readonly SlamEvent[] {
-    const { events } = this.filter.reanchor(nowMs);
+    const mapper = this.mapper;
+    const events = mapper instanceof ParticleFilter ? mapper.reanchor(nowMs).events : [mapper.reanchor(nowMs)];
     this.appendPath(HOME_POINT);
     this.trackLocalization(events);
     return events;
   }
 
   reset(seed: number): void {
-    this.filter = new ParticleFilter(seed);
+    this.mapper = this.kind === 'slam' ? new ParticleFilter(seed) : new BaselineMapper();
     this.initialYawDeg = undefined;
     this.lastYawDeg = 0;
+    this.lastBaselineOdometry = undefined;
     this.slamLost = false;
     this.localizationEvent = null;
     this.lastBrainLogAtMs = -Infinity;
@@ -168,7 +185,7 @@ export class LiveMap {
 
   flushDelta(): LiveMapDelta | null {
     const cache: MapExportCache = { sourceParticleId: this.lastSentSourceId, revisions: this.lastSentRevisions };
-    const snapshot = this.filter.exportMapSnapshot(cache, this.pendingFullRefresh);
+    const snapshot = this.exportMapSnapshot(cache, this.pendingFullRefresh);
     if (!snapshot.fullRefresh && snapshot.chunks.length === 0) return null;
     if (snapshot.fullRefresh) this.lastSentRevisions.clear();
     this.lastSentSourceId = snapshot.sourceParticleId;
@@ -178,7 +195,14 @@ export class LiveMap {
   }
 
   fullSnapshot(): LiveMapDelta {
-    return { seq: this.seq, ...this.filter.exportMapSnapshot(undefined, true) };
+    return { seq: this.seq, ...this.exportMapSnapshot(undefined, true) };
+  }
+
+  private exportMapSnapshot(cache: MapExportCache | undefined, fullRefresh: boolean): MapSnapshot {
+    const mapper = this.mapper;
+    return mapper instanceof ParticleFilter
+      ? mapper.exportMapSnapshot(cache, fullRefresh)
+      : mapper.grid.exportSnapshot(cache?.revisions, fullRefresh);
   }
 
   private trackLocalization(events: readonly SlamEvent[]): boolean {

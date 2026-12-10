@@ -3,7 +3,7 @@ import { Runtime, type RuntimeOptions } from './Runtime';
 import { createSessionStorage } from './sessionStorage';
 
 export { Runtime, type RuntimeOptions, type RuntimeSnapshot } from './Runtime';
-export type { LiveMapDelta, LocalizationEvent, MapCollision, MapSpread } from './liveMap';
+export type { LiveMapDelta, LiveMapperKind, LocalizationEvent, MapCollision, MapSpread } from './liveMap';
 export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from '../brain/map/ChunkedGrid';
 export type { Pose } from '../brain/map/params';
 export type { SessionStorage } from './sessionStorage';
@@ -28,6 +28,7 @@ export function createRuntime(transport?: BleTransport, options: RuntimeOptions 
     });
     return () => listener.remove();
   }, {
+    mapper: options.mapper,
     sessionStorage: options.sessionStorage ?? createSessionStorage(),
     appVersion: options.appVersion ?? appConfig.expo.version,
     phone: options.phone ?? phone,

@@ -8,7 +8,7 @@ import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } fro
 import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
-import { LiveMap, type LiveMapDelta, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
+import { LiveMap, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -20,6 +20,7 @@ const PATROL_INTERVAL_MS = 100;
 const PATROL_SAMPLE_TIMEOUT_MS = 500;
 
 export type RuntimeOptions = {
+  mapper?: LiveMapperKind;
   sessionStorage?: SessionStorage;
   appVersion?: string;
   phone?: { model: string | null; android: string | null };
@@ -68,7 +69,7 @@ export type RuntimeSnapshot = Readonly<{
 export class Runtime {
   private readonly controller: Bb8Controller;
   private readonly telemetry = new Telemetry();
-  private readonly liveMap = new LiveMap();
+  private readonly liveMap: LiveMap;
   private readonly recording: RuntimeRecording;
   private telemetryTimer?: ReturnType<typeof setTimeout>;
   private patrol?: { behavior: PatrolBehavior; timer: ReturnType<typeof setInterval>; startedAtMs: number; collision: boolean };
@@ -116,6 +117,7 @@ export class Runtime {
     bindBackground?: (onBackground: () => void) => () => void,
     private readonly options: RuntimeOptions = {},
   ) {
+    this.liveMap = new LiveMap(options.mapper ?? 'baseline');
     this.recording = new RuntimeRecording(options.sessionStorage, cause => {
       this.reportSessionError(cause);
       void this.finishRecording('error');
@@ -188,7 +190,7 @@ export class Runtime {
       if (this.snapshot.connection.kind === 'ready') {
         const events = this.liveMap.onCollision(receivedAtMs);
         this.log({
-          k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread.posM, mode: this.snapshot.mode, events,
+          k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread?.posM ?? 0, mode: this.snapshot.mode, events,
         }, receivedAtMs);
       }
       this.scheduleTelemetry();
@@ -231,7 +233,7 @@ export class Runtime {
     const events = this.liveMap.reanchor(nowMs);
     this.log({ k: 'reanchor', source: 'button' }, nowMs);
     this.log({
-      k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread.posM, mode: this.snapshot.mode, events,
+      k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread?.posM ?? 0, mode: this.snapshot.mode, events,
     }, nowMs);
     this.update({ ...this.liveMapState(), lastReanchorAtMs: nowMs });
   }
@@ -526,6 +528,7 @@ export class Runtime {
     const { n, m, pcnt, mask, mask2 } = DEFAULT_STREAMING;
     const maskHex = (value: number) => '0x' + value.toString(16).toUpperCase().padStart(8, '0');
     const model = { modelId: null, modelVersion: null, weightsSha256: null };
+    const N = this.liveMap.slamParticleCount;
     try {
       this.recording.start({
         t: 0, k: 'header', format: 'bb8-session', version: 1,
@@ -540,7 +543,10 @@ export class Runtime {
         config: {
           streaming: { N: n, M: m, pcnt, mask: maskHex(mask), mask2: maskHex(mask2) },
           collision: DEFAULT_COLLISION,
-          brainParams: { patrolMaxDurationMs: PATROL_MAX_DURATION_MS, slam: { N: this.liveMap.params.N } },
+          brainParams: {
+            patrolMaxDurationMs: PATROL_MAX_DURATION_MS, mapper: this.liveMap.kind,
+            ...(N !== undefined && { slam: { N } }),
+          },
         },
         ml: { mapCompleter: model, exploration: { ...model, policy: 'classic' } },
         seed: this.seed,

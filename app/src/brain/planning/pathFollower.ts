@@ -1,5 +1,5 @@
 import { norm360, thetaRadToHeading, wrapRad } from '../../shared/angles';
-import type { Pose } from '../map/params';
+import { MAP_PARAMS, type Pose } from '../map/params';
 import { PLANNING_PARAMS, type PlanningParams, type Waypoint } from './params';
 
 export type FollowerCommand =
@@ -13,13 +13,15 @@ type MotionSample = Waypoint & { nowMs: number };
 export class PathFollower {
   private waypoints: readonly Waypoint[] = [];
   private cursor = 0;
+  private waypointToleranceM = MAP_PARAMS.res * 0.4;
   private turning = false;
   private readonly history: MotionSample[] = [];
 
   constructor(private readonly params: PlanningParams = PLANNING_PARAMS) {}
 
-  setRoute(waypoints: readonly Waypoint[]): void {
+  setRoute(waypoints: readonly Waypoint[], cellSizeM = MAP_PARAMS.res): void {
     this.waypoints = waypoints;
+    this.waypointToleranceM = Math.min(this.params.lookaheadM, cellSizeM * 0.4);
     this.cursor = 0;
     this.turning = false;
     this.pause();
@@ -31,14 +33,18 @@ export class PathFollower {
 
   step(pose: Readonly<Pose>, nowMs: number, maxSpeed = this.params.vNav): FollowerResult {
     const final = this.waypoints[this.waypoints.length - 1];
-    const arrived = final !== undefined && distance(pose, final) < this.params.arrivalRadiusM;
+    // Smoothed intermediate points are corners or inflation escapes. Visit their cells before advancing.
+    const last = this.waypoints.length - 1;
+    while (this.cursor < last && distance(pose, this.waypoints[this.cursor]!) <= this.waypointToleranceM) {
+      this.cursor++;
+      this.turning = true;
+    }
+    const arrived = final !== undefined && this.cursor === last && distance(pose, final) < this.params.arrivalRadiusM;
     if (!final || arrived || !Number.isFinite(maxSpeed) || maxSpeed < 1) {
       this.pause();
       return { command: { kind: 'stop' }, arrived, stuck: false };
     }
 
-    while (this.cursor < this.waypoints.length - 1 &&
-           distance(pose, this.waypoints[this.cursor]!) <= this.params.lookaheadM) this.cursor++;
     const target = this.waypoints[this.cursor] ?? final;
     const thetaTarget = Math.atan2(target.y - pose.y, target.x - pose.x);
     const error = wrapRad(thetaTarget - pose.theta);
@@ -52,7 +58,8 @@ export class PathFollower {
       return { command: { kind: 'rotate', headingDeg }, arrived: false, stuck: false };
     }
 
-    const speed = Math.min(Math.floor(maxSpeed), Math.max(1, Math.round(maxSpeed * Math.cos(error))));
+    const approach = this.cursor === last ? 1 : Math.max(0.4, Math.min(1, distance(pose, target) / this.params.lookaheadM));
+    const speed = Math.min(Math.floor(maxSpeed), Math.max(1, Math.round(maxSpeed * approach * Math.cos(error))));
     return { command: { kind: 'roll', speed, headingDeg }, arrived: false, stuck: this.isStuck(pose, nowMs) };
   }
 

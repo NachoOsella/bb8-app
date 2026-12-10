@@ -4,9 +4,9 @@ import { prefersReducedMotion } from '../hooks/reducedMotion';
 import { colors, space } from '../theme';
 
 const SPEEDS = [
-  { name: 'Slow', value: 60 },
+  { name: 'Slow', value: 70 },
   { name: 'Med', value: 130 },
-  { name: 'Fast', value: 200 },
+  { name: 'Fast', value: 210 },
 ] as const;
 const STEP = 56;
 const INSET = 4;

@@ -16,6 +16,8 @@ export const colors = {
   red: '#C4161C',
   redPressed: '#961015',
   inkPressed: '#3D3A33',
+  // BB-8's blue back LED, the one light the app draws as lit
+  backLight: '#3B82FF',
   // Status text and surfaces, all at least 4.5:1
   success: '#2C5A33',
   successSurface: '#D3DFCB',

@@ -1,20 +1,18 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react';
-import { Animated, PanResponder, StyleSheet, View, type NativeTouchEvent } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
 import { colors } from '../theme';
-import { Melt } from './Melt';
+import { CAP, Cap } from './Cap';
+import { trackFinger, type DragHandle } from './fingerTracker';
 
-const CAP = 0.39; // of the well's diameter
 const HEARTBEAT_MS = 175; // doc 06: 150–200 ms keeps the controller's 500 ms dead man fed
 const DEAD_ZONE = 0.1; // doc 06; drawn only, the controller applies it
-
-export type JoystickHandle = { cancel: () => void };
 
 type Props = {
   size: number;
   /** Both callbacks must be stable: changing one ends the current drag. */
   onVector: (x: number, y: number) => void;
   onRelease: () => void;
-  ref?: Ref<JoystickHandle>;
+  ref?: Ref<DragHandle>;
 };
 
 export function Joystick({ size, onVector, onRelease, ref }: Props) {
@@ -23,7 +21,6 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
 
   const control = useMemo(() => {
     const thumb = new Animated.ValueXY();
-    let start: NativeTouchEvent | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let x = 0;
     let y = 0;
@@ -32,47 +29,26 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
 
     const stop = () => {
       clearInterval(heartbeat);
-      start = undefined;
+      heartbeat = undefined;
+      finger.release();
       onRelease();
       Animated.spring(thumb, { toValue: { x: 0, y: 0 }, bounciness: 0, speed: 24, useNativeDriver: true }).start();
     };
 
-    const responder = PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => false,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: ({ nativeEvent }) => {
-        start = nativeEvent.changedTouches[0] ?? nativeEvent;
-        x = y = 0;
-        thumb.setValue({ x: 0, y: 0 });
-        emit();
-        clearInterval(heartbeat);
-        heartbeat = setInterval(emit, HEARTBEAT_MS);
-      },
-      // Follow only the finger that began the drag: gestureState averages every finger on the screen.
-      onPanResponderMove: ({ nativeEvent }) => {
-        const origin = start;
-        const touch = origin && nativeEvent.touches.find(({ identifier }) => identifier === origin.identifier);
-        if (!origin || !touch) return;
-        x = (touch.pageX - origin.pageX) / radius;
-        y = (origin.pageY - touch.pageY) / radius; // screen y grows downward
-        const length = Math.hypot(x, y);
-        if (length > 1) {
-          x /= length;
-          y /= length;
-        }
+    const finger = trackFinger(size, {
+      onDrag: (dx, dy) => {
+        const reach = Math.max(radius, Math.hypot(dx, dy));
+        x = dx / reach;
+        y = -dy / reach; // screen y grows downward
         thumb.setValue({ x: x * radius, y: -y * radius });
         emit();
+        heartbeat ??= setInterval(emit, HEARTBEAT_MS);
       },
-      onPanResponderEnd: ({ nativeEvent }) => {
-        if (nativeEvent.changedTouches.some(({ identifier }) => identifier === start?.identifier)) stop();
-      },
-      onPanResponderRelease: () => { if (start) stop(); },
-      onPanResponderTerminate: stop,
+      onEnd: stop,
     });
 
-    return { thumb, stop, panHandlers: responder.panHandlers };
-  }, [radius, onVector, onRelease]);
+    return { thumb, stop, panHandlers: finger.panHandlers };
+  }, [size, radius, onVector, onRelease]);
 
   // Unmounting, losing the connection, or resizing ends the drag and stops the robot.
   useEffect(() => control.stop, [control]);
@@ -85,23 +61,17 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
       {...control.panHandlers}
       accessible
       accessibilityLabel="Drive joystick"
-      accessibilityHint="Drag to drive BB-8. Lift your finger to stop."
+      accessibilityHint="Touch or drag to drive BB-8. Lift your finger to stop."
       style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
     >
       {/* Children ignore touches so every event targets the well. */}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
         <View style={[styles.travel, { width: radius * 2, height: radius * 2, borderRadius: radius }]} />
         <View style={[styles.deadZone, { width: deadZone, height: deadZone, borderRadius: deadZone / 2 }]} />
-        <Animated.View
-          style={[
-            styles.cap,
-            { width: cap, height: cap, borderRadius: cap / 2, transform: control.thumb.getTranslateTransform() },
-          ]}
-        >
-          <View style={[styles.ring, { width: cap * 0.7, height: cap * 0.7, borderRadius: cap * 0.35 }]} />
+        <Animated.View style={{ transform: control.thumb.getTranslateTransform() }}>
+          <Cap size={cap} />
         </Animated.View>
       </View>
-      <Melt size={size} color={colors.orange} endScale={CAP * 0.7} />
     </View>
   );
 }
@@ -111,9 +81,4 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   travel: { position: 'absolute', borderWidth: 1, borderColor: colors.inkLine },
   deadZone: { position: 'absolute', borderWidth: 1, borderColor: colors.faint },
-  cap: {
-    alignItems: 'center', justifyContent: 'center',
-    backgroundColor: colors.bone, boxShadow: '0 8px 16px rgba(0, 0, 0, 0.5)',
-  },
-  ring: { borderWidth: 6, borderColor: colors.orange },
 });

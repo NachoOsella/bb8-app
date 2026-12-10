@@ -6,7 +6,7 @@ export type { PowerState, Rgb, SensorSample, VersionsInfo } from '../protocol';
 export type SampleEvent = { sample: SensorSample; receivedAtMs: number };
 export type CollisionEvent = CollisionData & { receivedAtMs: number };
 export type PowerEvent = { state: number; voltage: number | null; receivedAtMs: number };
-export type PacketTrace = { dir: 'tx' | 'rx'; hex: string; atMs: number; rttMs?: number };
+export type PacketTrace = { readonly dir: 'tx' | 'rx'; readonly hex: string; readonly atMs: number; readonly rttMs?: number };
 
 export type ConnectionState =
   | { kind: 'idle' }

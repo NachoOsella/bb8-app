@@ -5,11 +5,16 @@
     "scheme": "bb8",
     "version": "0.3.0",
     "orientation": "portrait",
+    "icon": "./assets/icon/icon.png",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "app.bb8.robot",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/icon/adaptive-foreground.png",
+        "backgroundColor": "#1B1A1E"
+      },
       "blockedPermissions": [
         "android.permission.ACTIVITY_RECOGNITION"
       ]

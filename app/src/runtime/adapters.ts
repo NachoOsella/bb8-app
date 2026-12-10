@@ -1,4 +1,4 @@
-export { headingToThetaRad, thetaRadToHeading } from '../shared/angles';
+export { headingToThetaRad, thetaRadToHeading, YAW_SIGN, yawDegToThetaRad } from '../shared/angles';
 
 export function cmToM(cm: number): number {
   return cm / 100;

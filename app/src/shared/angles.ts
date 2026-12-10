@@ -1,6 +1,8 @@
 const degreesToRadians = Math.PI / 180;
 const fullTurnRadians = 2 * Math.PI;
 
+export const YAW_SIGN = -1 as const; // UNVERIFIED (Q15, doc 07 §2.1)
+
 export function norm360(degrees: number): number {
   const remainder = degrees % 360;
   const angle = remainder < 0 ? remainder + 360 : remainder + 0;
@@ -24,6 +26,10 @@ export function wrapRad(radians: number): number {
 // Sphero headings are clockwise from +Y; theta is counterclockwise from +X.
 export function headingToThetaRad(heading: number): number {
   return wrapDeg(90 - norm360(heading)) * degreesToRadians;
+}
+
+export function yawDegToThetaRad(yawDeg: number, yaw0Deg: number): number {
+  return wrapRad(Math.PI / 2 + YAW_SIGN * (yawDeg - yaw0Deg) * degreesToRadians);
 }
 
 export function thetaRadToHeading(theta: number): number {

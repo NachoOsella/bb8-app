@@ -4,7 +4,7 @@
 
 ## Public API
 
-The interface below includes later phases. Phase 1A implements connection, `roll`, `stop`, `driveJoystick`, main LED, power state, and diagnostics. It does not implement aim, raw motors, streaming, or collision handling.
+The interface below includes later phases. Phase 1A implements connection, `roll`, `stop`, `driveJoystick`, main LED, power state, and diagnostics. The controller and runtime also expose manual aim for the Phase 1B UI. Raw motors, streaming, and collision handling are not implemented yet.
 
 ```ts
 export interface Bb8Controller {
@@ -21,9 +21,9 @@ export interface Bb8Controller {
   setRawMotors(l: RawMotor, r: RawMotor): Promise<Result<void, ControllerError>>;
 
   // Heading / calibration
-  beginAim(): Promise<void>;     // back light on, stabilization according to mode
-  aimRotate(deltaDeg: number): void;
-  endAim(): Promise<void>;       // sets the offset (see "Heading")
+  beginAim(): Promise<Result<void, ControllerError>>;
+  aimHeading(headingDeg: number): void;
+  endAim(confirm: boolean, restoreLed?: Rgb | null): Promise<Result<void, ControllerError>>;
 
   // Lights
   setMainLed(rgb: Rgb): Promise<Result<void, ControllerError>>;
@@ -86,9 +86,9 @@ There are two different uses:
 
 Use the traditional calibration:
 
-1. `beginAim()`: turn the back light to maximum and turn off the main LED. The user can see where the "tail" is.
-2. `aimRotate(Δ)`: rotate with `roll(0, heading)`.
-3. `endAim()`: user confirms that the back light points toward them; send `set heading 0`. From then on, "up" on the joystick means "away from the user."
+1. `beginAim()`: stop, turn off the main LED, then turn the blue back LED to maximum.
+2. `aimHeading(headingDeg)`: rotate in place with `roll(0, heading)` in GO mode. The queue coalesces these commands without a keepalive.
+3. `endAim(confirm, restoreLed)`: stop any pending rotation. Confirm only when the blue LED points toward the user, then set the current heading to 0°. Cancel leaves the heading reference unchanged. Both paths turn off the blue LED and restore the previous main LED color if known.
 
 ### Mapping mode (SLAM)
 
@@ -105,8 +105,8 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 
 - The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = translationX / radius`, `y = −translationY / radius`. Angle: `heading = norm360(atan2(x, y) in degrees)` (up = 0°, right = 90°, same as the robot).
 - **Heartbeat:** gestures emit events only when the finger moves. While the finger remains down, the component re-emits the latest position every 150–200 ms; otherwise the dead man would stop the robot while the finger is still.
-- Speed: `speed = round(maxSpeed × curve(|v|))` with a 0.1 dead zone and quadratic curve for low-speed precision. Configurable `maxSpeed` (mapping: ~60; manual: up to 255).
-- Send: at most every 100 ms if heading changes by more than 3° or speed by more than 5; if unchanged, `CommandQueue` keepalive resends every 500 ms. On release: immediate, high-priority `stop`.
+- Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 34)` to `maxSpeed` with a 1.35 exponent on the normalized radius. The floor helps overcome static friction without exceeding the selected speed cap.
+- Send: at most every 60 ms if heading changes by more than 3° or speed by more than 5. Changes of at least 12° or 20 speed units bypass the joystick throttle; the command queue still spaces writes by at least 60 ms. If unchanged, keepalive resends every 500 ms. On release: immediate, high-priority `stop`.
 - **Dead man:** if no joystick event (including heartbeat) arrives for 500 ms while speed is > 0, the controller sends `stop`.
 
 ## Keeping the robot awake
@@ -130,7 +130,7 @@ type ControllerError =
 
 ## Phase 1A runtime
 
-The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 60 (on the robot's 0–255 scale). Battery is read during startup; it is not polled in Phase 1A. The LED color is null until the robot acknowledges a color command.
+The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 130 (on the robot's 0–255 scale). Use `beginAim()`, `setAimHeading()`, `confirmAim()`, and `cancelAim()` for calibration. The runtime ignores joystick input while aiming but still accepts Stop. Battery is read during startup; it is not polled in Phase 1A. The LED color is null until the robot acknowledges a color command.
 
 ## Critical tests (with `FakeTransport` and fake clocks)
 

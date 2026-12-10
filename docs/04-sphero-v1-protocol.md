@@ -136,6 +136,13 @@ Calculated with the formula and checked against `spherov2.controls.v1.Packet.Req
 | Ping, SEQ 2 | `FF FF 00 01 02 01 FB` |
 | Stop while keeping heading 90, SEQ 3 | `FF FF 02 30 03 06 00 00 5A 00 00 6A` |
 
+Additional manual aim cases covered by the same byte test:
+
+| Command | Bytes |
+|---|---|
+| Set heading 90°, SEQ 6 | `FF FF 02 01 06 03 00 5A 99` |
+| Back LED at full brightness, SEQ 7 | `FF FF 02 21 07 02 FF D4` |
+
 These cases should be tests for `protocol/packet.ts`.
 
 Under ADR-016, the two `roll` packets in the table are sent with `SOP2 = FE` (`FF FE 02 30 01 06 80 00 5A 01 00 EB`). The checksum does not change because SOP1 and SOP2 are not included in the sum.

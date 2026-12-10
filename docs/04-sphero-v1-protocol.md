@@ -175,7 +175,7 @@ Inactivity: **600 s** by default, **60 s** minimum. VERIFIED [S8: `sphero.js` co
 |---|---|---|---|
 | `01` | Set heading | `u16` degrees | Redefines the current 0°. Affects locator (section 7). |
 | `02` | Set stabilization | `01`/`00` | Turning it off releases the carriage (useful for manual "aim"). |
-| `03` | Set rotation rate | `u8` | Turn speed. |
+| `03` | Set rotation rate | `u8` | Turn speed, in units of 0.784°/s [S8], which would make `FF` about 200°/s. [S8] warns that high values may make the robot lose control. UNVERIFIED: the Sphero API PDF is said to treat `FF` as "the maximum" (a higher rate) rather than 255 × 0.784; it is not in our sources. Default not in our sources either. **Project value: `FF` (doc 06 §Joystick). UNVERIFIED on BB-8:** how fast it turns, and whether it wobbles. |
 | `07` | Get chassis ID | — | |
 | `09` | Self level | 4 bytes | Parameter names uncertain in `spherov2`. |
 | `11` | **Set data streaming** | see section 6 | |
@@ -429,6 +429,6 @@ On disconnect: stop streaming (`MASK=0, MASK2=0`), `roll` STOP, and optionally `
 - **[S5]** Alistair Buxton's BB-8 Python driver and derivatives: building SOP2 with response and timeout-reset bits. `https://gist.github.com/ali1234/5e5758d9c591090291d6`
 - **[S6]** `sphero-pwn` (npm): SOP2 and big-endian integers.
 - **[S7]** Sphero SDK, *Details on the Sphero API* (API v2, for contrast): `https://sdk.sphero.com/documentation/api-documents`
-- **[S8]** `orbotix/sphero.js` (`lib/devices/sphero.js`, `lib/commands/sphero.js`): command comments (default and minimum inactivity timeout; motion timeout CID `34`; persistent option bits, bit 4 motion timeouts; temporary option bit 0 stop on disconnect; `u16`/`u32` big-endian arguments). `https://github.com/orbotix/sphero.js`
+- **[S8]** `orbotix/sphero.js` (`lib/devices/sphero.js`, `lib/commands/sphero.js`): command comments (default and minimum inactivity timeout; motion timeout CID `34`; persistent option bits, bit 4 motion timeouts; temporary option bit 0 stop on disconnect; set rotation rate CID `03`, units of 0.784°/s and the loss-of-control warning; `u16`/`u32` big-endian arguments). `https://github.com/orbotix/sphero.js`
 - **[S9]** ROS `sphero_driver` (source): asynchronous message IDs and macro CIDs. `https://docs.ros.org/en/groovy/api/sphero_driver/html/sphero__driver_8py_source.html`
 - General specification: *Sphero API 1.20/1.50* (Orbotix PDF, cited by `spherov2` and gobot). The original `orbotix/DeveloperResources` repository was unavailable during research; if the PDF is found, cross-check tables 4.x and 6.x.

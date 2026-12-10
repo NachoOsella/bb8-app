@@ -6,7 +6,7 @@ import {
   CID_GET_PERSISTENT_OPTIONS, CID_SET_MOTION_TIMEOUT, CID_SET_PERSISTENT_OPTIONS, CID_SET_TEMPORARY_OPTIONS,
   LOCATOR_CONFIG_DATA_LENGTH, MAX_INT16, MAX_UINT32, MIN_INT16, STREAM_CONFIG_DATA_LENGTH,
   INACTIVITY_TIMEOUT_SECONDS, MAX_HEADING_DEG, MAX_UINT16, ROLL_FORWARD, ROLL_MODE_CALIBRATE,
-  ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE,
+  ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE, CID_SET_ROTATION_RATE,
 } from './constants';
 import { buildCommand } from './packet';
 
@@ -113,6 +113,12 @@ export function buildSetHeading(seq: number, headingDeg: number): CommandResult 
   return ok(buildCommand({
     did: DID_SPHERO, cid: CID_SET_HEADING, seq, data: [headingDeg >>> 8, headingDeg & BYTE_MASK],
   }));
+}
+
+export function buildSetRotationRate(seq: number, rate: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(rate, 0, BYTE_MASK)) return invalid('rate', rate);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_SET_ROTATION_RATE, seq, data: [rate] }));
 }
 
 export function buildSetBackLed(seq: number, brightness: number): CommandResult {

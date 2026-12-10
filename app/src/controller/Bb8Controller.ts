@@ -4,7 +4,7 @@ import {
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
   MOTION_TIMEOUT_MS, PERSISTENT_OPTION_MOTION_TIMEOUT, TEMPORARY_OPTION_STOP_ON_DISCONNECT,
-  buildGetPersistentOptions, buildSetMotionTimeout, buildSetPersistentOptions, buildSetTemporaryOptions,
+  buildGetPersistentOptions, buildSetMotionTimeout, buildSetPersistentOptions, buildSetTemporaryOptions, buildSetRotationRate,
   parseOptionFlags,
   buildGetPowerState, buildGetVersions, buildPing, buildSetBackLed, buildSetHeading,
   buildConfigureCollision, buildConfigureLocator, buildEnablePowerNotifications,
@@ -27,7 +27,16 @@ const CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_PING_MS = 30_000; // doc 06
 const JOYSTICK_DEAD_ZONE = 0.1; // doc 06
 const JOYSTICK_MIN_SPEED = 24; // doc 06
-const JOYSTICK_CURVE_EXPONENT = 1.7; // doc 06
+const JOYSTICK_FULL_AT = 0.8; // doc 06: linear, and full speed before the edge of the dial
+// doc 06: from rest, aim higher for a moment so BB-8's own ramp gets it rolling sooner. Never above max.
+const START_BOOST_MS = 300;
+const START_BOOST_FACTOR = 1.6;
+const START_BOOST_MIN_EXTRA = 15;
+/**
+ * doc 06: Set rotation rate for quick turns. 0xFF is 255 × 0.784°/s ≈ 200°/s by [S8]'s units, or the
+ * firmware maximum by some readings of the API PDF; [S8] warns it may lose control. UNVERIFIED on BB-8.
+ */
+const DRIVE_ROTATION_RATE = 0xff;
 const DEAD_MAN_MS = 500; // doc 06
 // Smaller changes than these are finger tremor. Anything more goes straight to the queue, which keeps
 // only the latest roll and spaces the writes: dropping it here would lose where the finger came to rest.
@@ -64,6 +73,9 @@ export class Bb8Controller {
   private disposed = false;
   private lastHeading = 0;
   private lastJoystickSpeed = 0;
+  private joystickTarget = 0;
+  private boostUntil = -Infinity;
+  private boostTimer?: TimerHandle;
   private deadManDeadline = Infinity;
   private deadManTimer?: TimerHandle;
   private battery?: PowerState;
@@ -184,6 +196,12 @@ export class Bb8Controller {
       const result = await this.retryStartup(session, step, () => queue.enqueue(build));
       if (!result.ok) return this.failConnection(session, result.error);
       if (step === 'setInactivityTimeout') await this.configureMotionSafety(session);
+    }
+
+    // Quicker turns toward a new heading (doc 06 §Joystick). Best effort, like motion safety.
+    const rotation = await queue.enqueue(seq => buildSetRotationRate(seq, DRIVE_ROTATION_RATE));
+    if (!rotation.ok && this.isCurrent(session)) {
+      this.diagnose({ kind: 'drive-tuning', step: 'setRotationRate', error: rotation.error, receivedAtMs: this.scheduler.now() });
     }
 
     if (!this.isCurrent(session)) return this.notReady();
@@ -384,17 +402,22 @@ export class Bb8Controller {
     const radius = Number.isFinite(x) && Number.isFinite(y) ? Math.min(1, Math.hypot(x, y)) : 0;
     const clampedMax = Number.isFinite(maxSpeed) ? Math.min(BYTE_MASK, Math.max(0, maxSpeed)) : 0;
     const minSpeed = Math.min(clampedMax, JOYSTICK_MIN_SPEED);
-    const speed = radius > JOYSTICK_DEAD_ZONE
-      ? Math.round(minSpeed + (clampedMax - minSpeed) *
-        Math.pow((radius - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE), JOYSTICK_CURVE_EXPONENT))
+    const push = Math.min(1, (radius - JOYSTICK_DEAD_ZONE) / (JOYSTICK_FULL_AT - JOYSTICK_DEAD_ZONE));
+    const target = radius > JOYSTICK_DEAD_ZONE
+      ? Math.round(minSpeed + (clampedMax - minSpeed) * push)
       : 0;
-    if (speed === 0) {
+    if (target === 0) {
       if (!queue.moving) return;
       this.stopAndReport();
       return { kind: 'stop', speed: 0 } as const;
     }
 
     const now = this.scheduler.now();
+    if (this.lastJoystickSpeed === 0 && !queue.moving) this.startBoost(now);
+    this.joystickTarget = target;
+    const speed = now < this.boostUntil
+      ? Math.min(clampedMax, Math.max(target + START_BOOST_MIN_EXTRA, Math.round(target * START_BOOST_FACTOR)))
+      : target;
     this.deadManDeadline = now + DEAD_MAN_MS;
     if (this.deadManTimer === undefined) {
       this.deadManTimer = this.scheduler.setTimeout(this.checkDeadMan, DEAD_MAN_MS);
@@ -415,6 +438,19 @@ export class Bb8Controller {
     return { kind: 'roll', speed, heading } as const;
   }
 
+  private startBoost(now: number): void {
+    this.boostUntil = now + START_BOOST_MS;
+    if (this.boostTimer !== undefined) this.scheduler.clearTimeout(this.boostTimer);
+    this.boostTimer = this.scheduler.setTimeout(() => {
+      this.boostTimer = undefined;
+      // Settle on what the finger asks for, even if it has not moved since.
+      const queue = this.readyQueue();
+      if (!queue || this.lastJoystickSpeed === 0 || this.lastJoystickSpeed === this.joystickTarget) return;
+      this.lastJoystickSpeed = this.joystickTarget;
+      queue.roll(this.joystickTarget, this.lastHeading);
+    }, START_BOOST_MS);
+  }
+
   private readonly checkDeadMan = (): void => {
     this.deadManTimer = undefined;
     const remaining = this.deadManDeadline - this.scheduler.now();
@@ -427,6 +463,10 @@ export class Bb8Controller {
     this.deadManTimer = undefined;
     this.deadManDeadline = Infinity;
     this.lastJoystickSpeed = 0;
+    this.joystickTarget = 0;
+    this.boostUntil = -Infinity;
+    if (this.boostTimer !== undefined) this.scheduler.clearTimeout(this.boostTimer);
+    this.boostTimer = undefined;
   }
 
   private stopAndReport(): void {

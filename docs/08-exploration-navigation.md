@@ -121,7 +121,7 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 
 (In JS, `%` returns negative values for negative operands; without `norm360`, the packet `u16` would be invalid.)
 
-- Initial speeds: `v_mapping ≈ 40–60`, `v_nav ≈ 60–80` on the 0–255 scale (calibrate, doc 03).
+- Speeds on the 0–255 scale: `v_mapping = 47`, `v_nav = 60`, `v_approach = 34`. They keep the 0.25, 0.32, and 0.18 m/s the behaviors were tuned for, now that `BB-533B` proved faster per unit (0.0053 m/s, doc 03). **Max speed** still caps them, and starts at 50.
 - **Stuck detection:** over 2 s, actual travel < 3 cm while commanded speed > 0 → soft collision (doc 07 §5.4) and replan. Requires the controller to keep `roll` alive (doc 06 *keepalive*); otherwise the robot stops on its own and false stalls are detected.
 - Arrival: internal stop radius `0.04 m` (slowing linearly over the final `0.25 m`) so true robot arrival stays within `< 15 cm` despite locator scale drift → `stop`.
 

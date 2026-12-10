@@ -27,9 +27,10 @@ export const PLANNING_PARAMS = {
   arrivalSlowdownM: 0.25,
   stuckWindowMs: 2_000,
   stuckMinTravelM: 0.03,
-  vMapping: 55,
-  vNav: 70,
-  vApproach: 40,
+  // Nominally 0.25, 0.32 and 0.18 m/s (shared/speed.ts).
+  vMapping: 47,
+  vNav: 60,
+  vApproach: 34,
 } as const;
 
 export type PlanningParams = Readonly<{ [K in keyof typeof PLANNING_PARAMS]: number }>;

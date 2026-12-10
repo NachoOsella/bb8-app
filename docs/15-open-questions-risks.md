@@ -17,7 +17,7 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q9 | Can the 60 ms interval between packets be reduced? | doc 05 | Measure errors at 40 and 30 ms | 2 |
 | Q10 | Is attitude `yaw` more reliable than deriving heading from the locator? | doc 07 §4 | Compare across sessions | 5 |
 | Q11 | Does BB-8 support macros (CID `50`–`57`)? (D4) | doc 04, doc 10 | `get macro status` | later |
-| Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | doc 03, doc 18 | Review Patrol sessions; include measured false-collision rates in simulator randomization | 2, 9 |
+| Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | doc 03, doc 18 | Review Patrol sessions, especially since the thresholds were lowered to 50/70 (doc 04 §8.2); include measured false-collision rates in simulator randomization | 2, 9 |
 | Q13 | Can we tell when the robot is on its charging base (`get charger state`, D7)? | *home* ritual, doc 04 §4.1 | `BB-533B` returned `0x42` (not `00`/`01`/`02`) on 2026-12-09; re-test on and off charger base | 0, 7 |
 | Q14 | Exact path for `adb exec-out run-as` | doc 11 §1 | Phase 2 | 2 |
 | Q16 | Does BB-8 have an active motion timeout? What value? (D6) | doc 04, doc 02 (safety) | Read options; stop resending `roll` and measure | 2 |

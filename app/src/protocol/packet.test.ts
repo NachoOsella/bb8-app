@@ -21,7 +21,7 @@ test('commands match doc 04 §3.5, including ADR-016 no-response movement', () =
     [buildSetBackLed(7, 255), 'FF FF 02 21 07 02 FF D4'],
     [buildEnablePowerNotifications(8, true), 'FF FF 00 21 08 02 01 D3'],
     [buildSetDataStreaming(9, DEFAULT_STREAMING), 'FF FF 02 11 09 0E 00 28 00 01 00 01 E0 00 00 0D 80 00 00 3E'],
-    [buildConfigureCollision(10, DEFAULT_COLLISION), 'FF FF 02 12 0A 07 01 5A 82 5A 82 1E 03'],
+    [buildConfigureCollision(10, DEFAULT_COLLISION), 'FF FF 02 12 0A 07 01 32 46 32 46 1E CB'],
     [buildConfigureLocator(11, { flags: 0, x: -2, y: 300, yawTare: -90 }), 'FF FF 02 13 0B 08 00 FF FE 01 2C FF A6 08'],
   ] as const;
   for (const [result, hex] of cases) {

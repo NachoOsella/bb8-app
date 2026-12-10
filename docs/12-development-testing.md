@@ -44,6 +44,7 @@ Write a test **only** if it meets at least one of these conditions:
 | `brain/map` | Copy-on-write does not affect another particle | Invariant |
 | `brain/slam` | Determinism; resampling with known weights; **no bias in empty space** (doc 07 §13) | Invariant |
 | `brain/planning` | A* does not cross inflated obstacles; no route → `failed` | Invariant / safety |
+| `brain/behaviors` | Real floor driving does not look like a lift; a fall or an overturned robot does | Safety / real bug |
 | `runtime` | No brain output in 500 ms → `stop` | Safety |
 | `brain` + `expression` | Collisions during an animation do not reach SLAM; canceling an animation ends with `stop` | Invariant / safety |
 | `brain/ml` (Phase 9) | **One** table-driven forward test for the exported 9A/9B models: compare outputs with fixed PyTorch reference vectors at relative tolerance ~1e-4 and verify identical repeated output | Silent cross-runtime numeric mismatch / determinism |

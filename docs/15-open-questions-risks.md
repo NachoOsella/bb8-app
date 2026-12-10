@@ -20,7 +20,7 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | doc 03, doc 18 | Review Patrol sessions, especially since the thresholds were lowered to 50/70 (doc 04 §8.2); include measured false-collision rates in simulator randomization | 2, 9 |
 | Q13 | Can we tell when the robot is on its charging base (`get charger state`, D7)? | *home* ritual, doc 04 §4.1 | `BB-533B` returned `0x42` (not `00`/`01`/`02`) on 2026-12-09; re-test on and off charger base | 0, 7 |
 | Q14 | Exact path for `adb exec-out run-as` | doc 11 §1 | Phase 2 | 2 |
-| Q16 | Does BB-8 have an active motion timeout? What value? (D6) | doc 04, doc 02 (safety) | Read options; stop resending `roll` and measure | 2 |
+| Q16 | Does BB-8 have an active motion timeout? What value? (D6) Startup now enables it at 1500 ms (2026-12-10); confirm it acts | doc 04, doc 02 (safety) | `docs/manual-tests/motion-safety.md` | 2 |
 | Q17 | Does the phone support Vulkan? | doc 09 (Skia package) | Check specs or test | 4 |
 | Q19 | **How long does the battery last?** | overall session design | Slow circular drive test | 0 |
 | Q20 | How severe is yaw drift over sessions lasting several minutes? | doc 07 | Patrol sessions + full turn | 2 |

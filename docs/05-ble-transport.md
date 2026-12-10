@@ -114,6 +114,7 @@ The queue lives in the **controller** (`CommandQueue`, doc 06), not the transpor
 - `roll` commands are sent **without requesting a response** (`SOP2 = FE`, ADR-016): they do not occupy the queue while waiting for an ACK.
 - Joystick `roll` commands are **coalesced**: if a new one arrives while another is waiting, replace the waiting one (only the latest matters).
 - `stop` is sent as soon as the current GATT write finishes; it does not wait for responses to earlier commands.
+- A write that has not finished after **1 s** counts as a transport `timeout`, and the controller drops the link (doc 06). The transport itself has no timeout; the controller races the write against its scheduler.
 
 ## Lifecycle
 

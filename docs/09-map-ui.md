@@ -150,10 +150,11 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 BB-8 seen from above, in the middle of the dial: put a finger anywhere on the dial and drag the way it should go. Where the finger lands is the center; landing moves nothing. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
 
 - **The front is always marked:** the cream arc, arrow, and FRONT, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
-- **Steer from BB-8** (default): the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release the whole dial turns back to front-up, like a ship's compass. The small white square marks the way it faced on connecting.
-- **Steer from Me:** up is away from you, and the front turns around the dial. The first tap on Me opens Aim.
+- **The white square at the top is where pushing up goes.** It never moves while driving.
+- **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; a cue above the readings says so and opens Aim.
+- **Steer from BB-8:** the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release its front turns back up.
 - The red hexagon grows with the push.
-- **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing.
+- **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing. Only the ring turns: BB-8 is drawn as it should end up, with its blue light toward you.
 
 Everything that moves is a Reanimated shared value; driving renders no React.
 

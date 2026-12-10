@@ -77,7 +77,10 @@ const NO_MAP: Readonly<LiveMapState> = {
 
 export type RuntimeMode = 'manual' | 'patrol' | Exclude<AutonomyMode, 'idle'>;
 
-/** What pushing the joystick straight up means: BB-8's own front, or away from the driver, as set by aiming. */
+/**
+ * What pushing the joystick straight up means: BB-8's own front, or one fixed way across the room (ADR-023).
+ * That way is wherever BB-8 faced on connecting until aiming makes it away from the driver.
+ */
 export type Steering = 'robot' | 'room';
 
 export type RuntimeSnapshot = Readonly<{
@@ -144,7 +147,7 @@ export class Runtime {
     battery: null,
     ledColor: null,
     maxSpeed: DEFAULT_MAX_SPEED,
-    steering: 'robot',
+    steering: 'room',
     headingDeg: 0,
     frameDeg: 0,
     aligned: false,
@@ -212,7 +215,7 @@ export class Runtime {
         }
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
-          aligned: false, steering: 'robot',
+          aligned: false, steering: 'room',
           latestSample: null, lastCollision: null, collisionCount: 0,
           ...NO_MAP,
         });

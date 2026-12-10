@@ -23,7 +23,7 @@
 
 ## Aim and drive feel
 
-- [ ] At Slow, touch the top of the joystick well without dragging, then touch the left side. The robot moves at once, in the direction touched. Lifting the finger stops it.
+- [ ] At Slow, touch the top of the joystick well without dragging: nothing moves. Drag from there: the robot goes in the direction dragged. Lifting the finger stops it.
 
 - [ ] Aiming and steering: see [hud-steering.md](hud-steering.md).
 - [ ] At Slow (50, the default) on a clear floor, push the joystick halfway from center, then change direction. Note whether the robot starts moving without needing a full push, and whether a direction change is delayed.

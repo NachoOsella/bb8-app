@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { Rgb } from '../../runtime';
+import { AimCue } from '../components/AimCue';
 import { AimDial } from '../components/AimDial';
 import { AimPanel } from '../components/AimPanel';
 import { ColorPicker } from '../components/ColorPicker';
@@ -37,6 +38,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const patrolling = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol');
   const autonomous = useRuntimeSnapshot(snapshot => snapshot.mode !== 'manual');
   const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
+  const unaimed = useRuntimeSnapshot(({ steering, aligned, mode }) => steering === 'room' && !aligned && mode === 'manual');
   const well = useRef<DragHandle>(null);
   const trace = useRef<Trace>([]);
 
@@ -82,7 +84,8 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
         <ScrollView overScrollMode="never" contentContainerStyle={styles.panels}>
           {aiming ? <AimPanel compact={compact} /> : (
             <>
-              <SpeedTrace kept={trace} compact={compact} />
+              {unaimed && <AimCue />}
+              <SpeedTrace kept={trace} compact={compact || unaimed} />
               <View style={styles.rail}><Rail /></View>
               <View style={[styles.panel, compact && styles.panelCompact]}>
                 <SpeedSwitch value={maxSpeed} compact={compact} onChange={speed => runtime.setMaxSpeed(speed)} />

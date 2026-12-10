@@ -190,7 +190,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 ## ADR-022 — Steer from BB-8's own front, and a Star Wars HUD look
 
-- **Status:** Accepted (2026-12-10)
+- **Status:** Accepted (2026-12-10); default steering superseded by ADR-023
 - **Context:** The user reported that driving is hard because they never know which way is BB-8's front: pushing the stick up always meant heading 0, an arbitrary direction until aimed, and nothing on screen or on the robot showed the front. They asked for a control that rotates with the robot and for a full redesign with a Star Wars look, from a reference image (dark sci-fi console: thin pinned lines, hexagons, coral data, cream numbers).
 - **Decision:**
   - The joystick is read from a **frame**. By default (`steering: 'robot'`) pushing up drives BB-8 the way it already faces, and the dial turns with it. The frame is taken once per touch and held until the finger lifts. `steering: 'room'` ("Me" on screen) keeps up pointing away from the driver; it requires aiming.
@@ -203,3 +203,18 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Aurebesh or film logos:* Lucasfilm property (`AGENTS.md` rule 8).
 - **Consequences:** Drive needs no aiming. If someone turns BB-8 by hand faster than it can stabilize, or its gyro drifts, the dial is off by that much; reconnecting or aiming fixes it. Needs a [phone test](manual-tests/hud-steering.md).
 - **Affected docs:** 03, 04, 06, 09, `AGENTS.md`.
+
+## ADR-023 — Steer from the driver by default, with a joystick centered where the finger lands
+
+- **Status:** Accepted (2026-12-10). Amends ADR-022.
+- **Context:** After driving the ADR-022 build, the user reported that control is "horrible" and unintuitive. Under its default, every touch redefined which way up goes, following a ball whose head floats freely. In the recorded session (`20261210-170019-manual.ndjson`, `BB-533B`) the thumb also landed 32–48% off-center several times, with the eyes on BB-8, which drove it off in an unintended direction at once.
+- **Decision:**
+  - `steering: 'room'` ("Me") is the default on every connection, with `roomFrame = 0`: up is always the same way across the room. Until BB-8 is aimed, that is the way it faced on connecting, and Drive shows a cue with **Aim now** that does not block driving. `'robot'` stays as an option.
+  - Wherever the finger lands on the dial is the joystick's center. Landing drives nothing.
+  - On the dial, the white square stays at the top, where pushing up goes. While aiming, BB-8 is drawn as it should end up and only the ring turns.
+- **Rejected alternatives:**
+  - *Keep steering from BB-8 as the default:* its meaning of up changes with every touch, the reported problem.
+  - *Force Aim after connecting:* blocks driving, when many sessions start with BB-8 already facing away.
+  - *Aim by marking on the dial where the blue light is, without turning BB-8:* faster, but less precise and unlike the Sphero apps. Reconsider if aiming is still awkward.
+- **Consequences:** Driving is predictable from the first touch, and relative to the driver after one aim. If the driver walks around BB-8, they must aim again. Gyro drift turns the frame over long sessions (Q20); aiming again fixes it. Needs a [phone test](manual-tests/hud-steering.md).
+- **Affected docs:** 06, 09, `docs/manual-tests/hud-steering.md`.

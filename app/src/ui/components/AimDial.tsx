@@ -7,7 +7,7 @@ import { DialFace, useDialMotion } from './Dial';
 import { trackFinger, type DragHandle } from './fingerTracker';
 
 const STEP_DEG = 15; // one TalkBack adjustment
-const HUB = 0.12; // of the dial's diameter; this close to the center the angle is noise
+const HUB = 0.15; // of the dial's diameter; this close to the center the angle is noise
 
 type Props = {
   size: number;
@@ -16,7 +16,11 @@ type Props = {
   ref?: Ref<DragHandle>;
 };
 
-/** Turns BB-8 on the spot, by as much as the finger goes around: touching it turns nothing yet. */
+/**
+ * Turns BB-8 on the spot, by as much as the finger goes around: touching it turns nothing yet. Only
+ * the ring turns. BB-8 is drawn as it should end up, its back to the driver: which way it really
+ * faces from where they stand is what the app does not know yet.
+ */
 export function AimDial({ size, onHeading, ref }: Props) {
   const runtime = useRuntime();
   const [startedAt] = useState(() => runtime.getSnapshot().headingDeg);
@@ -29,7 +33,6 @@ export function AimDial({ size, onHeading, ref }: Props) {
 
     const turn = (degrees: number) => {
       turned += degrees;
-      motion.front.value = turned;
       motion.ring.value = turned;
       const heading = norm360(Math.round(startedAt + turned));
       if (heading === sent) return;
@@ -39,7 +42,10 @@ export function AimDial({ size, onHeading, ref }: Props) {
 
     const finger = trackFinger(size, {
       onDrag: (dx, dy) => {
-        if (Math.hypot(dx, dy) < size * HUB) return;
+        if (Math.hypot(dx, dy) < size * HUB) {
+          held = undefined; // crossing the hub must not count as half a turn
+          return;
+        }
         const angle = Math.atan2(dx, -dy) * 180 / Math.PI;
         if (held !== undefined) turn(wrapDeg(angle - held));
         held = angle;

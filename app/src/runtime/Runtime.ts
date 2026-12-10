@@ -18,6 +18,7 @@ const DEFAULT_MAX_SPEED = 130;
 const TELEMETRY_INTERVAL_MS = 250;
 const PATROL_INTERVAL_MS = 100;
 const PATROL_SAMPLE_TIMEOUT_MS = 500;
+const TAIL_LIGHT = 255;
 
 export type RuntimeOptions = {
   mapper?: LiveMapperKind;
@@ -45,6 +46,9 @@ const NO_MAP: Readonly<LiveMapState> = {
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
 };
 
+/** What pushing the joystick straight up means: BB-8's own front, or heading 0 as set by aiming. */
+export type Steering = 'robot' | 'room';
+
 export type RuntimeSnapshot = Readonly<{
   bluetoothReady: boolean;
   scanning: boolean;
@@ -54,6 +58,12 @@ export type RuntimeSnapshot = Readonly<{
   battery: PowerState | null;
   ledColor: Rgb | null;
   maxSpeed: number;
+  steering: Steering;
+  /** Where BB-8's front points, in degrees clockwise: the heading its stabilizer was last told to hold. */
+  headingDeg: number;
+  /** The heading the top of the joystick stands for. Holds still while a finger drives. */
+  frameDeg: number;
+  tailLight: boolean;
   aiming: boolean;
   aimHeadingDeg: number;
   lastError: ControllerError | null;
@@ -86,6 +96,7 @@ export class Runtime {
   private ledApplied = 0;
   private aimBusy = false;
   private savedAimLed: Rgb | null = null;
+  private driveFrame: number | null = null;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -95,6 +106,10 @@ export class Runtime {
     battery: null,
     ledColor: null,
     maxSpeed: DEFAULT_MAX_SPEED,
+    steering: 'robot',
+    headingDeg: 0,
+    frameDeg: 0,
+    tailLight: true,
     aiming: false,
     aimHeadingDeg: 0,
     lastError: null,
@@ -136,7 +151,10 @@ export class Runtime {
             ?? { id, name: null, rssi: null },
           battery: this.controller.powerState ?? null,
         });
+        this.publishHeading();
+        this.applyTailLight();
       } else {
+        this.driveFrame = null;
         this.aimBusy = false;
         this.savedAimLed = null;
         this.cancelPatrol('disconnect');
@@ -332,13 +350,16 @@ export class Runtime {
 
   setJoystick(x: number, y: number): void {
     if (this.disposed || this.aimBusy || this.snapshot.aiming) return;
-    this.log({ k: 'intent', kind: 'joystick', x, y });
+    this.log({ k: 'intent', kind: 'joystick', x, y, frame: this.frameDeg() });
     if (this.cancelPatrol('joystick')) void this.sendStop('brain');
-    const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
+    // One frame per touch: re-reading BB-8's heading while it turns to obey would spin it forever.
+    this.driveFrame ??= this.frameDeg();
+    const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed, this.driveFrame);
     if (command) {
       this.liveMap.setCommandedSpeed(command.kind === 'roll' ? command.speed : 0, performance.now());
       this.log({ k: 'cmd', source: 'joystick', ...command });
     }
+    this.publishHeading();
   }
 
   releaseJoystick(): Promise<void> {
@@ -348,6 +369,8 @@ export class Runtime {
   async emergencyStop(): Promise<void> {
     if (this.disposed || this.controller.state.kind !== 'ready') return;
     this.log({ k: 'intent', kind: 'stop' });
+    this.driveFrame = null;
+    this.publishHeading();
     this.cancelPatrol('stop');
     await this.sendStop('joystick');
   }
@@ -372,7 +395,7 @@ export class Runtime {
     if (this.disposed || this.controller.state !== connection) return;
     if (!result.ok) {
       // Setup may have switched the main LED off before the back LED command failed.
-      await this.controller.endAim(false, this.savedAimLed);
+      await this.controller.endAim(false, this.savedAimLed, this.tailBrightness());
       if (this.disposed || this.controller.state !== connection) return;
       this.savedAimLed = null;
       this.aimBusy = false;
@@ -380,6 +403,7 @@ export class Runtime {
       return;
     }
     this.aimBusy = false;
+    this.driveFrame = null;
     this.update({ aiming: true, aimHeadingDeg: this.controller.headingDeg });
   }
 
@@ -390,6 +414,7 @@ export class Runtime {
     this.log({ k: 'cmd', kind: 'rotate', heading, source: 'joystick' });
     this.controller.aimHeading(heading);
     this.update({ aimHeadingDeg: heading });
+    this.publishHeading();
   }
 
   confirmAim(): Promise<void> {
@@ -405,11 +430,12 @@ export class Runtime {
     const connection = this.controller.state;
     this.aimBusy = true;
     this.log({ k: 'intent', kind: confirm ? 'confirmAim' : 'cancelAim' });
-    const result = await this.controller.endAim(confirm, this.savedAimLed);
+    const result = await this.controller.endAim(confirm, this.savedAimLed, this.tailBrightness());
     if (this.disposed || this.controller.state !== connection) return;
     this.aimBusy = false;
     this.savedAimLed = null;
     this.update({ aiming: false, aimHeadingDeg: 0 });
+    this.publishHeading();
     if (!result.ok) this.report(result.error);
   }
 
@@ -440,6 +466,39 @@ export class Runtime {
     this.log({ k: 'intent', kind: 'setMaxSpeed', maxSpeed });
     this.update({ maxSpeed });
     if (maxSpeed === 0) void this.emergencyStop();
+  }
+
+  /** A drag already under way keeps the meaning it started with. */
+  setSteering(steering: Steering): void {
+    this.log({ k: 'intent', kind: 'setSteering', steering });
+    this.update({ steering });
+    this.publishHeading();
+  }
+
+  /** BB-8's blue back light, which shows which end is which while driving. */
+  setTailLight(on: boolean): void {
+    this.log({ k: 'intent', kind: 'setTailLight', on });
+    this.update({ tailLight: on });
+    this.applyTailLight();
+  }
+
+  private tailBrightness(): number {
+    return this.snapshot.tailLight ? TAIL_LIGHT : 0;
+  }
+
+  private applyTailLight(): void {
+    if (this.disposed || this.aimBusy || this.snapshot.aiming || this.snapshot.connection.kind !== 'ready') return;
+    void this.controller.setBackLed(this.tailBrightness()).then(result => {
+      if (!result.ok && result.error.kind !== 'not-ready') this.report(result.error);
+    });
+  }
+
+  private frameDeg(): number {
+    return this.driveFrame ?? (this.snapshot.steering === 'room' ? 0 : this.controller.headingDeg);
+  }
+
+  private publishHeading(): void {
+    this.update({ headingDeg: this.controller.headingDeg, frameDeg: this.frameDeg() });
   }
 
   clearError(): void {
@@ -503,10 +562,12 @@ export class Runtime {
       this.liveMap.setCommandedSpeed(speed, nowMs);
       this.log({ k: 'cmd', kind: 'roll', speed, heading: command.headingDeg, source: 'brain' }, nowMs);
       this.controller.roll(speed, command.headingDeg);
+      this.publishHeading();
     } else if (command.kind === 'rotate') {
       this.liveMap.setCommandedSpeed(0);
       this.log({ k: 'cmd', kind: 'rotate', heading: command.headingDeg, source: 'brain' }, nowMs);
       this.controller.rotateInPlace(command.headingDeg);
+      this.publishHeading();
     }
   };
 

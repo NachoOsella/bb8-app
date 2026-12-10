@@ -430,16 +430,14 @@ export class Bb8Controller {
     queue.roll(0, this.lastHeading);
   }
 
-  async endAim(confirm: boolean, restoreLed?: Rgb | null, restoreBackLed = 0): Promise<Outcome<void>> {
+  /** Leaves heading 0 alone: redefining it here would turn the map under the robot (doc 06). */
+  async endAim(restoreLed?: Rgb | null, restoreBackLed = 0): Promise<Outcome<void>> {
     const queue = this.readyQueue();
     if (!queue) return this.notReady();
     const stopped = await this.stop();
-    const aim = stopped.ok && confirm ? await this.sendSetting(queue, seq => buildSetHeading(seq, 0)) : stopped;
-    if (confirm && aim.ok && this.readyQueue() === queue) this.lastHeading = 0;
-
     const back = await this.sendSetting(queue, seq => buildSetBackLed(seq, restoreBackLed));
     const main = restoreLed ? await this.sendSetting(queue, seq => buildSetMainLed(seq, restoreLed)) : ok(undefined);
-    return !aim.ok ? aim : !back.ok ? back : main;
+    return !stopped.ok ? stopped : !back.ok ? back : main;
   }
 
   private async sendSetting(

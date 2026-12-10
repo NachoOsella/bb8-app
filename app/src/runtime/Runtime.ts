@@ -46,7 +46,7 @@ const NO_MAP: Readonly<LiveMapState> = {
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
 };
 
-/** What pushing the joystick straight up means: BB-8's own front, or heading 0 as set by aiming. */
+/** What pushing the joystick straight up means: BB-8's own front, or away from the driver, as set by aiming. */
 export type Steering = 'robot' | 'room';
 
 export type RuntimeSnapshot = Readonly<{
@@ -63,7 +63,7 @@ export type RuntimeSnapshot = Readonly<{
   headingDeg: number;
   /** The heading the top of the joystick stands for. Holds still while a finger drives. */
   frameDeg: number;
-  /** Heading 0 was set by aiming on this connection, so 'room' steering means something. */
+  /** Aiming, on this connection, showed which way is away from the driver. */
   aligned: boolean;
   tailLight: boolean;
   aiming: boolean;
@@ -99,6 +99,7 @@ export class Runtime {
   private aimBusy = false;
   private savedAimLed: Rgb | null = null;
   private driveFrame: number | null = null;
+  private roomFrame = 0;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -158,6 +159,7 @@ export class Runtime {
         this.applyTailLight();
       } else {
         this.driveFrame = null;
+        this.roomFrame = 0;
         this.aimBusy = false;
         this.savedAimLed = null;
         this.cancelPatrol('disconnect');
@@ -399,7 +401,7 @@ export class Runtime {
     if (this.disposed || this.controller.state !== connection) return;
     if (!result.ok) {
       // Setup may have switched the main LED off before the back LED command failed.
-      await this.controller.endAim(false, this.savedAimLed, this.tailBrightness());
+      await this.controller.endAim(this.savedAimLed, this.tailBrightness());
       if (this.disposed || this.controller.state !== connection) return;
       this.savedAimLed = null;
       this.aimBusy = false;
@@ -434,14 +436,15 @@ export class Runtime {
     const connection = this.controller.state;
     this.aimBusy = true;
     this.log({ k: 'intent', kind: confirm ? 'confirmAim' : 'cancelAim' });
-    const result = await this.controller.endAim(confirm, this.savedAimLed, this.tailBrightness());
+    const result = await this.controller.endAim(this.savedAimLed, this.tailBrightness());
     if (this.disposed || this.controller.state !== connection) return;
     this.aimBusy = false;
     this.savedAimLed = null;
+    if (confirm) this.roomFrame = this.controller.headingDeg;
     this.update({
       aiming: false, aimHeadingDeg: 0,
       // Whoever aims wants to drive from where they stand.
-      ...(confirm && result.ok && { aligned: true, steering: 'room' as const }),
+      ...(confirm && { aligned: true, steering: 'room' as const }),
     });
     this.publishHeading();
     if (!result.ok) this.report(result.error);
@@ -502,7 +505,7 @@ export class Runtime {
   }
 
   private frameDeg(): number {
-    return this.driveFrame ?? (this.snapshot.steering === 'room' ? 0 : this.controller.headingDeg);
+    return this.driveFrame ?? (this.snapshot.steering === 'room' ? this.roomFrame : this.controller.headingDeg);
   }
 
   private publishHeading(): void {

@@ -38,7 +38,7 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
             {scanning ? 'Scanning nearby…' : status.label}
           </Body>
           <View style={styles.links}>
-            <HeaderLink label="Sessions" onPress={() => onOpen('sessions')} />
+            <HeaderLink label="Stats" onPress={() => onOpen('sessions')} />
             <HeaderLink label="Diagnostics" onPress={() => onOpen('diagnostics')} />
           </View>
         </>

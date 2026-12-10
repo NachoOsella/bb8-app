@@ -1,25 +1,23 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { colors, EDGE, fonts } from '../theme';
-import { Hex } from './Hex';
+import { colors, EDGE, fonts, space, touchTarget } from '../theme';
 import { Label } from './Type';
 
-// Doc 06. The runtime starts at Slow.
 const SPEEDS = [
   { name: 'Slow', value: 50 },
   { name: 'Med', value: 85 },
   { name: 'Fast', value: 140 },
 ] as const;
 
-type Props = { value: number; compact: boolean; onChange: (speed: number) => void };
+type Props = { value: number; compact?: boolean; onChange: (speed: number) => void };
 
-export function SpeedSwitch({ value, compact, onChange }: Props) {
-  const size = compact ? 46 : 52;
-
+/** Compact three-stop speed selector. */
+export function SpeedSwitch({ value, onChange }: Props) {
   return (
-    <View style={styles.row}>
-      <Text maxFontSizeMultiplier={1.2} style={styles.title}>Max speed</Text>
-      <View accessibilityRole="radiogroup" style={styles.switch}>
-        <View pointerEvents="none" style={[styles.line, { top: size / 2 - 1 }]} />
+    <View style={styles.block}>
+      <View style={styles.header}>
+        <Label>Speed</Label>
+      </View>
+      <View accessibilityRole="radiogroup" accessibilityLabel="Max speed" style={styles.track}>
         {SPEEDS.map(speed => {
           const selected = speed.value === value;
           return (
@@ -29,20 +27,14 @@ export function SpeedSwitch({ value, compact, onChange }: Props) {
               accessibilityLabel={`${speed.name}, speed ${speed.value}`}
               accessibilityState={{ checked: selected }}
               onPress={() => onChange(speed.value)}
-              style={styles.detent}
+              style={({ pressed }) => [
+                styles.segment,
+                selected && styles.selected,
+                !selected && pressed && styles.pressed,
+              ]}
             >
-              {({ pressed }) => (
-                <>
-                  <Hex
-                    size={size}
-                    fill={selected ? colors.cream : pressed ? colors.pressed : colors.space}
-                    stroke={selected ? colors.cream : colors.line}
-                  >
-                    <Text maxFontSizeMultiplier={1} style={[styles.value, selected && styles.valueSelected]}>{speed.value}</Text>
-                  </Hex>
-                  <Label color={selected ? colors.cream : colors.muted}>{speed.name}</Label>
-                </>
-              )}
+              <Text maxFontSizeMultiplier={1.1} style={[styles.name, selected && styles.selectedText]}>{speed.name}</Text>
+              <Text maxFontSizeMultiplier={1} style={[styles.value, selected && styles.selectedValue]}>{speed.value}</Text>
             </Pressable>
           );
         })}
@@ -52,11 +44,29 @@ export function SpeedSwitch({ value, compact, onChange }: Props) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: EDGE },
-  title: { flexShrink: 1, color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
-  switch: { flexDirection: 'row' },
-  line: { position: 'absolute', left: 34, right: 34, height: 2, backgroundColor: colors.line },
-  detent: { minWidth: 72, alignItems: 'center', gap: 3 },
-  value: { color: colors.text, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, fontVariant: ['tabular-nums'] },
-  valueSelected: { color: colors.inkOnCream },
+  block: { gap: 6, paddingHorizontal: EDGE },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  track: {
+    flexDirection: 'row',
+    backgroundColor: colors.panel,
+    borderWidth: 1,
+    borderColor: colors.lineDim,
+    padding: 3,
+    gap: 4,
+  },
+  segment: {
+    flex: 1,
+    minHeight: touchTarget - 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.xs,
+    paddingHorizontal: space.sm,
+  },
+  selected: { backgroundColor: colors.cream },
+  pressed: { backgroundColor: colors.pressed },
+  name: { color: colors.text, fontFamily: fonts.medium, fontSize: 14, lineHeight: 18 },
+  value: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  selectedText: { color: colors.inkOnCream, fontFamily: fonts.bold },
+  selectedValue: { color: colors.inkOnCream, opacity: 0.78 },
 });

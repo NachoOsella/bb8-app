@@ -22,14 +22,16 @@ export function AppShell() {
   const busy = useRuntimeSnapshot(snapshot => snapshot.mode !== 'manual' || snapshot.recording);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const close = useCallback(() => setSheet(null), []);
-  if (sheet === 'map' && !ready) setSheet(null); // the map ends with the connection
+  if ((sheet === 'map' || sheet === 'setup') && !ready) setSheet(null); // robot-only sheets end with the connection
 
   return (
     <View style={styles.shell}>
       {(busy || sheet === 'map') && <KeepAwake />}
       {ready ? <DriveScreen sheet={sheet} onOpen={setSheet} onClose={close} />
         : sheet ? (
-          <Faceplate header={<SheetHeader sheet={sheet} onClose={close} />}><SheetBody sheet={sheet} /></Faceplate>
+          <Faceplate header={<SheetHeader sheet={sheet} onClose={close} />}>
+            <SheetBody sheet={sheet} onOpen={setSheet} onClose={close} />
+          </Faceplate>
         ) : <ConnectScreen onOpen={setSheet} />}
     </View>
   );

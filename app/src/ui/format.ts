@@ -32,7 +32,7 @@ const POWER_STATUS: Record<number, Status> = {
   4: { label: 'Critical', color: colors.danger },
 };
 
-export function powerStatus(power: PowerState): Status {
+export function powerStatus(power: Pick<PowerState, 'state'>): Status {
   return POWER_STATUS[power.state] ?? { label: 'Unknown', color: colors.muted };
 }
 
@@ -89,6 +89,10 @@ export function duration(ms: number): string {
   return minutes < 60
     ? `${minutes}:${pad(seconds % 60)}`
     : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(seconds % 60)}`;
+}
+
+export function distance(meters: number): string {
+  return meters >= 1000 ? `${(meters / 1000).toFixed(2)} km` : `${meters.toFixed(meters >= 100 ? 0 : 1)} m`;
 }
 
 export const fileSize = (bytes: number) =>

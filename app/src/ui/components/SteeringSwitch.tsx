@@ -1,25 +1,41 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Steering } from '../../runtime';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, fonts, touchTarget } from '../theme';
-import { Label } from './Type';
+import { colors, fonts, space, touchTarget } from '../theme';
+import { Body, Label } from './Type';
 
 /** What pushing the stick up means. */
 export function SteeringSwitch() {
   const runtime = useRuntime();
   const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
+  const aligned = useRuntimeSnapshot(snapshot => snapshot.aligned);
 
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Steer from">
-      <Label style={styles.title}>Steer from</Label>
-      <Option
-        label="Me" hint="Pushing up always drives it the same way: away from you, once aimed" value="room" current={steering}
-        onPress={() => runtime.setSteering('room')}
-      />
-      <Option
-        label="BB-8" hint="Pushing up drives it the way it faces" value="robot" current={steering}
-        onPress={() => runtime.setSteering('robot')}
-      />
+    <View accessibilityRole="radiogroup" accessibilityLabel="Steer from" style={styles.group}>
+      <Label>Steer from</Label>
+      <View style={styles.track}>
+        <Option
+          label="Me"
+          hint="Pushing up drives BB-8 away from you once aimed"
+          value="room"
+          current={steering}
+          onPress={() => runtime.setSteering('room')}
+        />
+        <Option
+          label="BB-8"
+          hint="Pushing up drives BB-8 the way it currently faces"
+          value="robot"
+          current={steering}
+          onPress={() => runtime.setSteering('robot')}
+        />
+      </View>
+      <Body>
+        {steering === 'room'
+          ? aligned
+            ? 'Up always drives BB-8 away from you.'
+            : 'Aim BB-8 so up drives it away from you.'
+          : 'Up drives BB-8 the way it last faced.'}
+      </Body>
     </View>
   );
 }
@@ -35,21 +51,36 @@ function Option({ label, hint, value, current, onPress }: OptionProps) {
       accessibilityHint={hint}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={({ pressed }) => [styles.option, pressed && styles.pressed]}
+      style={({ pressed }) => [
+        styles.option,
+        selected && styles.selected,
+        !selected && pressed && styles.pressed,
+      ]}
     >
-      <View style={[styles.node, selected && styles.nodeSelected]} />
       <Text maxFontSizeMultiplier={1.1} style={[styles.label, selected && styles.labelSelected]}>{label}</Text>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  title: { marginBottom: -4 },
-  // Two 48 dp targets in 80 dp: they overlap only where nothing is drawn.
-  option: { minHeight: touchTarget, marginBottom: -12, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  pressed: { opacity: 0.6 },
-  node: { width: 11, height: 11, borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.space },
-  nodeSelected: { borderColor: colors.cream, backgroundColor: colors.cream },
-  label: { color: colors.muted, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
-  labelSelected: { color: colors.white },
+  group: { gap: space.sm },
+  track: {
+    flexDirection: 'row',
+    backgroundColor: colors.panel,
+    borderWidth: 1,
+    borderColor: colors.lineDim,
+    padding: 3,
+    gap: 4,
+  },
+  option: {
+    flex: 1,
+    minHeight: touchTarget - 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+  },
+  selected: { backgroundColor: colors.cream },
+  pressed: { backgroundColor: colors.pressed },
+  label: { color: colors.text, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 },
+  labelSelected: { color: colors.inkOnCream, fontFamily: fonts.bold },
 });

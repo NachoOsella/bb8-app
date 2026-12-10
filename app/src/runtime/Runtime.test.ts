@@ -126,3 +126,52 @@ test('an unexpected drop reconnects on its own and keeps the map, but autonomy w
     await disposing;
   }
 });
+
+test('after Aim, turning the phone turns what up means; turning following off keeps it there', async () => {
+  const clock = new FakeClock();
+  const transport = new SimTransport(new Simulator({
+    name: 'empty', bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 1));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock });
+  const lastRollHeading = () => {
+    const { data } = transport.commands.filter(command => command.did === DID_SPHERO && command.cid === CID_ROLL).at(-1)!;
+    return (data[1]! << 8) | data[2]!;
+  };
+  const pushUp = async () => {
+    runtime.setJoystick(0, 1);
+    await clock.advance(120);
+    const heading = lastRollHeading();
+    const releasing = runtime.releaseJoystick();
+    await clock.advance(120);
+    await releasing;
+    return heading;
+  };
+
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1400);
+    await connecting;
+    const aiming = runtime.beginAim();
+    await clock.advance(300);
+    await aiming;
+    runtime.setPhoneHeading(10);
+    const confirming = runtime.confirmAim();
+    await clock.advance(300);
+    await confirming;
+    const aimed = runtime.getSnapshot().frameDeg;
+
+    runtime.setPhoneHeading(100);
+    expect(await pushUp()).toBe((aimed + 90) % 360);
+    runtime.setPhoneHeading(350);
+    expect(await pushUp()).toBe((aimed + 340) % 360);
+
+    runtime.setFollowPhone(false);
+    runtime.setPhoneHeading(200);
+    expect(await pushUp()).toBe((aimed + 340) % 360);
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});

@@ -32,7 +32,7 @@ export function SteeringSwitch() {
       <Body>
         {steering === 'room'
           ? aligned
-            ? 'Up always drives BB-8 away from you.'
+            ? 'Up drives BB-8 away from you.'
             : 'Aim BB-8 so up drives it away from you.'
           : 'Up drives BB-8 the way it last faced.'}
       </Body>

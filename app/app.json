@@ -9,7 +9,10 @@
       "android"
     ],
     "android": {
-      "package": "app.bb8.robot"
+      "package": "app.bb8.robot",
+      "blockedPermissions": [
+        "android.permission.ACTIVITY_RECOGNITION"
+      ]
     },
     "plugins": [
       "./plugins/withLegacyBleLocation.cjs",

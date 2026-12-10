@@ -122,7 +122,7 @@ The queue lives in the **controller** (`CommandQueue`, doc 06), not the transpor
 |---|---|
 | App goes to background | Stop movement (`roll` STOP), stop streaming, disconnect. Close the recorded session. |
 | App comes to foreground | Do not reconnect automatically: show "Reconnect" (avoids surprise connections). This can change in settings. |
-| Unexpected disconnection | Stop the brain, mark the session, offer reconnect. On reconnect, do **not** assume the previous pose: restart SLAM or relocalize (doc 07). |
+| Unexpected disconnection | Stop the brain and close the recorded session. Keep the map and retry the same robot after 1, 3 and 8 s, then offer reconnect (ADR-024). On reconnect, do **not** assume the previous pose: the map stays paused and autonomy blocked until **I'm at home** (doc 07). |
 | Bluetooth turned off | State `disconnected: bluetooth-off`, show a UI message. |
 
 A stuck connection leaves the BB-8 "busy": it will not accept another connection until it sleeps or resets. Therefore, always disconnect explicitly. Since Android may kill the app without disconnecting, set the inactivity timeout to **60 s** (ADR-016): in the worst case, the robot releases itself within one minute.

@@ -25,6 +25,10 @@ Nothing to remove in the app: the queue already spaces writes from write start (
 
 Independent subagent review (protocol/ changed): no blockers, packet bytes checked by hand. Applied: doc 04 notes that `FF` may mean the firmware maximum rather than 255 × 0.784°/s (not in our sources); `DRIVE_ROTATION_RATE` moved to the controller; the faster turn rate also affects Aim and Patrol, now in doc 06 and the manual test; `app.json` blocks the `ACTIVITY_RECOGNITION` permission that `expo-sensors` adds; leaving Steer from Me settles the room frame in the runtime instead of relying on the UI hook; the unused curve exponent is gone. Left as is: a quick re-touch while BB-8 still coasts boosts again, and the toggle shows On on a phone without the sensor.
 
+## Default steering
+
+The user asked to match Sphero's own joystick mode as the default. Sphero's material (Sphero Play help, Sphero Mini play cards, classroom guides) describes aiming once so the blue light points at you, then driving in that fixed frame and re-aiming when needed; no Sphero app was found that follows the phone. So **Follow my phone** is off by default and stays as an optional second mode.
+
 ## Not verified
 
 - Everything on the robot and phone: the feel of the boost, whether `FF` turn rate wobbles BB-8, the sign of the phone heading, compass steadiness near BB-8 and with the phone upright.

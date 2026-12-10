@@ -234,16 +234,17 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 - **Consequences:** A brief drop costs the user one tap on **I'm at home**, not the map. If BB-8 is not put back at home before that tap, the kept map and the new odometry disagree; **Reset map** recovers. Needs a [phone test](manual-tests/reconnect.md).
 - **Affected docs:** 05, `docs/manual-tests/reconnect.md`.
 
-## ADR-025 — After Aim, Steer from Me follows the phone's compass
+## ADR-025 — Optional mode: after Aim, Steer from Me follows the phone's compass
 
 - **Status:** Proposed (2026-12-10). Amends ADR-023.
 - **Context:** Under ADR-023, up means away from the driver only while the driver keeps facing the way they faced at Aim. The user asked for driving that is "much more intuitive with respect to the phone": turning around, or walking to the other side of BB-8, flipped the controls until they aimed again.
 - **Decision:**
   - Add `expo-sensors` and read `DeviceMotion` rotation in the UI layer (`usePhoneHeading`), only while Drive is mounted, steering is `'room'` and **Follow my phone** is on. The runtime gets plain degrees through `setPhoneHeading()` and stays free of native modules.
   - Confirming Aim stores the phone's heading. While following, the `'room'` frame is the aimed frame plus the phone's turn since then. Only that change counts.
-  - **Follow my phone** is on by default and sits under Steer from in Setup. Turning it off, or the sensor stopping, keeps the frame where it points then.
+  - **Follow my phone** is **off by default** and sits under Steer from in Setup. The default stays Sphero's own: in Sphero Play, Sphero Edu and the original BB-8 app you aim once (blue light pointing at you), and up then means away from where you stood, fixed in the room, until you aim again. No Sphero app was found to follow the phone. Turning following on anchors it to where the phone faces at that moment; turning it off, or the sensor stopping, keeps the frame where it points then.
   - A drag keeps the frame it started with, as before.
 - **Rejected alternatives:**
+  - *Make following the default:* the user asked for Sphero's behaviour as the default and the phone mode as a second option.
   - *Use the phone's absolute compass heading and BB-8's own:* BB-8 has no compass, so the two cannot be compared without Aim anyway.
   - *Use the gyroscope alone:* no magnetometer noise near BB-8's motors, but it drifts faster than the fused rotation vector.
   - *Let the frame turn during a drag:* every turn of the wrist would swerve BB-8 mid-drive.

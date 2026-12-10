@@ -55,7 +55,7 @@ export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: (
           >
             <View style={styles.toggleText}>
               <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Follow my phone</Text>
-              <Body>When you turn, up turns with you.</Body>
+              <Body>Extra mode: when you turn, up turns with you. Off is the Sphero way.</Body>
             </View>
             <View style={[styles.pill, followPhone && styles.pillOn]}>
               <Label color={followPhone ? colors.inkOnCream : colors.muted}>{followPhone ? 'On' : 'Off'}</Label>

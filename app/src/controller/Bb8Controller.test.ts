@@ -59,7 +59,7 @@ async function readyController(drop: (did: number, cid: number) => boolean = () 
   });
   const controller = new Bb8Controller(transport, clock);
   const connected = controller.connect('BB-test');
-  await clock.advance(900);
+  await clock.advance(1300);
   expect(await connected).toEqual({ ok: true, value: undefined });
   transport.commands.length = 0;
   return { controller, transport, clock };
@@ -153,4 +153,28 @@ test('didSleep disconnects remotely and drops queued commands and roll keepalive
   expect(controller.state).toEqual({ kind: 'disconnected', reason: 'remote' });
   expect(await power).toEqual({ ok: false, error: { kind: 'not-ready', state: 'disconnected' } });
   expect(transport.commands.map(command => command.cid)).toEqual([CID_ROLL]);
+});
+
+test('a GATT write that never settles drops the link instead of holding STOP behind it', async () => {
+  let stall = false;
+  const clock = new FakeClock();
+  const transport = new FakeTransport({ schedule: clock.setTimeout, stallWrite: () => stall });
+  const controller = new Bb8Controller(transport, clock);
+  const connected = controller.connect('BB-test');
+  await clock.advance(1300);
+  expect((await connected).ok).toBe(true);
+  // Startup arms the robot's own safety: stop on disconnect, motion timeouts enabled, 1500 ms timeout.
+  const sphero = transport.commands.filter(command => command.did === DID_SPHERO).map(command => command.cid);
+  expect(sphero.slice(0, 4)).toEqual([0x37, 0x36, 0x35, 0x34]);
+  expect(transport.commands.find(command => command.cid === 0x34)?.data).toEqual(Uint8Array.of(0x05, 0xdc));
+
+  stall = true;
+  controller.roll(60, 0);
+  const stopped = controller.stop();
+  await clock.advance(999);
+  expect(controller.state.kind).toBe('ready');
+  await clock.advance(1);
+  // With the link gone, the robot's stop-on-disconnect and motion timeout stop it (doc 06).
+  expect(controller.state).toEqual({ kind: 'disconnected', reason: 'timeout' });
+  expect((await stopped).ok).toBe(false);
 });

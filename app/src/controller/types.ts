@@ -31,6 +31,9 @@ export type DiagnosticEvent = { receivedAtMs: number } & (
   | { kind: 'unexpected-response'; seq: number }
   | { kind: 'invalid-async'; id: number; cause: ProtocolError }
   | { kind: 'command-error'; error: ControllerError }
+  // The robot refused or did not answer a motion-safety step; it may keep rolling if the app dies.
+  | { kind: 'motion-safety'; step: 'stopOnDisconnect' | 'getPersistentOptions' | 'enableMotionTimeout' | 'setMotionTimeout';
+      error: ControllerError }
 );
 
 export type TimerHandle = number | ReturnType<typeof setTimeout>;

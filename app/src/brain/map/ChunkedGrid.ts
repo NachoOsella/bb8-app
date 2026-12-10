@@ -62,6 +62,14 @@ export class ChunkedGrid {
     chunk.revision++;
   }
 
+  canIncrementFrom(lastRevisions: ReadonlyMap<ChunkKey, number>): boolean {
+    for (const [key, revision] of lastRevisions) {
+      const chunk = this.chunks.get(key);
+      if (!chunk || revision > chunk.revision) return false;
+    }
+    return true;
+  }
+
   exportSnapshot(lastRevisions?: ReadonlyMap<ChunkKey, number>, fullRefresh = !lastRevisions): MapSnapshot {
     const chunks: ChunkSnapshot[] = [];
     for (const [key, { revision, data }] of this.chunks) {

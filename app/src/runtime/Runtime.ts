@@ -280,7 +280,7 @@ export class Runtime {
     });
     this.controller.onPacketTrace(trace => {
       this.telemetry.addPacket(trace);
-      this.log({ k: trace.dir, hex: trace.hex, rttMs: trace.rttMs }, trace.atMs);
+      if (this.recording.name) this.log({ k: trace.dir, hex: trace.hex, rttMs: trace.rttMs }, trace.atMs);
       this.scheduleTelemetry();
     });
     this.controller.onSample(({ sample, receivedAtMs }) => {

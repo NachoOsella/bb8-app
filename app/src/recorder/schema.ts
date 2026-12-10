@@ -1,0 +1,55 @@
+export type SessionHeader = {
+  t: 0;
+  k: 'header';
+  format: 'bb8-session';
+  version: 1;
+  app: { version: string; commit: string | null };
+  device: { name: string | null; firmware: { bytes: readonly number[] } | null;
+    batteryStart: { state: number; voltageRaw: number } | null };
+  phone: { model: string | null; android: string | null };
+  room: { id: string; startedAtHome: boolean } | null;
+  config: {
+    streaming: { N: number; M: number; mask: string; mask2: string; pcnt: number };
+    collision: { meth: number; xt: number; xspd: number; yt: number; yspd: number; dead: number };
+    brainParams: Record<string, unknown>;
+  };
+  ml: {
+    mapCompleter: { modelId: string | null; modelVersion: string | null; weightsSha256: string | null };
+    exploration: { policy: string; modelId: string | null; modelVersion: string | null; weightsSha256: string | null };
+  };
+  seed: number;
+  label?: string;
+  startedAtMs?: number;
+};
+
+export type SessionStopReason = 'user' | 'disconnect' | 'error';
+
+export type SessionEvent =
+  | { k: 'rx' | 'tx'; hex: string; rttMs?: number }
+  | { k: 'sample'; x: number | null; y: number | null; vx: number | null; vy: number | null;
+    yaw: number | null; ax: number | null; ay: number | null; az: number | null }
+  | { k: 'collision'; ax: number; ay: number; az: number; axis: number; magX: number; magY: number;
+    speed: number; robotTs: number }
+  | { k: 'cmd'; kind: 'roll' | 'rotate' | 'stop'; speed?: number; heading?: number;
+    source: 'joystick' | 'brain' | 'animation' }
+  | { k: 'intent'; kind: string; [field: string]: unknown }
+  | { k: 'brain'; pose: { x: number; y: number; theta: number }; spread: number; mode: string; events: readonly unknown[] }
+  | { k: 'power'; state: number; voltage: number | null }
+  | { k: 'diag'; what: string; detail: unknown }
+  | { k: 'mark'; label: string }
+  | { k: 'reanchor'; source: 'button' | 'returnHome' }
+  | { k: 'behavior'; name: string }
+  | { k: 'ml'; modelId: string; modelVersion: string; weightsSha256: string; featureVersion: string;
+    actionSetVersion: string; policy: string; action: string };
+
+export type SessionFooter = { k: 'footer'; reason: SessionStopReason; eventCount?: number };
+export type SessionLine = SessionHeader | ((SessionEvent | SessionFooter) & { t: number });
+
+export type SessionSummary = {
+  name: string;
+  label: string | null;
+  startedAtMs: number | null;
+  durationMs: number | null;
+  eventCount: number | null;
+  bytes: number;
+};

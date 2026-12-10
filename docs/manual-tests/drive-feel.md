@@ -20,18 +20,20 @@
 | 4 | While driving straight on Med, swing the finger 90° and then 180° in one drag. | BB-8 turns toward the new direction quickly. Note any wobble, fall, or loss of balance on the 180°. | [ ] |
 | 4b | Tap **Aim** and drag slowly around the dial, then quickly. | BB-8 turns in place with the finger without overshooting or twitching past where the finger stops. | [ ] |
 | 4c | Start **Patrol** for 30 s, then Stop. | Turns look controlled; no wobble or fall. | [ ] |
-| 5 | Aim BB-8 (**Aim**, turn it until the blue light points at you, **Set forward**). Push up. | It goes away from you. | [ ] |
+| 5 | Aim BB-8 (**Aim**, turn it until the blue light points at you, **Set forward**). Push up. Then turn your body 90° and push up again. | It goes away from where you stood at Aim both times: with **Follow my phone** off (the default, as in Sphero's apps), up is fixed in the room. | [ ] |
+| 5b | Face the way you aimed, open **Setup**, turn **Follow my phone** on, close Setup, push up. | It goes away from you. | [ ] |
 | 6 | Turn your whole body 90° to the right, holding the phone in front of you as you drive. Wait 1 s, then push up. Repeat facing the opposite way from step 5. | Each time it goes away from you, the way you now face, without aiming again. The dial's frame turns as you turn. | [ ] |
 | 7 | Hold a drag and turn your body while dragging. | BB-8 keeps the direction it had when the drag started; the next drag uses your new facing. | [ ] |
 | 8 | Hold the phone close to upright (screen facing you, like a photo) and repeat step 6. | Note whether up still matches where you face, or wanders. | [ ] |
 | 9 | Drive for 3 minutes, facing one way, then push up. | Still away from you. Note how far off it is, if at all. **Re-aim** fixes it. | [ ] |
-| 10 | Open **Setup**, turn **Follow my phone** off, close Setup, turn 90° and push up. | Up stays where it pointed when you turned the option off (ADR-023 behaviour). | [ ] |
+| 10 | Open **Setup**, turn **Follow my phone** off, close Setup, turn 90° and push up. | Up stays where it pointed when you turned the option off (the default, fixed behaviour). | [ ] |
 
 ## Record
 
 - Step 2: did it start promptly? Any surge or jolt?
 - Steps 4, 4b, 4c: wobble, fall, or overshoot on sharp turns, in Aim, or in Patrol? (If yes, lower `DRIVE_ROTATION_RATE`.)
 - Step 6: which way did it go each time?
+- Which feels more natural, fixed (step 5) or following (step 6)?
 - Step 8: upright phone, steady or wandering?
 - Step 9: drift after 3 minutes (degrees, roughly):
 - Diagnostics reply latency, old build / this build:

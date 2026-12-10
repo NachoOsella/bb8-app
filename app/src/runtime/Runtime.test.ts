@@ -152,6 +152,8 @@ test('after Aim, turning the phone turns what up means; turning following off ke
     const connecting = runtime.connect('bb8-sim');
     await clock.advance(1400);
     await connecting;
+    expect(runtime.getSnapshot().followPhone).toBe(false); // Sphero's own apps: aim once, fixed room frame.
+    runtime.setFollowPhone(true);
     const aiming = runtime.beginAim();
     await clock.advance(300);
     await aiming;

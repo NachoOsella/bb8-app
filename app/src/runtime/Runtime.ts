@@ -165,7 +165,7 @@ export class Runtime {
     frameDeg: 0,
     aligned: false,
     tailLight: true,
-    followPhone: true,
+    followPhone: false,
     aiming: false,
     aimHeadingDeg: 0,
     lastError: null,

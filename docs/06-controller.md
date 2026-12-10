@@ -116,7 +116,9 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 
 - The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = dx / radius`, `y = −dy / radius`, where `(dx, dy)` is how far the finger has moved **from where it landed**. Landing sends `(0, 0)`, which takes over from Patrol or autonomy but moves nothing: in a real session the thumb landed 32–48% off-center, with the eyes on BB-8, and BB-8 lurched the wrong way. Only touches that land inside the circle count, so a near miss on STOP never drives. Angle: `heading = norm360(atan2(x, y) in degrees + frameDeg)` (up = the frame, right = 90° from it, same as the robot).
 - **Heartbeat:** gestures emit events only when the finger moves. While the finger remains down, the component re-emits the latest position every 150–200 ms; otherwise the dead man would stop the robot while the finger is still.
-- Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 34)` to `maxSpeed` with a 1.35 exponent on the normalized radius. The floor helps overcome static friction without exceeding the selected speed cap.
+- Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 24)` to `maxSpeed` with a 1.7 exponent on the normalized radius, so small pushes creep: on Slow, half a push gives 31. The floor helps overcome static friction without exceeding the selected speed cap; whether 24 always starts BB-8 rolling is unconfirmed (hardware test).
+- **Max speed presets:** Slow 50 (default), Med 85, Fast 140: nominally 0.27, 0.45, and 0.74 m/s. On `BB-533B` (2026-12-10) the earlier Slow of 70 reached 0.78 m/s, which is fast indoors. Max speed also caps Patrol and autonomy, so they run at 50 until it is raised.
+- **Braking:** releasing sends `roll` with speed 0 in STOP mode (doc 04 §4.2). In that session BB-8 still rolled 0.2–0.5 m after STOP from 0.3–0.5 m/s. No documented command is known to brake harder without turning the stabilizer off; comparing it with speed 0 in GO mode is Q25.
 - Send: as soon as heading changes by more than 2° or speed by more than 2. There is no throttle here: the command queue keeps only the latest `roll` and spaces writes by 60 ms, so the last position of the finger always gets through. If unchanged, keepalive resends every 500 ms. On release: immediate, high-priority `stop`.
 - **Dead man:** if no joystick event (including heartbeat) arrives for 500 ms while speed is > 0, the controller sends `stop`.
 
@@ -141,7 +143,7 @@ type ControllerError =
 
 ## Phase 1A runtime
 
-The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 130 (on the robot's 0–255 scale). Use `beginAim()`, `setAimHeading()`, `confirmAim()`, and `cancelAim()` for calibration. The runtime ignores joystick input while aiming but still accepts Stop. Battery is read during startup. Phase 2 notifications update its state without rereading voltage. The LED color is null until the robot acknowledges a color command.
+The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 50 (on the robot's 0–255 scale). Use `beginAim()`, `setAimHeading()`, `confirmAim()`, and `cancelAim()` for calibration. The runtime ignores joystick input while aiming but still accepts Stop. Battery is read during startup. Phase 2 notifications update its state without rereading voltage. The LED color is null until the robot acknowledges a color command.
 
 ## Critical tests (with `FakeTransport` and fake clocks)
 

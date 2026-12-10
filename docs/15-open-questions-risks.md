@@ -24,6 +24,7 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q17 | Does the phone support Vulkan? | doc 09 (Skia package) | Check specs or test | 4 |
 | Q19 | **How long does the battery last?** | overall session design | Slow circular drive test | 0 |
 | Q20 | How severe is yaw drift over sessions lasting several minutes? | doc 07 | Patrol sessions + full turn | 2 |
+| Q25 | Does speed 0 in GO mode stop BB-8 sooner than STOP mode? With STOP it rolled on 0.2–0.5 m (`BB-533B`, 2026-12-10) | doc 04 §4.2, doc 06 | Same push to the same speed, 5 stops with each; measure the distance | 2 |
 | Q21 | Do synthetic map-completion predictions transfer to the developer's home? | doc 18 | Evaluate against manually surveyed rooms not used in training | 9 |
 | Q22 | How realistic are randomized room shapes, furniture, floor slip, and collision errors? | docs 11 and 18 | Compare simulator inputs/outputs with real sessions and room surveys | 9 |
 | Q23 | Can CPU training and pure-TypeScript inference meet the size, workspace, and latency budgets on the actual PC/phone? | docs 12 and 18 | Measure CPU training, exported artifact bytes, workspace, and phone latency; GPU is optional | 9 |

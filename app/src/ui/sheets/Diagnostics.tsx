@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { PacketTrace } from '../../runtime';
 import { Key } from '../components/Key';
 import { Rail } from '../components/Rail';
+import { SpeedTrace, type Trace } from '../components/SpeedTrace';
 import { connectionStatus, measure } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, EDGE, fonts, space } from '../theme';
@@ -20,8 +21,16 @@ export function DiagnosticsSubtitle() {
 }
 
 export function DiagnosticsBody() {
+  const ready = useRuntimeSnapshot(snapshot => snapshot.connection.kind === 'ready');
+  const trace = useRef<Trace>([]);
   return (
     <ScrollView>
+      {ready && (
+        <>
+          <SpeedTrace kept={trace} compact={false} />
+          <View style={styles.rail}><Rail /></View>
+        </>
+      )}
       <Sensors />
       <View style={styles.rail}><Rail /></View>
       <Link />

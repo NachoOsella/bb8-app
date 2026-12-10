@@ -8,15 +8,22 @@ import { space } from '../theme';
 import { DiagnosticsBody, DiagnosticsSubtitle } from './Diagnostics';
 import { MapBody, MapSubtitle } from './Map';
 import { SessionsBody, SessionsSubtitle } from './Sessions';
+import { SetupBody, SetupSubtitle } from './Setup';
 
-export type SheetName = 'sessions' | 'diagnostics' | 'map';
+export type SheetName = 'sessions' | 'setup' | 'diagnostics' | 'map';
 
-type Contents = { title: string; subtitle: ReactNode; body: ReactNode };
+type SheetProps = { onOpen: (sheet: SheetName) => void; onClose: () => void };
+type Contents = { title: string; subtitle: ReactNode; body: (props: SheetProps) => ReactNode };
 
 const SHEETS: Record<SheetName, Contents> = {
-  sessions: { title: 'Sessions', subtitle: <SessionsSubtitle />, body: <SessionsBody /> },
-  diagnostics: { title: 'Diagnostics', subtitle: <DiagnosticsSubtitle />, body: <DiagnosticsBody /> },
-  map: { title: 'Map', subtitle: <MapSubtitle />, body: <MapBody /> },
+  sessions: { title: 'Stats', subtitle: <SessionsSubtitle />, body: () => <SessionsBody /> },
+  setup: {
+    title: 'Setup',
+    subtitle: <SetupSubtitle />,
+    body: ({ onOpen, onClose }) => <SetupBody onOpenDiagnostics={() => onOpen('diagnostics')} onClose={onClose} />,
+  },
+  diagnostics: { title: 'Diagnostics', subtitle: <DiagnosticsSubtitle />, body: () => <DiagnosticsBody /> },
+  map: { title: 'Map', subtitle: <MapSubtitle />, body: () => <MapBody /> },
 };
 
 /** Takes the place of a Faceplate's header. Android's Back closes the sheet too. */
@@ -51,8 +58,8 @@ export function SheetHeader({ sheet, onClose }: { sheet: SheetName; onClose: () 
 }
 
 /** Takes the place of a Faceplate's middle. */
-export function SheetBody({ sheet }: { sheet: SheetName }) {
-  return <View style={styles.body}>{SHEETS[sheet].body}</View>;
+export function SheetBody({ sheet, onOpen, onClose }: { sheet: SheetName } & SheetProps) {
+  return <View style={styles.body}>{SHEETS[sheet].body({ onOpen, onClose })}</View>;
 }
 
 const styles = StyleSheet.create({

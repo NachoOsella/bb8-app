@@ -1,10 +1,8 @@
 import { useCallback, useRef } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import type { Rgb } from '../../runtime';
+import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { AimCue } from '../components/AimCue';
 import { AimDial } from '../components/AimDial';
 import { AimPanel } from '../components/AimPanel';
-import { ColorPicker } from '../components/ColorPicker';
 import { Contact } from '../components/Contact';
 import { DriveKeys } from '../components/DriveKeys';
 import { Faceplate } from '../components/Faceplate';
@@ -12,13 +10,10 @@ import type { DragHandle } from '../components/fingerTracker';
 import { HeaderLink } from '../components/HeaderLink';
 import { HexButton } from '../components/HexButton';
 import { Joystick } from '../components/Joystick';
-import { Rail } from '../components/Rail';
 import { RecordingPanel } from '../components/RecordingPanel';
 import { SpeedSwitch } from '../components/SpeedSwitch';
-import { SpeedTrace, type Trace } from '../components/SpeedTrace';
-import { SteeringSwitch } from '../components/SteeringSwitch';
 import { Label, Reading, Title } from '../components/Type';
-import { powerStatus } from '../format';
+import { measure, MODES, powerStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
 import { COMPACT_HEIGHT, colors, EDGE, fonts, space } from '../theme';
@@ -32,7 +27,6 @@ type Props = { sheet: SheetName | null; onOpen: (sheet: SheetName) => void; onCl
 export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const runtime = useRuntime();
   const maxSpeed = useRuntimeSnapshot(snapshot => snapshot.maxSpeed);
-  const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
   const compact = useWindowDimensions().height < COMPACT_HEIGHT;
   const aiming = useRuntimeSnapshot(snapshot => snapshot.aiming);
   const patrolling = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol');
@@ -40,12 +34,10 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
   const unaimed = useRuntimeSnapshot(({ steering, aligned, mode }) => steering === 'room' && !aligned && mode === 'manual');
   const well = useRef<DragHandle>(null);
-  const trace = useRef<Trace>([]);
 
   const drive = useCallback((x: number, y: number) => runtime.setJoystick(x, y), [runtime]);
   const release = useCallback(() => void runtime.releaseJoystick(), [runtime]);
   const turn = useCallback((degrees: number) => runtime.setAimHeading(degrees), [runtime]);
-  const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
 
   const stop = useCallback(() => {
     void runtime.emergencyStop();
@@ -57,9 +49,9 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   return (
     <Faceplate
       header={sheet ? <SheetHeader sheet={sheet} onClose={onClose} /> : <DriveHeader onOpen={onOpen} />}
-      corner={aiming ? undefined : autonomous
+      corner={!aiming && autonomous
         ? <Label color={colors.cream} numberOfLines={2}>{'Touch dial\nto drive'}</Label>
-        : <SteeringSwitch />}
+        : undefined}
       main={size => (
         aiming
           ? <AimDial ref={well} size={size} onHeading={turn} />
@@ -80,17 +72,14 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
         </Contact>
       )}
     >
-      {sheet ? <SheetBody sheet={sheet} /> : (
-        <ScrollView overScrollMode="never" contentContainerStyle={styles.panels}>
+      {sheet ? <SheetBody sheet={sheet} onOpen={onOpen} onClose={onClose} /> : (
+        <ScrollView overScrollMode="never" contentContainerStyle={[styles.panels, compact && styles.panelsCompact]}>
           {aiming ? <AimPanel compact={compact} /> : (
             <>
+              <DriveReadout />
               {unaimed && <AimCue />}
-              <SpeedTrace kept={trace} compact={compact || unaimed} />
-              <View style={styles.rail}><Rail /></View>
-              <View style={[styles.panel, compact && styles.panelCompact]}>
-                <SpeedSwitch value={maxSpeed} compact={compact} onChange={speed => runtime.setMaxSpeed(speed)} />
-                {recording ? <RecordingPanel /> : <ColorPicker value={ledColor} onChange={setColor} />}
-              </View>
+              {recording && <RecordingPanel />}
+              <SpeedSwitch value={maxSpeed} onChange={speed => runtime.setMaxSpeed(speed)} />
             </>
           )}
         </ScrollView>
@@ -105,6 +94,35 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   );
 }
 
+/** Calm single-row live telemetry: speed, session distance, and current driving mode. */
+function DriveReadout() {
+  const speed = useRuntimeSnapshot(({ latestSample }) =>
+    measure(latestSample && Math.hypot(latestSample.vx ?? 0, latestSample.vy ?? 0) / 1000, 2));
+  const distance = useRuntimeSnapshot(({ liveStats }) => measure(liveStats?.distanceM ?? 0, 1));
+  const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  const autonomous = mode === 'manual' ? null : MODES[mode];
+
+  return (
+    <View style={styles.readout}>
+      <View accessible accessibilityLabel={`Speed ${speed} meters per second`} style={styles.metric}>
+        <Label>Speed</Label>
+        <Reading style={styles.metricValue}>{speed}<Text style={styles.unit}> m/s</Text></Reading>
+      </View>
+      <View accessible accessibilityLabel={`Distance ${distance} meters`} style={styles.metric}>
+        <Label>Distance</Label>
+        <Reading style={styles.metricValue}>{distance}<Text style={styles.unit}> m</Text></Reading>
+      </View>
+      <View style={styles.modeSlot}>
+        <View style={[styles.modePill, autonomous && styles.modePillActive]}>
+          <Label maxFontSizeMultiplier={1} color={autonomous ? colors.inkOnCream : colors.muted}>
+            {autonomous?.tab ?? 'Manual'}
+          </Label>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function DriveHeader({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   const runtime = useRuntime();
   const device = useRuntimeSnapshot(snapshot => snapshot.connectedDevice);
@@ -116,62 +134,49 @@ function DriveHeader({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   return (
     <>
       <View style={styles.robot}>
-        <View style={styles.name}>
-          <Title>{device?.name ?? 'BB-8'}</Title>
-          <TailSwitch />
-        </View>
+        <Title>{device?.name ?? 'BB-8'}</Title>
         {battery && power && (
           <View
             accessible
             accessibilityLabel={`Battery ${power.label}, ${battery.voltage.toFixed(2)} volts`}
             style={styles.battery}
           >
-            <Reading>{battery.voltage.toFixed(2)}<Text style={styles.unit}> V</Text></Reading>
-            <Label color={power.color}>Battery {power.label}</Label>
+            <View style={[styles.batteryDot, { backgroundColor: power.color }]} />
+            <Reading style={styles.voltage}>{battery.voltage.toFixed(2)}<Text style={styles.unit}> V</Text></Reading>
+            <Label color={power.color}>{power.label}</Label>
           </View>
         )}
       </View>
       <View style={styles.links}>
-        <HeaderLink label="Sessions" disabled={aiming} onPress={() => onOpen('sessions')} />
-        <HeaderLink label="Diagnostics" disabled={aiming} onPress={() => onOpen('diagnostics')} />
+        <HeaderLink label="Stats" disabled={aiming} onPress={() => onOpen('sessions')} />
+        <HeaderLink label="Setup" disabled={aiming} onPress={() => onOpen('setup')} />
         <HeaderLink label="Disconnect" accessibilityLabel="Disconnect BB-8" onPress={() => void runtime.disconnect()} />
       </View>
     </>
   );
 }
 
-/** The blue light on BB-8's back, which tells its back from its front. */
-function TailSwitch() {
-  const runtime = useRuntime();
-  const on = useRuntimeSnapshot(snapshot => snapshot.tailLight);
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      accessibilityLabel="Blue tail light"
-      accessibilityState={{ checked: on }}
-      hitSlop={{ top: 14, bottom: 14, right: 12 }}
-      onPress={() => runtime.setTailLight(!on)}
-      style={styles.tail}
-    >
-      <View style={[styles.lamp, on && styles.lampOn]} />
-      <Label>Tail light {on ? 'on' : 'off'}</Label>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  panels: { flexGrow: 1 },
-  rail: { paddingHorizontal: EDGE },
-  panel: { gap: 10, paddingTop: 8, paddingBottom: 10 },
-  panelCompact: { gap: 2, paddingTop: 2, paddingBottom: 4 },
+  panels: { flexGrow: 1, justifyContent: 'center', gap: 18, paddingVertical: 12 },
+  panelsCompact: { gap: 12, paddingVertical: 6 },
+  readout: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: EDGE },
+  metric: { flex: 1 },
+  metricValue: { fontSize: 24, lineHeight: 29 },
+  modeSlot: { alignItems: 'flex-end' },
+  modePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderWidth: 1,
+    borderColor: colors.lineDim,
+    backgroundColor: colors.panel,
+  },
+  modePillActive: { borderColor: colors.cream, backgroundColor: colors.cream },
   keys: { paddingTop: 4, paddingBottom: 6 },
   stop: { color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 24, lineHeight: 30, letterSpacing: 0.5 },
-  robot: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md },
-  name: { flexShrink: 1 },
-  tail: { flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 20 },
-  lamp: { width: 9, height: 9, borderRadius: 5, borderWidth: 1.5, borderColor: colors.faint },
-  lampOn: { borderColor: colors.tail, backgroundColor: colors.tail, boxShadow: '0 0 8px #4DA3FF' },
-  battery: { alignItems: 'flex-end' },
-  unit: { color: colors.muted, fontFamily: fonts.regular, fontSize: 16 },
-  links: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
+  robot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
+  battery: { flexDirection: 'row', alignItems: 'baseline', gap: 7 },
+  batteryDot: { width: 7, height: 7, borderRadius: 4, alignSelf: 'center' },
+  voltage: { fontSize: 18, lineHeight: 22 },
+  unit: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14 },
+  links: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
 });

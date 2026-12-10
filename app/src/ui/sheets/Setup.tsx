@@ -1,0 +1,129 @@
+import { useCallback } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { Rgb } from '../../runtime';
+import { ColorPicker } from '../components/ColorPicker';
+import { Key } from '../components/Key';
+import { Rail } from '../components/Rail';
+import { SteeringSwitch } from '../components/SteeringSwitch';
+import { Body, Label } from '../components/Type';
+import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
+import { colors, EDGE, fonts, space, touchTarget } from '../theme';
+
+export function SetupSubtitle() {
+  const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
+  const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
+  return (
+    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.subtitle}>
+      {steering === 'room' ? 'Steer from Me' : 'Steer from BB-8'} · Tail light {tailLight ? 'on' : 'off'}
+    </Text>
+  );
+}
+
+export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: () => void; onClose: () => void }) {
+  const runtime = useRuntime();
+  const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
+  const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
+  const aligned = useRuntimeSnapshot(snapshot => snapshot.aligned);
+  const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
+
+  const startAim = () => {
+    onClose();
+    void runtime.beginAim();
+  };
+
+  return (
+    <ScrollView overScrollMode="never" contentContainerStyle={styles.content}>
+      <View style={styles.section}>
+        <SteeringSwitch />
+        <View style={styles.aimRow}>
+          <Key
+            label={aligned ? 'Re-aim BB-8' : 'Aim BB-8'}
+            accessibilityLabel="Aim BB-8"
+            latched={!aligned}
+            onPress={startAim}
+          />
+        </View>
+      </View>
+
+      <View style={styles.rail}><Rail /></View>
+
+      <View style={styles.lights}>
+        <ColorPicker value={ledColor} onChange={setColor} />
+        <Pressable
+          accessibilityRole="switch"
+          accessibilityLabel="Blue tail light"
+          accessibilityState={{ checked: tailLight }}
+          onPress={() => runtime.setTailLight(!tailLight)}
+          style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+        >
+          <View style={styles.toggleText}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Blue tail light</Text>
+            <Body>Marks BB-8’s back while driving.</Body>
+          </View>
+          <View style={[styles.pill, tailLight && styles.pillOn]}>
+            <View style={[styles.lamp, tailLight && styles.lampOn]} />
+            <Label color={tailLight ? colors.inkOnCream : colors.muted}>{tailLight ? 'On' : 'Off'}</Label>
+          </View>
+        </Pressable>
+      </View>
+
+      <View style={styles.rail}><Rail /></View>
+
+      <View style={styles.section}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Open Diagnostics"
+          onPress={onOpenDiagnostics}
+          style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
+        >
+          <View style={styles.toggleText}>
+            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Diagnostics</Text>
+            <Body>Live speed trace, sensors, reply latency and hex packets.</Body>
+          </View>
+          <Label color={colors.cream}>Open</Label>
+        </Pressable>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { paddingVertical: 6 },
+  section: { paddingHorizontal: EDGE, paddingVertical: 14, gap: 12 },
+  lights: { paddingVertical: 14, gap: 12 },
+  rail: { paddingHorizontal: EDGE },
+  subtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
+  aimRow: { flexDirection: 'row' },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
+    minHeight: touchTarget,
+    paddingHorizontal: EDGE,
+    paddingVertical: 6,
+  },
+  linkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.md,
+    minHeight: touchTarget,
+  },
+  toggleText: { flex: 1, gap: 2 },
+  rowTitle: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
+  pressed: { opacity: 0.65 },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.panel,
+  },
+  pillOn: { borderColor: colors.cream, backgroundColor: colors.cream },
+  lamp: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: colors.faint },
+  lampOn: { borderColor: colors.tail, backgroundColor: colors.tail },
+});

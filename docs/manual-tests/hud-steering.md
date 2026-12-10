@@ -19,12 +19,13 @@
 | 4 | Rest a finger near the edge of the dial, without dragging, for 2 s. Then drag slowly, and then all the way. | Resting moves nothing. It creeps at first, then speeds up smoothly, toward where the finger moved **from where it landed**. Note whether the smallest pushes start it rolling. | [ ] |
 | 5 | On Slow, drive a circle and a figure of eight, then reverse direction in one drag. | It follows without sticking or jumping. Note any delay. | [ ] |
 | 6 | Turn BB-8 sideways by hand, tap **Aim now** (or **Aim**), put a finger on the dial without moving it, then drag around until the blue light points at you. Tap **Set forward**. | Touching turns nothing; dragging turns BB-8 as much as the finger, also when crossing the middle. The drawing keeps FRONT at the top; only the ring turns. The cue goes away. | [ ] |
-| 7 | Push up, right, down, left, releasing each time. Then steer from **BB-8** and push up. | As in step 3. Then, with **BB-8** selected, it leaves with the blue light behind it. | [ ] |
+| 7 | Push up, right, down, left, releasing each time. Then open **Setup**, switch **Steer from** to **BB-8**, close Setup, and push up. | As in step 3. Then, with **BB-8** selected, it leaves with the blue light behind it. | [ ] |
 | 7b | On each of Slow, Med, and Fast: push fully for 2 s in a clear line and release. | Note which is comfortable, and how far it rolls after release (cm). | [ ] |
 | 8 | Hold the stick and tap **STOP** with another finger. Repeat during Aim and during Patrol. | It stops at once and stays stopped until you lift and touch again. | [ ] |
-| 9 | Drive with the map open, tap **Me** or **Aim**, aim, and drive on. | The map and the path drawn so far do not turn or jump. | [ ] |
-| 10 | Tap **Tail light on**, then again. | The blue light goes off and on. | [ ] |
-| 11 | Set Android's font size to the largest and go through every screen. | STOP and the dial stay in place; nothing important is cut off. | [ ] |
+| 9 | Drive with the map open, tap **Aim** (or switch steering in **Setup**), aim, and drive on. | The map and the path drawn so far do not turn or jump. | [ ] |
+| 10 | Open **Setup**, toggle **Blue tail light** off and on, and pick an LED color. Open **Diagnostics** from Setup to verify the live speed trace and sensors. | The blue light and main LED respond; live trace and sensors appear in Diagnostics while STOP and the dial stay live. | [ ] |
+| 11 | Open **Stats** (both connected and disconnected), inspect **History** and tap a recording under **Sessions**. | Live session card appears while connected; all-time totals, recent-drives bars, per-session detail, Share, and Delete all work without overlap. | [ ] |
+| 12 | Set Android's font size to the largest and go through every screen. | STOP and the dial stay in place; nothing important is cut off. | [ ] |
 
 ## Record
 

@@ -8,7 +8,7 @@ import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } fro
 import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
-import { LiveMap, type LiveMapDelta, type MapCollision } from './liveMap';
+import { LiveMap, type LiveMapDelta, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -32,10 +32,16 @@ type LiveMapState = {
   mapPath: readonly (readonly [number, number])[];
   mapCollisions: readonly MapCollision[];
   lastReanchorAtMs: number | null;
+  mapConfidence: number | null;
+  mapSpread: MapSpread | null;
+  mapParticles: Float32Array | null;
+  slamLost: boolean;
+  lastLocalizationEvent: LocalizationEvent | null;
 };
 
 const NO_MAP: Readonly<LiveMapState> = {
   pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
+  mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
 };
 
 export type RuntimeSnapshot = Readonly<{
@@ -119,7 +125,7 @@ export class Runtime {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
         this.seed = Date.now() >>> 0;
-        this.liveMap.reset();
+        this.liveMap.reset(this.seed);
         this.update({
           connection,
           ...this.liveMapState(),
@@ -133,7 +139,10 @@ export class Runtime {
         this.savedAimLed = null;
         this.cancelPatrol('disconnect');
         this.telemetry.clearSensors();
-        if (this.snapshot.connection.kind === 'ready') this.liveMap.reset();
+        if (this.snapshot.connection.kind === 'ready') {
+          this.liveMap.setCommandedSpeed(0);
+          this.liveMap.reset(this.seed);
+        }
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
           latestSample: null, lastCollision: null, collisionCount: 0,
@@ -165,8 +174,8 @@ export class Runtime {
         yaw: sample.yaw ?? null, ax: sample.ax ?? null, ay: sample.ay ?? null, az: sample.az ?? null,
       }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
-        const { pose, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
-        if (logBrain) this.log({ k: 'brain', pose, spread: 0, mode: this.snapshot.mode, events: [] }, receivedAtMs);
+        const { pose, spread, events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
+        if (logBrain) this.log({ k: 'brain', pose, spread, mode: this.snapshot.mode, events }, receivedAtMs);
       }
       this.scheduleTelemetry();
     });
@@ -178,7 +187,9 @@ export class Runtime {
       this.log({ k: 'collision', axis: axes, ...data }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
         const events = this.liveMap.onCollision(receivedAtMs);
-        this.log({ k: 'brain', pose: this.liveMap.pose, spread: 0, mode: this.snapshot.mode, events }, receivedAtMs);
+        this.log({
+          k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread.posM, mode: this.snapshot.mode, events,
+        }, receivedAtMs);
       }
       this.scheduleTelemetry();
     });
@@ -217,16 +228,19 @@ export class Runtime {
     if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
     const nowMs = performance.now();
     this.log({ k: 'intent', kind: 'reanchor', source: 'button' }, nowMs);
-    const event = this.liveMap.reanchor(nowMs);
+    const events = this.liveMap.reanchor(nowMs);
     this.log({ k: 'reanchor', source: 'button' }, nowMs);
-    this.log({ k: 'brain', pose: this.liveMap.pose, spread: 0, mode: this.snapshot.mode, events: [event] }, nowMs);
+    this.log({
+      k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread.posM, mode: this.snapshot.mode, events,
+    }, nowMs);
     this.update({ ...this.liveMapState(), lastReanchorAtMs: nowMs });
   }
 
   resetMap(): void {
     if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
-    this.log({ k: 'intent', kind: 'resetMap' });
-    this.liveMap.reset();
+    this.seed = (this.seed + 1) >>> 0;
+    this.log({ k: 'intent', kind: 'resetMap', seed: this.seed });
+    this.liveMap.reset(this.seed);
     this.update({ ...this.liveMapState(), lastReanchorAtMs: null });
   }
 
@@ -319,7 +333,10 @@ export class Runtime {
     this.log({ k: 'intent', kind: 'joystick', x, y });
     if (this.cancelPatrol('joystick')) void this.sendStop('brain');
     const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
-    if (command) this.log({ k: 'cmd', source: 'joystick', ...command });
+    if (command) {
+      this.liveMap.setCommandedSpeed(command.kind === 'roll' ? command.speed : 0, performance.now());
+      this.log({ k: 'cmd', source: 'joystick', ...command });
+    }
   }
 
   releaseJoystick(): Promise<void> {
@@ -334,6 +351,7 @@ export class Runtime {
   }
 
   private async sendStop(source: 'joystick' | 'brain'): Promise<void> {
+    this.liveMap.setCommandedSpeed(0);
     this.log({ k: 'cmd', kind: 'stop', source });
     const result = await this.controller.stop();
     if (!result.ok && result.error.kind !== 'not-ready') this.report(result.error);
@@ -346,6 +364,7 @@ export class Runtime {
     this.savedAimLed = this.snapshot.ledColor;
     this.log({ k: 'intent', kind: 'beginAim' });
     this.cancelPatrol('aim');
+    this.liveMap.setCommandedSpeed(0);
 
     const result = await this.controller.beginAim();
     if (this.disposed || this.controller.state !== connection) return;
@@ -479,9 +498,11 @@ export class Runtime {
       void this.sendStop('brain');
     } else if (command.kind === 'roll') {
       const speed = Math.min(command.speed, this.snapshot.maxSpeed);
+      this.liveMap.setCommandedSpeed(speed, nowMs);
       this.log({ k: 'cmd', kind: 'roll', speed, heading: command.headingDeg, source: 'brain' }, nowMs);
       this.controller.roll(speed, command.headingDeg);
     } else if (command.kind === 'rotate') {
+      this.liveMap.setCommandedSpeed(0);
       this.log({ k: 'cmd', kind: 'rotate', heading: command.headingDeg, source: 'brain' }, nowMs);
       this.controller.rotateInPlace(command.headingDeg);
     }
@@ -519,7 +540,7 @@ export class Runtime {
         config: {
           streaming: { N: n, M: m, pcnt, mask: maskHex(mask), mask2: maskHex(mask2) },
           collision: DEFAULT_COLLISION,
-          brainParams: { patrolMaxDurationMs: PATROL_MAX_DURATION_MS },
+          brainParams: { patrolMaxDurationMs: PATROL_MAX_DURATION_MS, slam: { N: this.liveMap.params.N } },
         },
         ml: { mapCompleter: model, exploration: { ...model, policy: 'classic' } },
         seed: this.seed,
@@ -618,6 +639,11 @@ export class Runtime {
       mapDelta: this.liveMap.flushDelta() ?? this.snapshot.mapDelta,
       mapPath: this.liveMap.copyPath(),
       mapCollisions: this.liveMap.copyCollisions(),
+      mapConfidence: this.liveMap.confidence,
+      mapSpread: this.liveMap.spread,
+      mapParticles: this.liveMap.copyParticles(),
+      slamLost: this.liveMap.lost,
+      lastLocalizationEvent: this.liveMap.lastLocalizationEvent,
     };
   }
 

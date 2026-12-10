@@ -393,6 +393,7 @@ On `05`, `spherov2` sends a `ping` to keep it awake. [S1] This project does the 
 3. `get power state` → record; if battery is low, warn and do not start mapping.
 4. `set inactivity timeout` → **60 s** (ADR-016).
 4b. If D6 is confirmed: `set motion timeout` → ~1500 ms.
+4c. `set heading` → 0: wherever BB-8 faces now becomes heading 0, even if it stayed awake, turned, since the last connection. Before the locator, so both agree (ADR-022).
 5. `configure locator` → `flags=0, x=0, y=0, tare=0`.
 6. `configure collision detection` → values from 8.2.
 7. `enable power notifications` → `01`.

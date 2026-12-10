@@ -5,13 +5,21 @@
     "scheme": "bb8",
     "version": "0.1.1",
     "orientation": "portrait",
-    "platforms": ["android"],
+    "platforms": [
+      "android"
+    ],
     "android": {
       "package": "app.bb8.robot"
     },
     "plugins": [
       "./plugins/withLegacyBleLocation.cjs",
-      ["react-native-ble-manager", { "neverForLocation": true }]
+      [
+        "react-native-ble-manager",
+        {
+          "neverForLocation": true
+        }
+      ],
+      "expo-sharing"
     ]
   }
 }

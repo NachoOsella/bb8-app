@@ -8,7 +8,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 |---|---|---|
 | **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
 | **Drive** | Joystick dial, Stop, slim live readout (speed, session distance, mode), compact speed switch (Slow/Med/Fast), contextual Aim cue / Recording marks, and Aim / Patrol / Record / Map keys; compact battery header with Stats, Setup, and Disconnect links | 1–2 |
-| **Setup** | Secondary robot controls while connected: Steer from Me / BB-8, Aim shortcut, LED color picker, blue tail light toggle, and Diagnostics entry | 2 |
+| **Setup** | Secondary robot controls while connected: Steer from Me / BB-8, Aim shortcut, Follow my phone toggle (Me only), LED color picker, blue tail light toggle, and Diagnostics entry | 2 |
 | **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
 | **Stats** | Two-tab sheet: **History** (current-connection live card, all-time distance/time/speeds/collisions/marks/records, recent-drives bar chart) and **Sessions** (per-session list with tap-to-inspect breakdown, share, confirmed delete) | 2 |
 | **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
@@ -152,7 +152,7 @@ BB-8 seen from above, in the middle of the dial: put a finger anywhere on the di
 
 - **The front is always marked:** the cream arc, arrow, and FRONT, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
 - **The white square at the top is where pushing up goes.** It never moves while driving.
-- **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; a cue above the readings says so and opens Aim.
+- **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; a cue above the readings says so and opens Aim. This matches Sphero's own apps. Once aimed, with the optional **Follow my phone** on (off by default, ADR-025), up turns as the driver turns with the phone, so it keeps meaning away from them; the dial's frame turns with it while no finger is down.
 - **Steer from BB-8:** the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release its front turns back up.
 - The red hexagon grows with the push.
 - **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing. Only the ring turns: BB-8 is drawn as it should end up, with its blue light toward you.

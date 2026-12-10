@@ -24,6 +24,8 @@ export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: (
   const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
   const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
   const aligned = useRuntimeSnapshot(snapshot => snapshot.aligned);
+  const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
+  const followPhone = useRuntimeSnapshot(snapshot => snapshot.followPhone);
   const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
 
   const startAim = () => {
@@ -43,6 +45,23 @@ export function SetupBody({ onOpenDiagnostics, onClose }: { onOpenDiagnostics: (
             onPress={startAim}
           />
         </View>
+        {steering === 'room' && (
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityLabel="Follow my phone"
+            accessibilityState={{ checked: followPhone }}
+            onPress={() => runtime.setFollowPhone(!followPhone)}
+            style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+          >
+            <View style={styles.toggleText}>
+              <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Follow my phone</Text>
+              <Body>Extra mode: when you turn, up turns with you. Off is the Sphero way.</Body>
+            </View>
+            <View style={[styles.pill, followPhone && styles.pillOn]}>
+              <Label color={followPhone ? colors.inkOnCream : colors.muted}>{followPhone ? 'On' : 'Off'}</Label>
+            </View>
+          </Pressable>
+        )}
       </View>
 
       <View style={styles.rail}><Rail /></View>

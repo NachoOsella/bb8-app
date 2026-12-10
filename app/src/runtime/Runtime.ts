@@ -9,7 +9,7 @@ import {
 } from '../controller';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
 import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } from '../recorder/schema';
-import { norm360 } from '../shared/angles';
+import { norm360, wrapDeg } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 import { mmPerSecToMPerSec } from './adapters';
 import { BrainLoop } from './brainLoop';
@@ -103,6 +103,8 @@ export type RuntimeSnapshot = Readonly<{
   /** Aiming, on this connection, showed which way is away from the driver. */
   aligned: boolean;
   tailLight: boolean;
+  /** In 'room' steering, after aiming: up follows the way the phone points as the driver turns (ADR-025). */
+  followPhone: boolean;
   aiming: boolean;
   aimHeadingDeg: number;
   lastError: ControllerError | null;
@@ -145,6 +147,9 @@ export class Runtime {
   private driveFrame: number | null = null;
   private joystickLoggedAtMs = -Infinity;
   private roomFrame = 0;
+  /** The phone's heading, clockwise from north, and what it was when BB-8 was aimed (ADR-025). */
+  private phoneHeadingDeg: number | null = null;
+  private phoneHeadingAtAim: number | null = null;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -160,6 +165,7 @@ export class Runtime {
     frameDeg: 0,
     aligned: false,
     tailLight: true,
+    followPhone: false,
     aiming: false,
     aimHeadingDeg: 0,
     lastError: null,
@@ -231,6 +237,7 @@ export class Runtime {
       } else {
         this.driveFrame = null;
         this.roomFrame = 0;
+        this.phoneHeadingAtAim = null;
         this.aimBusy = false;
         this.savedAimLed = null;
         this.cancelBrain('disconnect');
@@ -558,7 +565,10 @@ export class Runtime {
     if (this.disposed || this.controller.state !== connection) return;
     this.aimBusy = false;
     this.savedAimLed = null;
-    if (confirm) this.roomFrame = this.controller.headingDeg;
+    if (confirm) {
+      this.roomFrame = this.controller.headingDeg;
+      this.phoneHeadingAtAim = this.phoneHeadingDeg;
+    }
     this.update({
       aiming: false, aimHeadingDeg: 0,
       // Whoever aims wants to drive from where they stand.
@@ -597,9 +607,40 @@ export class Runtime {
     if (maxSpeed === 0) void this.emergencyStop();
   }
 
+  /** Turning the driver turns what up means, once BB-8 is aimed (ADR-025). */
+  setFollowPhone(on: boolean): void {
+    if (on === this.snapshot.followPhone) return;
+    this.log({ k: 'intent', kind: 'setFollowPhone', on });
+    this.settleRoomFrame();
+    this.update({ followPhone: on });
+    this.publishHeading();
+  }
+
+  /** The phone's compass heading in degrees, clockwise; null when the sensor stops. */
+  setPhoneHeading(headingDeg: number | null): void {
+    if (headingDeg === null || !Number.isFinite(headingDeg)) {
+      this.settleRoomFrame();
+      this.phoneHeadingDeg = null;
+      return;
+    }
+    this.phoneHeadingDeg = norm360(headingDeg);
+    // Aimed before the sensor ran: up means away from where the driver faces now.
+    if (this.snapshot.aligned && this.phoneHeadingAtAim === null) this.phoneHeadingAtAim = this.phoneHeadingDeg;
+    // The dial shows the frame turning with the driver; a drag keeps its own frame.
+    if (this.driveFrame === null && Math.abs(wrapDeg(this.frameDeg() - this.snapshot.frameDeg)) >= 2) this.publishHeading();
+  }
+
+  /** Keeps up where it points now when following stops, so the frame never jumps. */
+  private settleRoomFrame(): void {
+    this.roomFrame = this.followedRoomFrame();
+    this.phoneHeadingAtAim = null;
+  }
+
   /** A drag already under way keeps the meaning it started with. */
   setSteering(steering: Steering): void {
     this.log({ k: 'intent', kind: 'setSteering', steering });
+    // Leaving Me keeps its frame where it points now, whatever the sensor does next.
+    if (steering !== 'room' && this.snapshot.steering === 'room') this.settleRoomFrame();
     this.update({ steering });
     this.publishHeading();
   }
@@ -623,7 +664,17 @@ export class Runtime {
   }
 
   private frameDeg(): number {
-    return this.driveFrame ?? (this.snapshot.steering === 'room' ? this.roomFrame : this.controller.headingDeg);
+    if (this.driveFrame !== null) return this.driveFrame;
+    if (this.snapshot.steering !== 'room') return this.controller.headingDeg;
+    return this.followedRoomFrame();
+  }
+
+  /** The aimed frame, turned by as much as the driver has turned since Aim. */
+  private followedRoomFrame(): number {
+    const now = this.phoneHeadingDeg;
+    const atAim = this.phoneHeadingAtAim;
+    if (!this.snapshot.followPhone || !this.snapshot.aligned || now === null || atAim === null) return this.roomFrame;
+    return norm360(Math.round(this.roomFrame + wrapDeg(now - atAim)));
   }
 
   private publishHeading(): void {

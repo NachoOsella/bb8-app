@@ -141,6 +141,30 @@ test('the joystick frame turns what pushing up means, across north', async () =>
   expect(heading()).toBe(30);
 });
 
+test('a start from rest rolls harder for 300 ms, never above max, then settles on the push', async () => {
+  const { controller, transport, clock } = await readyController();
+  const speeds = () => transport.commands.map(command => command.data[0]);
+
+  // A third of the way out at Med (85) asks for 41; the start rolls 66.
+  controller.driveJoystick(0, 0.3, 85);
+  await clock.advance(150);
+  controller.driveJoystick(0, 0.3, 85);
+  await clock.advance(149);
+  expect(speeds()).toEqual([66]);
+  await clock.advance(1);
+  expect(speeds()).toEqual([66, 41]);
+  controller.driveJoystick(0, 0.3, 85);
+  await clock.advance(100);
+  expect(speeds()).toEqual([66, 41]);
+
+  controller.stop();
+  await clock.advance(100);
+  transport.commands.length = 0;
+  controller.driveJoystick(0, 0.6, 50);
+  await clock.advance(100);
+  expect(speeds()).toEqual([50]);
+});
+
 test('didSleep disconnects remotely and drops queued commands and roll keepalive', async () => {
   const { controller, transport, clock } = await readyController();
   controller.driveJoystick(0, 1, 60);

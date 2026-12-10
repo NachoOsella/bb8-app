@@ -89,7 +89,7 @@ Connecting makes BB-8's current facing heading 0, so the app always knows where 
 
 | `steering` | On screen | `frameDeg` |
 |---|---|---|
-| `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it |
+| `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it, as in Sphero's own apps; with **Follow my phone** on, it also turns with the phone (below) |
 | `'robot'` | Steer from **BB-8** | BB-8's heading when the finger landed |
 
 **The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. In `'robot'`, the frame follows BB-8 again once the finger lifts. Every connection starts in `'room'` with the frame at 0 and `aligned: false`; Drive then offers **Aim now**, without blocking driving.
@@ -99,6 +99,8 @@ Aiming sets the `'room'` frame:
 1. `beginAim()`: stop, turn off the main LED, then turn the blue back LED to maximum.
 2. `aimHeading(headingDeg)`: rotate in place with `roll(0, heading)` in GO mode. The queue coalesces these commands without a keepalive.
 3. `endAim(restoreLed, restoreBackLed)`: stop any pending rotation and restore both lights. On confirm, the runtime takes the current heading as the frame and switches to `'room'`; Cancel keeps the old one. It never sends `Set heading`, which would turn the live map.
+
+**Following the phone (ADR-025).** An optional second mode; off by default, so the default stays Sphero's fixed room frame. With **Follow my phone** on (in Setup), the UI reads the phone's compass heading from `expo-sensors` `DeviceMotion` about 10 times a second, smoothed as a direction, and passes it to `Runtime.setPhoneHeading()`. Confirming Aim, or turning the option on, stores the phone's heading then (or the first reading after it, if the sensor had not reported yet); afterwards the `'room'` frame is the aimed frame plus however far the phone has turned since. So a driver who turns around still pushes up to send BB-8 away from them. Only the change since Aim counts, so a compass that is off by a fixed amount does no harm; a slow drift does, and Re-aim clears it. A drag still keeps the frame it started with. Turning the option off, switching to Steer from BB-8, or the sensor stopping keeps the frame where it points at that moment, so it never jumps. On Android `alpha = -azimuth` (expo-sensors `DeviceMotionModule.kt`), so the clockwise heading is `−alpha`. UNVERIFIED on a phone: the sign, and how steady the compass is near motors and when the phone is held close to upright.
 
 `setTailLight()` controls the back LED the rest of the time: on by default, since it is what shows BB-8's back to the driver.
 
@@ -117,7 +119,9 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 
 - The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = dx / radius`, `y = −dy / radius`, where `(dx, dy)` is how far the finger has moved **from where it landed**. Landing sends `(0, 0)`, which takes over from Patrol or autonomy but moves nothing: in a real session the thumb landed 32–48% off-center, with the eyes on BB-8, and BB-8 lurched the wrong way. Only touches that land inside the circle count, so a near miss on STOP never drives. Angle: `heading = norm360(atan2(x, y) in degrees + frameDeg)` (up = the frame, right = 90° from it, same as the robot).
 - **Heartbeat:** gestures emit events only when the finger moves. While the finger remains down, the component re-emits the latest position every 150–200 ms; otherwise the dead man would stop the robot while the finger is still.
-- Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 24)` to `maxSpeed` with a 1.7 exponent on the normalized radius, so small pushes creep: on Slow, half a push gives 31. The floor helps overcome static friction without exceeding the selected speed cap; whether 24 always starts BB-8 rolling is unconfirmed (hardware test).
+- Speed: zero through the 0.1 dead zone. Above it, interpolate **linearly** from `min(maxSpeed, 24)` to `maxSpeed`, reaching `maxSpeed` at 0.8 of the radius, so the thumb does not have to reach the rim. On Med (85), a push to 0.3 gives 41 and one to 0.6 gives 68. This replaced a 1.7 exponent over the full radius, which made a short push creep (31 at half a push on Slow) and felt like a slow start followed by a late surge. The floor helps overcome static friction without exceeding the selected speed cap; whether 24 always starts BB-8 rolling is unconfirmed (hardware test).
+- **Start boost:** when a drag starts with BB-8 still, the first 300 ms roll at `min(maxSpeed, max(target + 15, round(target × 1.6)))`, then a timer settles on the target even if the finger has not moved. It gets a heavy ball moving and never exceeds the selected max. UNVERIFIED on BB-8: whether 300 ms and ×1.6 feel like a quick start or a jolt.
+- **Turn speed:** after the motion-safety steps, the controller sends Set rotation rate `FF` (doc 04 §4.2), so BB-8 turns toward a new heading about as fast as the firmware allows. It applies to every turn, so Aim's in-place turns and Patrol and autonomy turns get faster too. Best effort: a failure emits a `drive-tuning` diagnostic. [S8] warns high values may lose control; if BB-8 wobbles on sharp turns, or Aim overshoots, lower `DRIVE_ROTATION_RATE`.
 - **Max speed presets:** Slow 50 (default), Med 85, Fast 140: nominally 0.27, 0.45, and 0.74 m/s. On `BB-533B` (2026-12-10) the earlier Slow of 70 reached 0.78 m/s, which is fast indoors. Max speed also caps Patrol and autonomy, so they run at 50 until it is raised.
 - **Braking:** releasing sends `roll` with speed 0 in STOP mode (doc 04 §4.2). In that session BB-8 still rolled 0.2–0.5 m after STOP from 0.3–0.5 m/s. No documented command is known to brake harder without turning the stabilizer off; comparing it with speed 0 in GO mode is Q25.
 - Send: as soon as heading changes by more than 2° or speed by more than 2. There is no throttle here: the command queue keeps only the latest `roll` and spaces writes by 60 ms, so the last position of the finger always gets through. If unchanged, keepalive resends every 500 ms. On release: immediate, high-priority `stop`.
@@ -166,5 +170,8 @@ The queue and movement checks cover:
 2. **Timeout:** a command with no robot response resolves with an error and does not block later commands.
 3. **Dead man and keepalive:** with speed > 0 and no joystick events for 500 ms → `stop`; with heartbeat events and no changes → resend `roll` every 500 ms.
 4. **Stalled write:** startup sends the motion-safety commands, and a GATT write that never settles drops the link after 1 s instead of holding `stop` behind it.
+5. **Start boost:** a start from rest rolls harder for 300 ms, never above max speed, then settles on the push.
+
+The runtime test checks that, after Aim, turning the phone turns what up means, and that turning following off keeps the frame where it was.
 
 A regression test also checks that `didSleep` drops queued writes and cancels keepalive. Signed streaming and collision decoding are covered in `protocol/`. Test live streaming and packet diagnostics on the phone.

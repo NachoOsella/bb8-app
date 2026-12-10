@@ -162,6 +162,9 @@ export class Bb8Controller {
 
     const setup = [
       ['setInactivityTimeout', (seq: number) => buildSetInactivityTimeout(seq, INACTIVITY_TIMEOUT_SECONDS)],
+      // Wherever BB-8 faces now is heading 0, even if it stayed awake, turned, since the last connection.
+      // Before the locator reset, so the map and the headings start out agreeing.
+      ['setHeading', (seq: number) => buildSetHeading(seq, 0)],
       ['resetLocator', (seq: number) => buildConfigureLocator(seq, DEFAULT_LOCATOR)],
       ['configureCollisions', (seq: number) => buildConfigureCollision(seq, DEFAULT_COLLISION)],
       ['enablePowerNotifications', (seq: number) => buildEnablePowerNotifications(seq, true)],
@@ -331,7 +334,8 @@ export class Bb8Controller {
     queue.roll(value, this.lastHeading);
   }
 
-  driveJoystick(x: number, y: number, maxSpeed: number) {
+  /** `frameDeg` is the heading that pushing the stick straight up means. */
+  driveJoystick(x: number, y: number, maxSpeed: number, frameDeg = 0) {
     const queue = this.readyQueue();
     if (!queue) return;
     const radius = Number.isFinite(x) && Number.isFinite(y) ? Math.min(1, Math.hypot(x, y)) : 0;
@@ -353,7 +357,7 @@ export class Bb8Controller {
       this.deadManTimer = this.scheduler.setTimeout(this.checkDeadMan, DEAD_MAN_MS);
     }
 
-    const heading = norm360(Math.round(Math.atan2(x, y) * 180 / Math.PI));
+    const heading = norm360(Math.round(Math.atan2(x, y) * 180 / Math.PI + frameDeg));
     if (this.lastJoystickSpeed !== 0) {
       const headingChange = Math.abs(wrapDeg(heading - this.lastHeading));
       const speedChange = Math.abs(speed - this.lastJoystickSpeed);
@@ -426,14 +430,14 @@ export class Bb8Controller {
     queue.roll(0, this.lastHeading);
   }
 
-  async endAim(confirm: boolean, restoreLed?: Rgb | null): Promise<Outcome<void>> {
+  async endAim(confirm: boolean, restoreLed?: Rgb | null, restoreBackLed = 0): Promise<Outcome<void>> {
     const queue = this.readyQueue();
     if (!queue) return this.notReady();
     const stopped = await this.stop();
     const aim = stopped.ok && confirm ? await this.sendSetting(queue, seq => buildSetHeading(seq, 0)) : stopped;
     if (confirm && aim.ok && this.readyQueue() === queue) this.lastHeading = 0;
 
-    const back = await this.sendSetting(queue, seq => buildSetBackLed(seq, 0));
+    const back = await this.sendSetting(queue, seq => buildSetBackLed(seq, restoreBackLed));
     const main = restoreLed ? await this.sendSetting(queue, seq => buildSetMainLed(seq, restoreLed)) : ok(undefined);
     return !aim.ok ? aim : !back.ok ? back : main;
   }

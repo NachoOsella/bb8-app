@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { measure, plural } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, space } from '../theme';
+import { Contact } from './Contact';
 import { Key } from './Key';
 import { RecordingClock } from './RecordingClock';
 
@@ -53,10 +54,10 @@ function Recording() {
     return () => clearTimeout(timer);
   }, [marked]);
 
-  const mark = (label: string) => {
+  const mark = useCallback((label: string) => {
     runtime.addMark(label);
     setMarked({ label });
-  };
+  }, [runtime]);
 
   return (
     <View style={styles.recording}>
@@ -80,29 +81,25 @@ function EventCount() {
   );
 }
 
-/**
- * Marks on contact, like STOP, so it works with a thumb still on the joystick (which would block
- * onPress) and so the timestamp is the moment of the tap. onPress is left for TalkBack and switch
- * access, which send no touches.
- */
+/** Marks on contact, like STOP, so it works while driving and its timestamp is the moment of the tap. */
 function MarkKey({ label, onMark }: { label: string; onMark: (label: string) => void }) {
   const touched = useRef(false);
+  const start = useCallback(() => {
+    touched.current = true;
+    onMark(label);
+  }, [label, onMark]);
   // Late, so the press that ends a touch never marks twice.
-  const end = () => void setTimeout(() => { touched.current = false; }, 300);
+  const end = useCallback(() => void setTimeout(() => { touched.current = false; }, 300), []);
   return (
-    <Key
-      label={label}
-      accessibilityLabel={`Mark ${label}`}
-      onTouchStart={() => {
-        touched.current = true;
-        onMark(label);
-      }}
-      onTouchEnd={end}
-      onTouchCancel={end}
-      onPress={() => {
-        if (!touched.current) onMark(label);
-      }}
-    />
+    <Contact onContact={start} onLift={end}>
+      <Key
+        label={label}
+        accessibilityLabel={`Mark ${label}`}
+        onPress={() => {
+          if (!touched.current) onMark(label);
+        }}
+      />
+    </Contact>
   );
 }
 

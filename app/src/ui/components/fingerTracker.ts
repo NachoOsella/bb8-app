@@ -1,4 +1,4 @@
-import { PanResponder, type NativeTouchEvent } from 'react-native';
+import type { GestureTouchEvent, PanGestureConfig } from 'react-native-gesture-handler';
 
 export type DragHandle = { cancel: () => void };
 
@@ -8,45 +8,50 @@ type Handlers = {
   onEnd?: () => void;
 };
 
+/**
+ * For a gesture that only reports its touches. It runs on the JS thread and never activates, so it
+ * never cancels another finger's touch. React Native on Android sends every finger to the view the
+ * first one touched, so whatever must work beside another finger needs a gesture of its own.
+ */
+export const touchesOnly = {
+  disableReanimated: true, cancelsJSResponder: false, manualActivation: true,
+} satisfies PanGestureConfig;
+
 /** Follows the one finger that lands inside a circular well, ignoring every other finger. */
 export function trackFinger(size: number, { onDrag, onEnd }: Handlers) {
-  let start: NativeTouchEvent | undefined;
-  let startX = 0;
-  let startY = 0;
+  let finger: number | undefined;
 
-  const release = () => { start = undefined; };
+  const release = () => { finger = undefined; };
   const end = () => {
+    if (finger === undefined) return;
     release();
     onEnd?.();
   };
+  const endIfLifted = ({ changedTouches }: GestureTouchEvent) => {
+    if (changedTouches.some(({ id }) => id === finger)) end();
+  };
 
-  const responder = PanResponder.create({
-    // The view is square. Its corners must stay dead: one of them is next to STOP, and a near miss
-    // there would otherwise drive at full speed.
-    onStartShouldSetPanResponder: ({ nativeEvent }) => {
-      const { locationX, locationY } = nativeEvent.changedTouches[0] ?? nativeEvent;
-      return Math.hypot(locationX - size / 2, locationY - size / 2) <= size / 2;
+  const gesture: PanGestureConfig = {
+    ...touchesOnly,
+    onTouchesDown: ({ changedTouches }) => {
+      const touch = changedTouches[0];
+      if (!touch || finger !== undefined) return;
+      const x = touch.x - size / 2;
+      const y = touch.y - size / 2;
+      // The view is square. Its corners must stay dead: one of them is next to STOP, and a near
+      // miss there would otherwise drive at full speed.
+      if (Math.hypot(x, y) > size / 2) return;
+      finger = touch.id;
+      onDrag(x, y);
     },
-    onMoveShouldSetPanResponder: () => false,
-    onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: ({ nativeEvent }) => {
-      start = nativeEvent.changedTouches[0] ?? nativeEvent;
-      startX = start.locationX - size / 2;
-      startY = start.locationY - size / 2;
-      onDrag(startX, startY);
+    onTouchesMove: ({ changedTouches }) => {
+      const touch = changedTouches.find(({ id }) => id === finger);
+      if (touch) onDrag(touch.x - size / 2, touch.y - size / 2);
     },
-    // Not gestureState: it averages every finger on the screen.
-    onPanResponderMove: ({ nativeEvent }) => {
-      const origin = start;
-      const touch = origin && nativeEvent.touches.find(({ identifier }) => identifier === origin.identifier);
-      if (origin && touch) onDrag(startX + touch.pageX - origin.pageX, startY + touch.pageY - origin.pageY);
-    },
-    onPanResponderEnd: ({ nativeEvent }) => {
-      if (nativeEvent.changedTouches.some(({ identifier }) => identifier === start?.identifier)) end();
-    },
-    onPanResponderRelease: () => { if (start) end(); },
-    onPanResponderTerminate: end,
-  });
+    onTouchesUp: endIfLifted,
+    onTouchesCancel: endIfLifted,
+    onFinalize: end, // every finger is up, or Android took the touch away
+  };
 
-  return { release, panHandlers: responder.panHandlers };
+  return { release, gesture };
 }

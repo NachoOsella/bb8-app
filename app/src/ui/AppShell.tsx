@@ -14,7 +14,7 @@ const BOTTOM_INSET = 48;
 
 /**
  * The connection picks the screen: Drive while the robot is ready, Connect otherwise. An open sheet
- * stays open across that change. Over Drive it covers everything but the two discs, so STOP and the
+ * stays open across that change, except the map. Over Drive it covers everything but the two discs, so STOP and the
  * joystick keep working; otherwise it fills the screen.
  */
 export function AppShell() {
@@ -22,10 +22,11 @@ export function AppShell() {
   const busy = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol' || snapshot.recording);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const close = useCallback(() => setSheet(null), []);
+  if (sheet === 'map' && !ready) setSheet(null); // the map ends with the connection
 
   return (
     <View style={styles.shell}>
-      {busy && <KeepAwake />}
+      {(busy || sheet === 'map') && <KeepAwake />}
       {ready ? <DriveScreen sheet={sheet} onOpen={setSheet} onClose={close} />
         : sheet ? (
           <Faceplate header={<SheetHeader sheet={sheet} onClose={close} />}><SheetBody sheet={sheet} /></Faceplate>

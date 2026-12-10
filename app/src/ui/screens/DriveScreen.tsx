@@ -5,6 +5,7 @@ import { AimDial } from '../components/AimDial';
 import { AimPanel } from '../components/AimPanel';
 import { CAP, CAP_RING } from '../components/Cap';
 import { ColorPicker } from '../components/ColorPicker';
+import { Contact } from '../components/Contact';
 import { Disc } from '../components/Disc';
 import { DriveKeys } from '../components/DriveKeys';
 import { Faceplate } from '../components/Faceplate';
@@ -41,12 +42,12 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const turn = useCallback((degrees: number) => runtime.setAimHeading(degrees), [runtime]);
   const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
 
-  const stop = () => {
+  const stop = useCallback(() => {
     void runtime.emergencyStop();
     // Without this, a finger still on the well would move BB-8 again: the joystick at its next
     // heartbeat, the aim dial at its next move.
     well.current?.cancel();
-  };
+  }, [runtime]);
 
   return (
     <Faceplate
@@ -65,19 +66,18 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
         </>
       )}
       side={size => (
-        // Raw touch start: fires on contact even while another finger holds the joystick responder,
-        // which blocks onPress. onPress remains for TalkBack and switch access.
-        <Disc
-          size={size}
-          color={colors.red}
-          pressedColor={colors.redPressed}
-          accessibilityLabel="Stop BB-8"
-          onTouchStart={stop}
-          onPress={stop}
-        >
-          <Melt size={size} color={colors.ink} />
-          <Text maxFontSizeMultiplier={1.2} style={styles.stop}>STOP</Text>
-        </Disc>
+        <Contact onContact={stop}>
+          <Disc
+            size={size}
+            color={colors.red}
+            pressedColor={colors.redPressed}
+            accessibilityLabel="Stop BB-8"
+            onPress={stop}
+          >
+            <Melt size={size} color={colors.ink} />
+            <Text maxFontSizeMultiplier={1.2} style={styles.stop}>STOP</Text>
+          </Disc>
+        </Contact>
       )}
     >
       {sheet ? <SheetBody sheet={sheet} /> : (
@@ -102,7 +102,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
       {/* Outside the scroll, so Stop patrol and Stop rec stay on screen at any text size. */}
       {!sheet && !aiming && (
         <View style={compact ? styles.keysCompact : styles.keys}>
-          <DriveKeys patrolling={patrolling} recording={recording} />
+          <DriveKeys patrolling={patrolling} recording={recording} onMap={() => onOpen('map')} />
         </View>
       )}
       <Seam />

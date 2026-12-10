@@ -1,5 +1,6 @@
 import { useImperativeHandle, useMemo, type Ref } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { norm360 } from '../../shared';
 import { colors } from '../theme';
 import { CAP, Cap } from './Cap';
@@ -41,7 +42,7 @@ export function AimDial({ size, onHeading, ref }: Props) {
 
     return {
       rotate: angle.interpolate({ inputRange: [0, 360], outputRange: ['0deg', '360deg'] }),
-      panHandlers: finger.panHandlers,
+      gesture: finger.gesture,
       step: (degrees: number) => turn(norm360((sent ?? 0) + degrees)),
       // After STOP, even the same heading must be sent again.
       cancel: () => {
@@ -53,36 +54,37 @@ export function AimDial({ size, onHeading, ref }: Props) {
 
   useImperativeHandle(ref, () => ({ cancel: control.cancel }), [control]);
 
+  const gesture = usePanGesture(control.gesture);
   const dotTop = size * 0.1;
   const needleTop = dotTop + DOT / 2;
 
   return (
-    <View
-      {...control.panHandlers}
-      accessible
-      accessibilityRole="adjustable"
-      accessibilityLabel="Aim dial"
-      accessibilityHint="Drag around the dial to turn BB-8."
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
-      onAccessibilityAction={({ nativeEvent }) => {
-        control.step(nativeEvent.actionName === 'increment' ? STEP_DEG : -STEP_DEG);
-      }}
-      style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
-    >
-      {/* Children ignore touches so every event targets the well. */}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
-        {TICKS.map(degrees => (
-          <View key={degrees} style={[StyleSheet.absoluteFill, styles.arm, { transform: [{ rotate: `${degrees}deg` }] }]}>
-            <View style={[styles.tick, degrees % 90 === 0 && styles.tickMajor]} />
-          </View>
-        ))}
-        <Animated.View style={[StyleSheet.absoluteFill, styles.arm, { transform: [{ rotate: control.rotate }] }]}>
-          <View style={[styles.needle, { top: needleTop, height: (size - cap) / 2 - needleTop }]} />
-          <View style={[styles.dot, { top: dotTop }]} />
-        </Animated.View>
-        <Cap size={cap} />
+    <GestureDetector gesture={gesture}>
+      <View
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel="Aim dial"
+        accessibilityHint="Drag around the dial to turn BB-8."
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          control.step(nativeEvent.actionName === 'increment' ? STEP_DEG : -STEP_DEG);
+        }}
+        style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
+      >
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
+          {TICKS.map(degrees => (
+            <View key={degrees} style={[StyleSheet.absoluteFill, styles.arm, { transform: [{ rotate: `${degrees}deg` }] }]}>
+              <View style={[styles.tick, degrees % 90 === 0 && styles.tickMajor]} />
+            </View>
+          ))}
+          <Animated.View style={[StyleSheet.absoluteFill, styles.arm, { transform: [{ rotate: control.rotate }] }]}>
+            <View style={[styles.needle, { top: needleTop, height: (size - cap) / 2 - needleTop }]} />
+            <View style={[styles.dot, { top: dotTop }]} />
+          </Animated.View>
+          <Cap size={cap} />
+        </View>
       </View>
-    </View>
+    </GestureDetector>
   );
 }
 

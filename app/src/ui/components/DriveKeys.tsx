@@ -4,7 +4,9 @@ import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { space } from '../theme';
 import { Key } from './Key';
 
-export function DriveKeys({ patrolling, recording }: { patrolling: boolean; recording: boolean }) {
+type Props = { patrolling: boolean; recording: boolean; onMap: () => void };
+
+export function DriveKeys({ patrolling, recording, onMap }: Props) {
   const runtime = useRuntime();
   const critical = useRuntimeSnapshot(snapshot => isCritical(snapshot.battery));
 
@@ -25,6 +27,7 @@ export function DriveKeys({ patrolling, recording }: { patrolling: boolean; reco
         latched={recording}
         onPress={() => (recording ? void runtime.stopRecording() : runtime.startRecording())}
       />
+      <Key label="Map" accessibilityLabel="Open the map" onPress={onMap} />
     </View>
   );
 }

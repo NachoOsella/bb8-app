@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useMemo, type Ref } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { colors } from '../theme';
 import { CAP, Cap } from './Cap';
 import { trackFinger, type DragHandle } from './fingerTracker';
@@ -47,32 +48,33 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
       onEnd: stop,
     });
 
-    return { thumb, stop, panHandlers: finger.panHandlers };
+    return { thumb, stop, gesture: finger.gesture };
   }, [size, radius, onVector, onRelease]);
 
   // Unmounting, losing the connection, or resizing ends the drag and stops the robot.
   useEffect(() => control.stop, [control]);
   useImperativeHandle(ref, () => ({ cancel: control.stop }), [control]);
 
+  const gesture = usePanGesture(control.gesture);
   const deadZone = 2 * radius * DEAD_ZONE;
 
   return (
-    <View
-      {...control.panHandlers}
-      accessible
-      accessibilityLabel="Drive joystick"
-      accessibilityHint="Touch or drag to drive BB-8. Lift your finger to stop."
-      style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
-    >
-      {/* Children ignore touches so every event targets the well. */}
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
-        <View style={[styles.travel, { width: radius * 2, height: radius * 2, borderRadius: radius }]} />
-        <View style={[styles.deadZone, { width: deadZone, height: deadZone, borderRadius: deadZone / 2 }]} />
-        <Animated.View style={{ transform: control.thumb.getTranslateTransform() }}>
-          <Cap size={cap} />
-        </Animated.View>
+    <GestureDetector gesture={gesture}>
+      <View
+        accessible
+        accessibilityLabel="Drive joystick"
+        accessibilityHint="Touch or drag to drive BB-8. Lift your finger to stop."
+        style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
+      >
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center]}>
+          <View style={[styles.travel, { width: radius * 2, height: radius * 2, borderRadius: radius }]} />
+          <View style={[styles.deadZone, { width: deadZone, height: deadZone, borderRadius: deadZone / 2 }]} />
+          <Animated.View style={{ transform: control.thumb.getTranslateTransform() }}>
+            <Cap size={cap} />
+          </Animated.View>
+        </View>
       </View>
-    </View>
+    </GestureDetector>
   );
 }
 

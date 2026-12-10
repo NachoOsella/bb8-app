@@ -42,7 +42,7 @@ function KeepAwake() {
 
 const styles = StyleSheet.create({
   shell: {
-    flex: 1, backgroundColor: colors.shell,
+    flex: 1, backgroundColor: colors.space,
     paddingTop: StatusBar.currentHeight ?? 0, paddingBottom: BOTTOM_INSET,
   },
 });

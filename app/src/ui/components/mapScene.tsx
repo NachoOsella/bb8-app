@@ -5,7 +5,7 @@ import {
   type SkImage, type SkPath,
 } from 'react-native-skia';
 import { CHUNK_SIZE, type ChunkSnapshot, type MapCollision } from '../../runtime';
-import { quantizedToRgba } from '../../shared/mapPalette';
+import { mapPalette } from '../../shared/mapPalette';
 import { colors } from '../theme';
 
 /*
@@ -13,8 +13,8 @@ import { colors } from '../theme';
  * y DOWN, as Skia draws. World y points up, so this file negates every world y, and the camera
  * only moves and scales. `meter` is the length in dp of one meter, the camera's scale.
  *
- * Skia's renderer unmounts and cleans up after it has recorded the scene without the old props, so
- * each component here frees its own native objects when they change or it goes away.
+ * Each component here frees its own native objects when they change or it goes away, but not at
+ * once: the camera redraws on the UI thread, where the last recorded scene may still be using them.
  */
 
 const ROBOT_RADIUS_M = 0.035;
@@ -25,11 +25,15 @@ const HALO_MAX_M = 0.5;
 const GRID_HALF_M = 25;
 const JUMP_M = 0.5; // further than BB-8 rolls between two points, so the line breaks
 
+const cellColor = mapPalette({ free: colors.mapFree, unknown: colors.mapUnknown, occupied: colors.mapWall });
+
 type Scale = SharedValue<number>;
 type Point = readonly [x: number, y: number];
 
+const FREE_AFTER_MS = 1000;
+
 function useOwned<T extends { dispose: () => void }>(value: T): T {
-  useEffect(() => () => value.dispose(), [value]);
+  useEffect(() => () => void setTimeout(() => value.dispose(), FREE_AFTER_MS), [value]);
   return value;
 }
 
@@ -39,7 +43,7 @@ function chunkImage(cells: Int8Array): SkImage {
   for (let ly = 0; ly < CHUNK_SIZE; ly++) {
     const row = CHUNK_SIZE - 1 - ly;
     for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-      rgba.set(quantizedToRgba(cells[lx + ly * CHUNK_SIZE] ?? 0), (lx + row * CHUNK_SIZE) * 4);
+      rgba.set(cellColor(cells[lx + ly * CHUNK_SIZE] ?? 0), (lx + row * CHUNK_SIZE) * 4);
     }
   }
   const data = Skia.Data.fromBytes(rgba);
@@ -83,14 +87,14 @@ export function Trail({ points, meter }: { points: readonly Point[]; meter: Scal
   const path = useOwned(useMemo(() => polyline(points), [points]));
   const width = useDerivedValue(() => 2 / meter.value);
   return (
-    <Path path={path} style="stroke" strokeWidth={width} strokeJoin="round" strokeCap="round" color={colors.orange} />
+    <Path path={path} style="stroke" strokeWidth={width} strokeJoin="round" strokeCap="round" color={colors.cream} />
   );
 }
 
 /** Every 50 cm, stronger every meter. */
 export function Grid({ meter }: { meter: Scale }) {
   const width = useDerivedValue(() => 1 / meter.value);
-  return [0.5, 0].map(start => <GridLines key={start} start={start} opacity={start ? 0.1 : 0.2} width={width} />);
+  return [0.5, 0].map(start => <GridLines key={start} start={start} opacity={start ? 0.35 : 0.7} width={width} />);
 }
 
 function GridLines({ start, opacity, width }: { start: number; opacity: number; width: Scale }) {
@@ -104,7 +108,7 @@ function GridLines({ start, opacity, width }: { start: number; opacity: number; 
     builder.dispose();
     return lines;
   }, [start]));
-  return <Path path={path} style="stroke" strokeWidth={width} color={colors.ink} opacity={opacity} />;
+  return <Path path={path} style="stroke" strokeWidth={width} color={colors.line} opacity={opacity} />;
 }
 
 export function Bumps({ bumps, meter }: { bumps: readonly MapCollision[]; meter: Scale }) {
@@ -117,9 +121,9 @@ export function Bumps({ bumps, meter }: { bumps: readonly MapCollision[]; meter:
   if (bumps.length === 0) return null;
   return (
     <>
-      <Points points={all} style="stroke" strokeCap="round" strokeWidth={rim} color={colors.plate} />
-      <Points points={fresh} style="stroke" strokeCap="round" strokeWidth={dot} color={colors.red} />
-      <Points points={known} style="stroke" strokeCap="round" strokeWidth={dot} color={colors.success} />
+      <Points points={all} style="stroke" strokeCap="round" strokeWidth={rim} color={colors.mapUnknown} />
+      <Points points={fresh} style="stroke" strokeCap="round" strokeWidth={dot} color={colors.coral} />
+      <Points points={known} style="stroke" strokeCap="round" strokeWidth={dot} color={colors.cream} />
     </>
   );
 }
@@ -127,7 +131,7 @@ export function Bumps({ bumps, meter }: { bumps: readonly MapCollision[]; meter:
 export function Home({ meter }: { meter: Scale }) {
   const dp = useDerivedValue(() => [{ scale: 1 / meter.value }]);
   return (
-    <Group transform={dp} color={colors.ink}>
+    <Group transform={dp} color={colors.white}>
       <Rect x={-14} y={-0.75} width={28} height={1.5} />
       <Rect x={-0.75} y={-14} width={1.5} height={28} />
     </Group>
@@ -138,7 +142,7 @@ type Dot = { x: number; y: number };
 
 /**
  * SLAM's guesses of where BB-8 is, as [x, y, weight, …]. Three tones: a guess much more likely
- * than the average is darker and larger, a much less likely one fainter and smaller.
+ * than the average is brighter and larger, a much less likely one fainter and smaller.
  */
 export const Particles = memo(function Particles({ particles, meter }: { particles: Float32Array; meter: Scale }) {
   const thin = useDerivedValue(() => 2.5 / meter.value);
@@ -164,7 +168,7 @@ export const Particles = memo(function Particles({ particles, meter }: { particl
         <Points points={typical} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.muted} />
       )}
       {likely.length > 0 && (
-        <Points points={likely} style="stroke" strokeCap="round" strokeWidth={wide} color={colors.ink} />
+        <Points points={likely} style="stroke" strokeCap="round" strokeWidth={wide} color={colors.white} />
       )}
     </>
   );
@@ -186,7 +190,7 @@ export function Halo({ pose, meter, lost }: { pose: DrawnPose; meter: Scale; los
     Math.min(1, Math.max(0, (pose.spread.value - HALO_FROM_M) / (HALO_SHOWN_M - HALO_FROM_M)))
   ));
   const line = useDerivedValue(() => 1 / meter.value);
-  const color = lost ? colors.red : colors.orange;
+  const color = lost ? colors.coral : colors.orange;
   return (
     <Group transform={transform} opacity={opacity}>
       <Circle cx={0} cy={0} r={radius} color={color} opacity={0.14} />
@@ -203,10 +207,11 @@ export function Robot({ pose, meter }: { pose: DrawnPose; meter: Scale }) {
   ]);
   return (
     <Group transform={transform}>
-      <Path path="M0 -.14 H2 V-.65 L3 0 L2 .65 V.14 H0 Z" color={colors.ink} />
-      <Circle cx={0} cy={0} r={1} color={colors.ink} />
-      <Circle cx={0} cy={0} r={0.88} color={colors.orange} />
-      <Circle cx={0} cy={0} r={0.45} color={colors.plate} />
+      <Path path="M0 -.14 H2 V-.65 L3 0 L2 .65 V.14 H0 Z" color={colors.cream} />
+      <Circle cx={0} cy={0} r={1.12} color={colors.mapUnknown} />
+      <Circle cx={0} cy={0} r={1} color={colors.ceramic} />
+      <Circle cx={0} cy={0} r={0.66} style="stroke" strokeWidth={0.3} color={colors.orange} />
+      <Circle cx={-1} cy={0} r={0.3} color={colors.tail} />
     </Group>
   );
 }

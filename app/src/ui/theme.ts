@@ -1,32 +1,47 @@
 export const colors = {
-  // Housing
-  shell: '#E8E5DC',
-  plate: '#F8F6F1',
-  recess: '#CFCBBF',
-  seam: '#C6C2B5',
-  // Ink
-  ink: '#1D1C19',
-  muted: '#635F55',
-  faint: '#8F8A7C',
-  inkLine: '#3D3A33',
-  // Controls
-  bone: '#F1EEE6',
-  orange: '#E4570B',
-  orangePressed: '#C94A06',
-  red: '#C4161C',
-  redPressed: '#961015',
-  inkPressed: '#3D3A33',
-  // BB-8's blue back LED, the one light the app draws as lit
-  backLight: '#3B82FF',
-  // Status text and surfaces, all at least 4.5:1
-  success: '#2C5A33',
-  successSurface: '#D3DFCB',
-  warning: '#6E3F00',
-  warningSurface: '#F3DDB0',
-  danger: '#A8121A',
+  // Space: the panel everything is projected on
+  space: '#1B1A1E',
+  well: '#131216',
+  panel: '#232227',
+  pressed: '#34323A',
+  // Lines
+  line: '#46525F',
+  lineDim: '#2E343C',
+  cyan: '#A9E6E6',
+  // Text
+  white: '#F7F2EB',
+  text: '#E4DFD8',
+  muted: '#A5A4AE',
+  faint: '#70757F',
+  cream: '#FCDFBD', // anything measured, and whatever is switched on
+  inkOnCream: '#1B1A1E',
+  // BB-8
+  orange: '#FF8A3D',
+  ceramic: '#F1ECE2',
+  tail: '#4DA3FF', // its blue back light
+  // Live signal
+  coral: '#F2485B',
+  coralDim: '#8A3542',
+  coralDeep: '#4A252D',
+  // The map: walls lit like a hologram
+  mapUnknown: '#17161A',
+  mapFree: '#31545F',
+  mapWall: '#A9E6E6',
+  // STOP, and nothing else
+  red: '#E8202F',
+  redPressed: '#A8101C',
+  // Status text, all at least 4.5:1 on space
+  success: '#A9E6E6',
+  warning: '#FFC27A',
+  danger: '#FF7585',
 } as const;
 
+/** One family per weight: Android picks a weight of a custom font by its name. See App.tsx. */
+export const fonts = { regular: 'Exo2-Regular', medium: 'Exo2-Medium', bold: 'Exo2-SemiBold' } as const;
+
 export const space = { xs: 4, sm: 8, md: 16, lg: 24 } as const;
+/** Every panel starts and ends on this margin. */
+export const EDGE = 20;
 export const touchTarget = 48;
 /** Below this window height, Drive tightens its spacing. */
 export const COMPACT_HEIGHT = 760;

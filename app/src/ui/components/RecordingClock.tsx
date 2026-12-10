@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { duration } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors } from '../theme';
+import { Body } from './Type';
 
 /** Red dot and elapsed time; nothing while not recording. Only this leaf ticks. */
 export function RecordingClock() {
@@ -22,13 +23,12 @@ function Running({ startedAtMs }: { startedAtMs: number }) {
   return (
     <View accessible accessibilityLabel={`Recording, ${elapsed}`} style={styles.clock}>
       <View style={styles.dot} />
-      <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.text}>Recording {elapsed}</Text>
+      <Body numberOfLines={1} color={colors.white}>Recording {elapsed}</Body>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  clock: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.red },
-  text: { color: colors.ink, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  clock: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 9, height: 9, borderRadius: 5, backgroundColor: colors.red },
 });

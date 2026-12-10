@@ -1,7 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import { isCritical } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { space } from '../theme';
+import { EDGE, space } from '../theme';
 import { Key } from './Key';
 
 type Props = { patrolling: boolean; recording: boolean; onMap: () => void };
@@ -33,5 +33,5 @@ export function DriveKeys({ patrolling, recording, onMap }: Props) {
 }
 
 const styles = StyleSheet.create({
-  keys: { flexDirection: 'row', gap: space.sm, paddingHorizontal: 20 },
+  keys: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE },
 });

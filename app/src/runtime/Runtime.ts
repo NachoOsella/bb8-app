@@ -208,7 +208,7 @@ export class Runtime {
       return;
     }
     this.aimBusy = false;
-    this.update({ aiming: true, aimHeadingDeg: 0 });
+    this.update({ aiming: true, aimHeadingDeg: this.controller.headingDeg });
   }
 
   setAimHeading(headingDeg: number): void {

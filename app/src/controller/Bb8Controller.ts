@@ -77,6 +77,10 @@ export class Bb8Controller {
     return this.firmware;
   }
 
+  get headingDeg(): number {
+    return this.lastHeading;
+  }
+
   onStateChange(cb: (state: ConnectionState) => void): () => void {
     this.stateListeners.add(cb);
     return () => this.stateListeners.delete(cb);

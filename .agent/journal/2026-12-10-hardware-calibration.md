@@ -23,7 +23,7 @@ Fix what the first real `BB-533B` session (`20261210-170019-manual.ndjson`, 70 s
 ## Not verified
 
 - Anything on the phone or robot: [hud-steering](../../docs/manual-tests/hud-steering.md), [phase-2](../../docs/manual-tests/phase-2.md) step 6, [phase-6](../../docs/manual-tests/phase-6-autonomy.md) step 8. Above all, false bumps at 50/70, and whether speed 24 starts BB-8 rolling.
-- Independent review of `protocol/` and `brain/slam/` is pending.
+- Independent review of `d6d552b`, `4ba28b6`, and `23574b2` (`protocol/` and `brain/slam/`): **APPROVED** with minor doc/comment follow-ups applied (`constants.ts` wording, `docs/07-slam.md` §9 slip-threshold limit at `vMapping = 47` and updated §12 exit-check numbers: 1.119 m best-particle / 0.427 m posterior mean vs 0.324 m baseline, −245.6%). Note from reviewer: if phase-2 step 6 still sees 0 hardware bumps at 50/70, inspect raw RX for async `07` and test D1 byte order before lowering further.
 
 ## Decisions and questions
 

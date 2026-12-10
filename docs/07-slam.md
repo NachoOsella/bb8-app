@@ -258,7 +258,7 @@ All in `brain/slam/params.ts` (tune with simulator and replay):
 | `k_scale` | 0.0005 /m | Scale random walk |
 | Initial scale | N(1; 0.05²) | Per particle |
 | `k_slip` | 3 | After collision or slip |
-| `slipSpeedMismatchMps` | 0.25 m/s | Against `MPS_PER_SPEED_UNIT` = 0.0053 m/s per `roll` unit. On `BB-533B` (2026-12-10) the earlier 0.1 and 0.0045 called 69% of driving a slip; these call 24%, nearly all of it stalls against walls and starts |
+| `slipSpeedMismatchMps` | 0.25 m/s | Against `MPS_PER_SPEED_UNIT` = 0.0053 m/s per `roll` unit. On `BB-533B` (2026-12-10) the earlier 0.1 and 0.0045 called 69% of driving a slip; these call 24%, nearly all of it stalls against walls and starts. Note: at autonomy mapping speed (`vMapping = 47`, ~0.249 m/s) or `vApproach = 34`, a stall cannot exceed 0.25 m/s; switch to a relative threshold when SLAM is re-evaluated |
 | `h` | 1.5 | Hysteresis |
 
 ## 10. Persistence and relocalization (Phase 7)
@@ -282,7 +282,7 @@ The **baseline** (Phase 3) is a single occupancy map built from raw odometry, us
 
 If this is not met after a bounded period (for example, 4 weeks of work in Phase 5), record an ADR, use the baseline with frequent re-anchoring, and continue to Phase 6. The filter can be revisited later.
 
-**Phase 5 status (2026-12-10, ADR-021):** Across the 60-run simulator exit suite (`bun tools/checkSim.ts --exit-check`, 60 s Patrol), the filter with §9 defaults scored **0.972 m** best-particle ATE (**0.353 m** posterior-mean ATE) vs **0.278 m** baseline (`−248.9%`) and lower occupancy precision/recall, and the 3 real-session reviews are still open. Per **ADR-021**, live mapping remains on `BaselineMapper` by default while `ParticleFilter` stays available in replay, benchmarks, and opt-in `RuntimeOptions.mapper = 'slam'` for re-evaluation after Phase 2 odometry calibration and Phase 6 `WallFollow`/`ReturnHome`.
+**Phase 5 status (2026-12-10, ADR-021):** Across the 60-run simulator exit suite (`bun tools/checkSim.ts --exit-check`, 60 s Patrol, after the 0.0053 m/s speed calibration), the filter with §9 defaults scored **1.119 m** best-particle ATE (**0.427 m** posterior-mean ATE) vs **0.324 m** baseline (`−245.6%`) and lower occupancy precision/recall, and the 3 real-session reviews are still open. Per **ADR-021**, live mapping remains on `BaselineMapper` by default while `ParticleFilter` stays available in replay, benchmarks, and opt-in `RuntimeOptions.mapper = 'slam'` for re-evaluation after Phase 2 odometry calibration and Phase 6 `WallFollow`/`ReturnHome`.
 
 ## 13. How to test
 

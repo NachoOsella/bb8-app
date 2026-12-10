@@ -21,9 +21,11 @@
 | 4 | While holding the joystick with one finger, tap **STOP** with a second finger (keep the first finger down for 1 s). Then start moving again and put the app in the background. | STOP brakes immediately and cancels the active drag so the 175 ms heartbeat does not restart movement until you lift and touch again. STOP stays clear of Android system navigation buttons and Drive fits cleanly without accidental scrolling. With an error banner showing, STOP and the joystick have not moved. On backgrounding, the app attempts to stop and disconnect. | [ ] |
 | 5 | Reconnect, leave the controls idle for 90 seconds, then slide along the color rail and lift on a new color. Tap **Disconnect** at the top of Drive and reconnect once more. | The LED color changes after the idle period and the robot accepts a fresh connection. | [ ] |
 
-## Aim and drive feel (once the Aim controls are available)
+## Aim and drive feel
 
-- [ ] Set a visible main LED color. Open Aim. The robot stops, the main LED turns off, and the blue LED lights. Turn in place until the blue LED faces you. Confirm, then briefly push up at low speed. The robot moves away from you, and the previous main LED color returns.
+- [ ] At Slow, touch the top of the joystick well without dragging, then touch the left side. The robot moves at once, in the direction touched. Lifting the finger stops it.
+
+- [ ] Set a visible main LED color. Tap **Aim** at the top of Drive. The robot stops, the main LED turns off, and the blue LED lights. Drag around the dial until the blue LED faces you. While dragging, tap **STOP** with a second finger: the robot stops turning and ignores that drag until you lift and touch again. Finish aiming, tap **Set forward**, then briefly push up at low speed. The robot moves away from you, and the previous main LED color returns.
 - [ ] Open Aim again, rotate, then cancel. The blue LED turns off, the main LED color returns, and pushing up still moves in the previously calibrated direction.
 - [ ] At the default speed of 130 on a clear floor, push the joystick halfway from center, then change direction. Note whether the robot starts moving without needing a full push, and whether a direction change is delayed.
 

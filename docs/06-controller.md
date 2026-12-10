@@ -103,7 +103,7 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 
 ## Joystick
 
-- The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = translationX / radius`, `y = −translationY / radius`. Angle: `heading = norm360(atan2(x, y) in degrees)` (up = 0°, right = 90°, same as the robot).
+- The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = dx / radius`, `y = −dy / radius`, where `(dx, dy)` is the finger's position from the **center of the well**. A touch counts from the first contact, without dragging; only touches inside the circle count, so a near miss on STOP never drives. Angle: `heading = norm360(atan2(x, y) in degrees)` (up = 0°, right = 90°, same as the robot).
 - **Heartbeat:** gestures emit events only when the finger moves. While the finger remains down, the component re-emits the latest position every 150–200 ms; otherwise the dead man would stop the robot while the finger is still.
 - Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 34)` to `maxSpeed` with a 1.35 exponent on the normalized radius. The floor helps overcome static friction without exceeding the selected speed cap.
 - Send: at most every 60 ms if heading changes by more than 3° or speed by more than 5. Changes of at least 12° or 20 speed units bypass the joystick throttle; the command queue still spaces writes by at least 60 ms. If unchanged, keepalive resends every 500 ms. On release: immediate, high-priority `stop`.

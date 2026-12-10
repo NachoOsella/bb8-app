@@ -1,0 +1,49 @@
+# Manual test: Phase 6 autonomy, Tap-to-Go, and safety
+
+- **Task / phase:** [Phase 6 — Autonomy](../13-roadmap.md#phase-6--autonomy-sim--phone)
+- **App commit / version:** `d3f6368`
+- **Estimated preparation:** 15 minutes
+
+## Before starting
+
+- [ ] BB-8 charged (at least 15 minutes on the base) and off the base.
+- [ ] Official app closed and no other device connected to the BB-8.
+- [ ] Phone has the latest Android APK build installed.
+- [ ] Floor cleared: ~3 × 3 m room (or boxed area) with one interior obstacle (cardboard box or chair leg) and a clear home corner marked with tape.
+- [ ] Session recording enabled before starting autonomy.
+- [ ] Measuring tape ready to measure return-home and Tap-to-Go error in cm.
+
+## Steps
+
+| # | Action | Expected result | Pass |
+|---|---|---|---|
+| 1 | Place BB-8 at the marked home spot, connect, open **Record**, then open **Map**. | Map opens on dark HUD, position reads near `X 0.00 m Y 0.00 m`, `Explore` and `Return home` keys sit above `I'm at home`, `Follow`, `Fit`. | [ ] |
+| 2 | Tap **Explore** and observe for 60–90 seconds (or until walls are outlined). | Cream mode badge reads `Exploring` / `Following wall`; BB-8 explores frontiers, reverses ~9 cm after collisions, arcs back to trace walls, and amber frontier squares + cyan dashed route appear on the map. | [ ] |
+| 3 | While BB-8 is moving autonomously, tap **STOP** (and test dragging the joystick). | BB-8 stops immediately, mode returns to manual, and the route clears. | [ ] |
+| 4 | Tap a **free** (teal) cell across the room on the map (Tap-to-Go). | Cyan crosshair target and dashed route appear immediately; BB-8 plans around mapped obstacles and stops near the tapped spot. | [ ] |
+| 5 | Tap an **unexplored** (dark) or **occupied** (cyan wall) cell on the map. | An in-place warning bar (`That spot is unexplored/occupied — go anyway?`) replaces the upper keys without covering STOP; tapping **Cancel** dismisses it cleanly. | [ ] |
+| 6 | **Long-press** a free cell and a wall cell on the map. | Diagnostic notice displays cell state, `L`, and probability `%` (`Free · L …`, `Wall · L …`). | [ ] |
+| 7 | Tap **Return home** while BB-8 is ~1–2 m away. | BB-8 routes to the home approach point, slows on final approach, stops near home, and triggers re-anchor. Measure final distance from taped home mark. | [ ] |
+| 8 | Start **Explore**, then **pick BB-8 up** off the floor and tilt it for ~1 s. | BB-8 stops, red-edged notice `BB-8 lifted — place at home` stays visible, `I'm at home` lights up, and moving BB-8 in the air does not paint fake trail/walls until you set it at home and tap **I'm at home**. | [ ] |
+| 9 | Stop recording and export the `.ndjson` session from **Sessions**. | Exported file replays cleanly in `bun run replay` and opens in `tools/viewer/index.html` with `R` (Route) and `T` (Frontiers) layers. | [ ] |
+
+## Measurements to record
+
+| Measurement | Value |
+|---|---|
+| Tap-to-Go stopping error from intended spot (cm) | |
+| Return home stopping error from taped home mark (cm) | |
+| Chair-leg / obstacle wall-follow behavior (exited cleanly without circling?) | |
+| Map canvas usability on phone height with two key rows | |
+
+## What to do if something fails
+
+- Record the step, what happened, and the approximate time.
+- Use the app's **Mark** button when the problem occurs (it is saved in the session).
+- Do not retry more than twice; export the session anyway.
+
+## Report
+
+- Recorded session: `recordings/<file>.ndjson`
+- Result: PASS / PASS WITH NOTES / FAIL
+- Notes:

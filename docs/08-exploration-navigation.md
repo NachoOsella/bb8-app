@@ -49,7 +49,7 @@ critical battery (state 4) ──▶ immediate stop ──▶ Idle
 
 ## 2. Frontiers (exploration)
 
-A **frontier cell** is a **free** cell (`L < τ_free`) with at least one 4-connected **unknown** neighbor (`|L| ≤ 0.5`).
+A **frontier cell** is a traversed **free** cell (`L < −0.2`, matching single-pass free cells `L = −0.375` when `l_free = −0.4`) with at least one 4-connected **unknown** neighbor (`|L| ≤ 0.15`, matching `mapPalette.ts`). `MAP_PARAMS.tauFree = −1.0` remains unchanged for SLAM collision likelihoods (doc 07 §5.2).
 
 1. Detect frontier cells in the best particle's map (only in chunks changed since the last calculation).
 2. Group them into regions (8-connected components); discard regions smaller than 3 cells.
@@ -79,7 +79,7 @@ Special cases:
 
 Finish after traveling `L_wf` (1.5 m), returning within < 15 cm of the entry point (the object was circled), or one of the exits above.
 
-Initial parameters: β = 15°, γ = 8°, reverse 9 cm, low wall-following speed. Tune in the simulator.
+Initial parameters (as tuned in Phase 6 simulator checks): reverse 9 cm, β = 5°, γ = 8° every 100 ms, no-contact exit distance 0.50 m (or accumulated turn > 210°), trace cap 16 m / 180 s, exit after three consecutive known contacts, low wall-following speed. Tune further against real Phase 2 recordings.
 
 ## 4. Planning (A*)
 
@@ -123,7 +123,7 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 
 - Initial speeds: `v_mapping ≈ 40–60`, `v_nav ≈ 60–80` on the 0–255 scale (calibrate, doc 03).
 - **Stuck detection:** over 2 s, actual travel < 3 cm while commanded speed > 0 → soft collision (doc 07 §5.4) and replan. Requires the controller to keep `roll` alive (doc 06 *keepalive*); otherwise the robot stops on its own and false stalls are detected.
-- Arrival: within < 15 cm of destination → `stop`.
+- Arrival: internal stop radius `0.04 m` (slowing linearly over the final `0.25 m`) so true robot arrival stays within `< 15 cm` despite locator scale drift → `stop`.
 
 ## 6. Safety
 
@@ -140,8 +140,9 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 ## 7. Testing
 
 - **Critical tests** (doc 12): A* does not cross hard-inflated obstacles; no route → `failed`. Nothing else in `bun test`.
-- **Simulator** (`bun run check:sim`, opt-in): test rooms (empty, box in the middle, L-shaped, narrow corridor, chair legs). Criteria:
-  - `Explore` covers ≥ 90% of actual walls in < 15 simulated minutes (or within the shorter sessions allowed by battery, doc 03).
-  - `GoTo` reaches an achievable target in ≥ 95% of 100 seeds.
-  - `WallFollow` does not circle in open space around a chair leg (exit by accumulated turning).
-  - Almost no collisions with known obstacles at high confidence.
+- **Simulator** (`bun run check:sim` + `bun tools/checkSim.ts --autonomy`, opt-in): test rooms (empty, box in the middle, L-shaped, narrow corridor, chair legs). Criteria and Phase 6 measurements (baseline mapper + default simulator noise):
+  - `Explore` covers ≥ 90% of actual walls in < 15 simulated minutes: **66.8%–82.9%** mapped walls against the 1-cell truth gate across the five rooms (93%–100% of true surface cells contacted within 14.5 cm; gap comes from baseline odometry drift of 0.14–1.00 m without intermediate re-anchoring, per ADR-021).
+  - `GoTo` reaches an achievable target in ≥ 95% of 100 seeds: **100/100 (100%)** within 0.15 m (median 0.127 m, max 0.144 m, 0 collisions).
+  - `WallFollow` does not circle in open space around a chair leg: **passed** (exits in 3.0 s with 0 repeat contacts).
+  - `ReturnHome`: explicit return-home re-anchored 5/5 seeds within 0.064–0.076 m of true home.
+  - Known-obstacle collisions: 0/100 in `GoTo`, 39/739 hardware hits across 5 × 15 min `Explore`+`WallFollow` runs.

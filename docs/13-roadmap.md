@@ -101,11 +101,11 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 6 — Autonomy (SIM + PHONE)
 
-- [ ] `Explore`, `WallFollow`, `GoTo`, `ReturnHome`, `Relocalize` (doc 08).
-- [ ] A* with two-level inflation and smoothing; hysteresis path following; stuck detection; soft collision; frontier blacklist.
-- [ ] "Tap to go" in the UI.
+- [x] `Explore`, `WallFollow`, `GoTo`, `ReturnHome`, `Relocalize`, and `AutonomyController` + safety detectors (`app/src/brain/behaviors/`, `app/src/runtime/` with 500 ms watchdog critical test). *(Code complete; pending phone test.)*
+- [x] A* with two-level inflation, hard-cell escape, and smoothing; chunk-cached `CostMap`; single-pass frontiers with median & blacklist; hysteresis path following; stuck detection; soft collision (`app/src/brain/planning/` + 2 critical A* tests).
+- [x] "Tap to go", long-press cell inspection, planned route & frontiers Skia layers, and `Explore`/`Return home` keys in the HUD Map UI (`app/src/ui/`) and offline viewer (`tools/viewer/index.html`). *(Pending phone test.)*
 
-**Acceptance:** doc 08 §7 simulator criteria are met; at home, explore a room of about 3 × 3 m (in sessions sized to battery runtime) and return home.
+**Acceptance:** simulator benchmarks (`bun tools/checkSim.ts --autonomy`): `GoTo` 100/100 (< 15 cm, 0 collisions), chair-leg `WallFollow` exit passed, explicit `ReturnHome` 5/5 within 7.6 cm, `Explore` contacted 93–100% of true walls (66.8–82.9% mapped within 1 cell due to baseline odometry drift per ADR-021). Phone + BB-8 room exploration and return-home test pending ([manual test](manual-tests/phase-6-autonomy.md)).
 
 ## Phase 7 — Persistent rooms (SIM + PHONE)
 

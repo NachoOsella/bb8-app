@@ -15,6 +15,7 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
   const scanning = useRuntimeSnapshot(snapshot => snapshot.scanning);
   const devices = useRuntimeSnapshot(snapshot => snapshot.devices);
   const connection = useRuntimeSnapshot(snapshot => snapshot.connection);
+  const reconnecting = useRuntimeSnapshot(snapshot => snapshot.reconnecting);
   const [chosenId, setChosenId] = useState<string>();
 
   // The robot being connected, else the one tapped, else the strongest (runtime sorts by signal).
@@ -22,7 +23,8 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
   const targetId = connectingId ?? devices.find(({ id }) => id === chosenId)?.id ?? devices[0]?.id;
   const targetName = devices.find(({ id }) => id === targetId)?.name ?? 'BB-8';
   const connecting = connectingId !== undefined;
-  const status = connectionStatus(connection);
+  const status = reconnecting && connection.kind === 'disconnected'
+    ? { label: 'Connection lost \u2014 reconnecting…', color: colors.warning } : connectionStatus(connection);
 
   const connect = () => {
     if (connecting) void runtime.disconnect();

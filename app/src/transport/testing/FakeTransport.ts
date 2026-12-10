@@ -71,6 +71,16 @@ export class FakeTransport implements BleTransport {
     this.emit({ kind: 'disconnected', reason: 'user' });
   }
 
+  /** The link drops without the app asking, as when the robot goes out of range. */
+  dropLink(): void {
+    this.deviceId = undefined;
+    this.notify = undefined;
+    this.bytes.length = 0;
+    this.mtu = 23;
+    this.epoch++;
+    this.emit({ kind: 'disconnected', reason: 'remote' });
+  }
+
   async write(_service: string, characteristic: string, data: Uint8Array) {
     if (!this.deviceId) return err({ kind: 'not-connected' } as const);
     if (this.options.stallWrite?.(characteristic)) return new Promise<never>(() => {});

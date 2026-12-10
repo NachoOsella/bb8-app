@@ -1,4 +1,5 @@
 import { PatrolBehavior, PATROL_MAX_DURATION_MS } from '../brain/behaviors/patrol';
+import type { Pose } from '../brain/map/params';
 import {
   Bb8Controller, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
   type Rgb, type SensorSample,
@@ -7,6 +8,7 @@ import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } fro
 import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
+import { LiveMap, type LiveMapDelta, type MapCollision } from './liveMap';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -23,6 +25,18 @@ export type RuntimeOptions = {
   phone?: { model: string | null; android: string | null };
 };
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
+
+type LiveMapState = {
+  pose: Readonly<Pose> | null;
+  mapDelta: LiveMapDelta | null;
+  mapPath: readonly (readonly [number, number])[];
+  mapCollisions: readonly MapCollision[];
+  lastReanchorAtMs: number | null;
+};
+
+const NO_MAP: Readonly<LiveMapState> = {
+  pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
+};
 
 export type RuntimeSnapshot = Readonly<{
   bluetoothReady: boolean;
@@ -43,11 +57,12 @@ export type RuntimeSnapshot = Readonly<{
   lastCollision: CollisionEvent | null;
   collisionCount: number;
   diagnostics: DiagnosticsSnapshot;
-} & RecordingSnapshot>;
+} & RecordingSnapshot & LiveMapState>;
 
 export class Runtime {
   private readonly controller: Bb8Controller;
   private readonly telemetry = new Telemetry();
+  private readonly liveMap = new LiveMap();
   private readonly recording: RuntimeRecording;
   private telemetryTimer?: ReturnType<typeof setTimeout>;
   private patrol?: { behavior: PatrolBehavior; timer: ReturnType<typeof setInterval>; startedAtMs: number; collision: boolean };
@@ -87,6 +102,7 @@ export class Runtime {
     lastCollision: null,
     collisionCount: 0,
     diagnostics: this.telemetry.diagnostics(),
+    ...NO_MAP,
   };
 
   constructor(
@@ -103,8 +119,11 @@ export class Runtime {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
         this.seed = Date.now() >>> 0;
+        this.liveMap.reset();
         this.update({
           connection,
+          ...this.liveMapState(),
+          lastReanchorAtMs: null,
           connectedDevice: this.snapshot.devices.find(device => device.id === id)
             ?? { id, name: null, rssi: null },
           battery: this.controller.powerState ?? null,
@@ -114,9 +133,11 @@ export class Runtime {
         this.savedAimLed = null;
         this.cancelPatrol('disconnect');
         this.telemetry.clearSensors();
+        if (this.snapshot.connection.kind === 'ready') this.liveMap.reset();
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
           latestSample: null, lastCollision: null, collisionCount: 0,
+          ...NO_MAP,
         });
         if (this.recording.busy) void this.finishRecording('disconnect');
       }
@@ -143,6 +164,10 @@ export class Runtime {
         k: 'sample', x: sample.locatorX ?? null, y: sample.locatorY ?? null, vx: sample.vx ?? null, vy: sample.vy ?? null,
         yaw: sample.yaw ?? null, ax: sample.ax ?? null, ay: sample.ay ?? null, az: sample.az ?? null,
       }, receivedAtMs);
+      if (this.snapshot.connection.kind === 'ready') {
+        const { pose, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
+        if (logBrain) this.log({ k: 'brain', pose, spread: 0, mode: this.snapshot.mode, events: [] }, receivedAtMs);
+      }
       this.scheduleTelemetry();
     });
     this.controller.onCollision(event => {
@@ -151,6 +176,10 @@ export class Runtime {
       this.telemetry.collisionCount++;
       if (this.patrol) this.patrol.collision = true;
       this.log({ k: 'collision', axis: axes, ...data }, receivedAtMs);
+      if (this.snapshot.connection.kind === 'ready') {
+        const events = this.liveMap.onCollision(receivedAtMs);
+        this.log({ k: 'brain', pose: this.liveMap.pose, spread: 0, mode: this.snapshot.mode, events }, receivedAtMs);
+      }
       this.scheduleTelemetry();
     });
     this.controller.onPower(({ state, voltage, receivedAtMs }) => {
@@ -183,6 +212,27 @@ export class Runtime {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+
+  reanchorHome(): void {
+    if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
+    const nowMs = performance.now();
+    this.log({ k: 'intent', kind: 'reanchor', source: 'button' }, nowMs);
+    const event = this.liveMap.reanchor(nowMs);
+    this.log({ k: 'reanchor', source: 'button' }, nowMs);
+    this.log({ k: 'brain', pose: this.liveMap.pose, spread: 0, mode: this.snapshot.mode, events: [event] }, nowMs);
+    this.update({ ...this.liveMapState(), lastReanchorAtMs: nowMs });
+  }
+
+  resetMap(): void {
+    if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
+    this.log({ k: 'intent', kind: 'resetMap' });
+    this.liveMap.reset();
+    this.update({ ...this.liveMapState(), lastReanchorAtMs: null });
+  }
+
+  getFullMapSnapshot(): LiveMapDelta | null {
+    return !this.disposed && this.snapshot.connection.kind === 'ready' ? this.liveMap.fullSnapshot() : null;
+  }
 
   async startScan(): Promise<void> {
     const connection = this.snapshot.connection.kind;
@@ -557,8 +607,18 @@ export class Runtime {
         collisionCount: this.telemetry.collisionCount,
         diagnostics: this.telemetry.diagnostics(),
         recordingEvents: this.recording.snapshot().recordingEvents,
+        ...(this.snapshot.connection.kind === 'ready' ? this.liveMapState() : NO_MAP),
       });
     }, TELEMETRY_INTERVAL_MS);
+  }
+
+  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs'> {
+    return {
+      pose: this.liveMap.pose,
+      mapDelta: this.liveMap.flushDelta() ?? this.snapshot.mapDelta,
+      mapPath: this.liveMap.copyPath(),
+      mapCollisions: this.liveMap.copyCollisions(),
+    };
   }
 
   private upsertDevice(device: DeviceInfo): void {

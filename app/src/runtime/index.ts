@@ -3,6 +3,9 @@ import { Runtime, type RuntimeOptions } from './Runtime';
 import { createSessionStorage } from './sessionStorage';
 
 export { Runtime, type RuntimeOptions, type RuntimeSnapshot } from './Runtime';
+export type { LiveMapDelta, MapCollision } from './liveMap';
+export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from '../brain/map/ChunkedGrid';
+export type { Pose } from '../brain/map/params';
 export type { SessionStorage } from './sessionStorage';
 export type { DiagnosticsSnapshot } from './telemetry';
 export type { SessionSummary } from '../recorder/schema';

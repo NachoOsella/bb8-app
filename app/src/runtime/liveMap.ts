@@ -5,14 +5,13 @@ import { PLANNING_PARAMS } from '../brain/planning';
 import { ParticleFilter, type MapExportCache, type SlamCollisionInput, type SlamEvent, type SlamOutput } from '../brain/slam';
 import type { SensorSample } from '../controller';
 import { wrapRad } from '../shared/angles';
+import { MPS_PER_SPEED_UNIT } from '../shared/speed';
 import { cmToM, mmPerSecToMPerSec, yawDegToThetaRad } from './adapters';
 
 const PATH_SPACING_M = 0.03;
 const MAX_PATH_POINTS = 600;
 const MAX_COLLISIONS = 200;
 const BRAIN_LOG_INTERVAL_MS = 500;
-// Match the simulator's nominal speed conversion for slip detection.
-const MPS_PER_SPEED_UNIT = 0.0045;
 const COMMAND_SPEED_TTL_MS = 550; // matches the controller's 500 ms joystick dead-man
 const HOME_POINT = [0, 0] as const;
 

@@ -17,8 +17,9 @@ export const SLAM_PARAMS = {
   resampleFraction: 1 / 2, roughenAncestorFraction: 1 / 5,
   hysteresis: 1.5, lostSpreadPosM: 0.25, lostLowLikMs: 5000,
   maxSubsampledParticles: 100,
+  // Real speed swings ±0.2 m/s around nominal on a clear floor; a stall at speed 50 or more still exceeds this.
+  slipSpeedMismatchMps: 0.25,
   // Initial tuning values for heuristics without numeric defaults in doc 07.
-  slipSpeedMismatchMps: 0.1,
   roughenPosStdM: 0.01, roughenAngStdRad: Math.PI / 180, roughenScaleStd: 0.01,
   relocalizedSpreadPosM: 0.15, lowLikelihoodThreshold: 0.2, lowLikMaxGapMs: 1000,
 };

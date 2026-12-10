@@ -102,7 +102,7 @@ Properties:
 - **Variances proportional to distance** (standard deviations ∝ √d): total noise does not depend on tick frequency.
 - **Scale is part of the state**: models a systematically slippery floor (for example, tile) rather than independent noise that averages to zero.
 - **Robot still** (`d < 0.5 cm` and `|Δθ| < 1°`): no noise is applied.
-- **After a collision** (300 ms) and when measured speed differs greatly from commanded speed: multiply `k_along` and `k_cross` by `k_slip` (pushing against a wall makes the locator "believe" it moved forward).
+- **After a collision** (300 ms) and when measured speed differs from the nominal commanded speed by more than `slipSpeedMismatchMps`: multiply `k_along` and `k_cross` by `k_slip` (pushing against a wall makes the locator "believe" it moved forward).
 
 ## 5. Observation models
 
@@ -258,6 +258,7 @@ All in `brain/slam/params.ts` (tune with simulator and replay):
 | `k_scale` | 0.0005 /m | Scale random walk |
 | Initial scale | N(1; 0.05²) | Per particle |
 | `k_slip` | 3 | After collision or slip |
+| `slipSpeedMismatchMps` | 0.25 m/s | Against `MPS_PER_SPEED_UNIT` = 0.0053 m/s per `roll` unit. On `BB-533B` (2026-12-10) the earlier 0.1 and 0.0045 called 69% of driving a slip; these call 24%, nearly all of it stalls against walls and starts |
 | `h` | 1.5 | Hysteresis |
 
 ## 10. Persistence and relocalization (Phase 7)

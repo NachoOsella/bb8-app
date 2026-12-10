@@ -66,7 +66,7 @@ Phase 4 (phone GPU):
 Phase 2:
 
 - [ ] Sphere diameter and total height.
-- [ ] Actual speed for each `speed` value (0–255) on the home floor.
+- [ ] Actual speed for each `speed` value (0–255) on the home floor. → partial, `BB-533B`, 2026-12-10: at 70, median 0.37 m/s once up to speed, p90 0.58, maximum 0.78. Nominal 0.0053 m/s per unit (`shared/speed.ts`); other speeds unmeasured.
 - [ ] Locator drift: drive a 1 m square and return; final error in cm and degrees.
 - [ ] BLE latency from command to visible movement, and from command to response.
 - [ ] Collision thresholds that detect a wall at mapping speed without triggering on rugs or uneven surfaces.

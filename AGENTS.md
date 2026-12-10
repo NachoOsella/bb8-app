@@ -15,7 +15,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 ## Current status
 
-Phase 0.2 (Bun Expo skeleton + `shared/`) and **Phase 1A implementation** (`protocol/`, `transport/`, `controller/`, `runtime/`, and `ui/` Connect + Drive screens) are complete in `app/` with passing typecheck, layer-boundary lint, Android bundle export, and 7 critical tests (~9 ms). Android phone hardware testing (Phase 0.3 BLE spike / battery runtime and Phase 1A manual drive checklist) remains open.
+Phases 0.2, 1A, 1B, and **Phase 2 code** (`protocol/` streaming & collisions, `transport/` with accepted `react-native-ble-manager` 13.0.3 per ADR-005, `controller/`, `brain/behaviors/patrol.ts`, `recorder/` NDJSON v1, `runtime/`, and the Ceramic `ui/` with Drive, Aim, Patrol, Recording, Sessions, and Diagnostics) are implemented in `app/` with passing typecheck, layer-boundary lint, Android export, and 10 critical tests (~10 ms). Phase 1A + Aim verified on Android + `BB-533B`; Phase 2 hardware checklist (`docs/manual-tests/phase-2.md`) and battery runtime measurement remain open.
 
 ## At the start of each session
 

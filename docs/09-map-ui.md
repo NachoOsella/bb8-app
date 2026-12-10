@@ -7,15 +7,17 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 | Screen | Contents | Phase |
 |---|---|---|
 | **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
-| **Drive** | Joystick, color selector, Stop (1A); back light, "Calibrate heading" button (*aim* flow), battery, max speed, Patrol (1B–2) | 1–2 |
+| **Drive** | Joystick, Stop, Aim, Patrol, Record, light color, max speed, battery | 1–2 |
 | **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
-| **Sessions** | Recording list, duration, size, share/export, delete | 2 |
+| **Sessions** | Recording list: date, duration, events, size, share, delete (confirmed) | 2 |
 | **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
 | **Expression** | Test sounds and gestures; volume; current mood | 8 |
-| **Diagnostics** | Recent packets (hex), latency, error counters, raw streaming data | 1–2 |
+| **Diagnostics** | Live sensor readings, last bump, average reply time, error count, recent packets (hex) with Hold | 1–2 |
 | **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection | ongoing |
 
-Navigation: in Phase 1A the connection state picks the screen (Drive while ready, Connect otherwise). Choose a navigation library (`expo-router` or React Navigation) when a phase adds more screens.
+Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**, Sessions or Diagnostics, reached from links in the header of both screens. A sheet survives connecting and losing the connection, and Close or Android's Back closes it. With no robot it fills the screen, so recordings can be shared with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading the sensors. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. Reconsider a library when the Map arrives.
+
+While patrolling or recording, the light-color panel gives its place to the live panel (bumps and position; elapsed time, event count, and the Bump, Corner, and Slip marks) and the screen stays awake. Aim, Patrol, and Record are push keys above the discs; a running one is latched dark and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
 
 ## UI snapshot
 
@@ -118,7 +120,7 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 - Large **Stop** button always visible on Drive and Map screens.
 - Connection states shown with text, not color alone.
 - Sounds can be disabled.
-- Keep the screen on while mapping (`expo-keep-awake`).
+- Keep the screen on while patrolling, recording, or mapping (`expo-keep-awake`).
 
 ## Visual direction: Ceramic
 
@@ -131,4 +133,6 @@ The app looks and behaves like a piece of hardware made for this droid: a **ligh
 - **Type.** System font, weights 400 and 500 (700 only for STOP), sentence case, tabular numbers for anything measured. Text contrast is at least 4.5:1.
 - **Motion.** Short and spatial: a disc melts into the control that replaces it, the switch knob slides, the needle sweeps while scanning. Native driver only, never blocking touch, and off when Android asks for reduced motion. No React state updates per frame.
 
-Phase 1A has no tabs: Drive shows while the robot is ready, and Connect otherwise. Screens added later need their own entry point (decide with the Map screen).
+Recording is the one other use of red: a small dot beside the elapsed time.
+
+See [Screens](#screens) for navigation.

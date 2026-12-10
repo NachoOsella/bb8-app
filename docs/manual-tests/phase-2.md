@@ -6,7 +6,7 @@
 
 ## Before starting
 
-- [ ] Install the Android development build with the Diagnostics, Sessions, and Patrol controls wired. Rebuild the native app if the installed build predates the file-system and sharing modules.
+- [ ] Install the Android development build. Rebuild the native app if the installed build predates the file-system, sharing, and keep-awake modules.
 - [ ] Charge the robot, take it off the base, close other BLE apps, and clear a flat area. Keep the app's Stop control in reach. Use one stable obstacle for a low-speed contact.
 
 ## Steps
@@ -14,10 +14,10 @@
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | 1 | Connect, open Diagnostics, and change the main LED color. | The command and raw incoming bytes appear. A round-trip time is shown after an acknowledged command. At rest the streaming frames may arrive as a 20-byte notification and a 2-byte tail. Error count does not rise during normal streaming. | [ ] |
-| 2 | Start a labeled recording. Drive briefly, then make one low-speed contact with the obstacle. Add a mark and stop recording. | A fresh sample appears while driving. The collision counter increases. Sessions lists a completed file with the label. | [ ] |
+| 2 | Tap **Record**. Open Diagnostics and drive briefly with it open, then make one low-speed contact with the obstacle. Close Diagnostics and, with a thumb still on the joystick, tap the **Bump** mark once. Tap **Stop rec** and open Sessions. | The sensor readings change while driving and Bumps increases. The mark shows "Bump marked" without stopping the robot. Sessions lists the file with a duration and event count. The shared file (step 3) has exactly one `mark` line. | [ ] |
 | 3 | Share the session and inspect it on the PC. | The file is NDJSON, begins with a version-1 header, contains raw RX/TX, sample, collision, and mark lines, and ends with a user footer. The timestamps do not decrease. | [ ] |
-| 4 | Start a second recording and Patrol. Let the robot touch the obstacle once, then press Stop. Repeat Patrol and take over with the joystick. | Patrol reverses, turns, then resumes. Stop cancels Patrol, and joystick takeover stops the old behavior before driving manually. | [ ] |
-| 5 | While recording, tap Disconnect and reopen Sessions. | The robot stops and disconnects. The file ends with a disconnect footer and can be shared or deleted. | [ ] |
+| 4 | Start a second recording and Patrol. Let the robot touch the obstacle once, then press Stop. Repeat Patrol, open Diagnostics and close it with Android's Back, then take over with the joystick. Leave the phone untouched for longer than its screen timeout during one Patrol. | Patrol reverses, turns, then resumes. Opening and closing Diagnostics does not interrupt it. Stop cancels Patrol, and joystick takeover stops the old behavior before driving manually. The screen does not turn off. | [ ] |
+| 5 | While recording, tap Disconnect, turn BB-8 off, and open Sessions from the Connect screen. Share the file, then delete it: tap Keep first, then Delete. | The robot stops and disconnects. The file ends with a disconnect footer. Keep leaves it in the list; Delete removes it. | [ ] |
 
 ## Record
 

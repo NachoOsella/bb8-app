@@ -41,14 +41,14 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 ## ADR-005 — Choose BLE library with a Phase 0 spike
 
-- **Status:** Pending spike
+- **Status:** Accepted (2026-12-09) — **`react-native-ble-manager` 13.0.3**
 - **Context:** Candidates as of December 2026:
   - `react-native-ble-plx` 3.5.1 (released February 2026). It has its own Expo config plugin. Its compatibility table mentions only up to RN 0.74 / Expo 51; it does not explicitly declare New Architecture support.
   - `react-native-ble-manager` 13.0.3 (released December 2026). It states that from RN 0.76 onward it supports only the New Architecture (uses codegen) and includes `app.plugin.js`.
   - Current RN: 0.88; Expo SDK 58. The New Architecture is the default.
   - `react-native-ble-nitro` 1.17 (December 2026), based on Nitro Modules. Added after the external review.
-- **Decision (revised 2026-12-09):** Run a Phase 0 spike using the criterion **"the first one that works stays,"** in this order: `react-native-ble-manager` → `react-native-ble-nitro` → `react-native-ble-plx` → **fallback**: custom Expo module in Kotlin over `BluetoothGatt` (viable because Android is the only target). Details in doc 05.
-- **Consequences:** The `BleTransport` interface isolates the choice; changing libraries later only affects `transport/`.
+- **Decision (confirmed on Android phone + `BB-533B`, 2026-12-09):** Adopted **`react-native-ble-manager` 13.0.3** — first candidate tested under "the first one that works stays." Built cleanly on Expo SDK 58 / RN 0.88.2 without native patches, scanned/connected to `BB-533B`, completed the Sphero v1 handshake, read battery state, drove smoothly, and ran Aim. Requires using GATT `write` with response consistently on `...2ba1...` (mixing `writeWithoutResponse` in `Peripheral.java` causes a write-type race on Android) and a tiny manifest plugin (`plugins/withLegacyBleLocation.cjs`) for API ≤ 30 location merge.
+- **Consequences:** The `BleTransport` interface isolates the choice; changing libraries later only affects `transport/`. Phase 2 sensor streaming validation at 10 Hz remains tracked in `docs/manual-tests/phase-2.md`.
 
 ## ADR-006 — No camera or ARCore
 

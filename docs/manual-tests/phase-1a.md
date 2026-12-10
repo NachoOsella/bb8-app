@@ -25,7 +25,7 @@
 
 - [ ] At Slow, touch the top of the joystick well without dragging, then touch the left side. The robot moves at once, in the direction touched. Lifting the finger stops it.
 
-- [ ] Set a visible main LED color. Tap **Aim** at the top of Drive. The robot stops, the main LED turns off, and the blue LED lights. Drag around the dial until the blue LED faces you. While dragging, tap **STOP** with a second finger: the robot stops turning and ignores that drag until you lift and touch again. Finish aiming, tap **Set forward**, then briefly push up at low speed. The robot moves away from you, and the previous main LED color returns.
+- [ ] Set a visible main LED color. Tap the **Aim** key above the joystick. The robot stops, the main LED turns off, and the blue LED lights. Drag around the dial until the blue LED faces you. While dragging, tap **STOP** with a second finger: the robot stops turning and ignores that drag until you lift and touch again. Finish aiming, tap **Set forward**, then briefly push up at low speed. The robot moves away from you, and the previous main LED color returns.
 - [ ] Open Aim again, rotate, then cancel. The blue LED turns off, the main LED color returns, and pushing up still moves in the previously calibrated direction.
 - [ ] At the default speed of 130 on a clear floor, push the joystick halfway from center, then change direction. Note whether the robot starts moving without needing a full push, and whether a direction change is delayed.
 

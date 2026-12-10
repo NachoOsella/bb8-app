@@ -58,17 +58,17 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 1B — Complete control (SIM + PHONE)
 
-- [ ] Remaining doc 04 §4 commands that will be used; back light; *aim* flow.
-- [ ] Diagnostics screen (recent packets in hex, latency).
-- [ ] Resolve D2 (`roll` 4 vs 5 bytes) and D5 (LED 3 vs 4 bytes).
+- [x] Remaining doc 04 §4 commands that will be used; back light; *aim* flow. *(Verified on phone + `BB-533B`.)*
+- [x] Diagnostics screen (recent packets in hex, latency). *(Pending Phase 2 phone test.)*
+- [x] Resolve D2 (`roll` 4 vs 5 bytes — 5 bytes confirmed on `BB-533B`) and D5 (LED 3 vs 4 bytes — 3 bytes confirmed on `BB-533B`).
 
 **Acceptance:** *aim* works; Diagnostics shows `MRSP 00` responses.
 
 ## Phase 2 — Sensors, recording, Patrol, and measurements (SIM + PHONE)
 
-- [ ] Streaming (doc 04 §6.5), collisions, and battery notifications using the default ATT MTU.
-- [ ] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing.
-- [ ] `Patrol` behavior (doc 08) as a session collector.
+- [x] Streaming (doc 04 §6.5), collisions, and battery notifications using the default ATT MTU. *(Independently reviewed; pending phone test.)*
+- [x] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing. *(Pending phone test.)*
+- [x] `Patrol` behavior (doc 08) as a session collector. *(Pending phone test.)*
 - [ ] Resolve D1, D3, Q5 (collision sign), Q15 (yaw sign), Q16 (motion timeout).
 - [ ] Measurements from doc 03.
 

@@ -18,9 +18,11 @@
 | 3 | Share the session and inspect it on the PC. | The file is NDJSON, begins with a version-1 header, contains raw RX/TX, sample, collision, and mark lines, and ends with a user footer. The timestamps do not decrease. | [ ] |
 | 4 | Start a second recording and Patrol. Let the robot touch the obstacle once, then press Stop. Repeat Patrol, open Diagnostics and close it with Android's Back, then take over with the joystick. Leave the phone untouched for longer than its screen timeout during one Patrol. | Patrol reverses, turns, then resumes. Opening and closing Diagnostics does not interrupt it. Stop cancels Patrol, and joystick takeover stops the old behavior before driving manually. The screen does not turn off. | [ ] |
 | 5 | While recording, tap Disconnect, turn BB-8 off, and open Sessions from the Connect screen. Share the file, then delete it: tap Keep first, then Delete. | The robot stops and disconnects. The file ends with a disconnect footer. Keep leaves it in the list; Delete removes it. | [ ] |
+| 6 | **Collision thresholds (50/70).** While recording on Slow, drive 60 s on a clear floor with turns and stops, touching nothing. Then touch a wall gently 5 times and firmly 5 times, tapping **Bump** each time. | Bumps stays at 0 on the clear floor. Note how many of the 5 gentle and 5 firm touches count. | [ ] |
 
 ## Record
 
+- False bumps on a clear floor / gentle touches detected / firm touches detected:
 - Sample rate (count sample lines over 10 s):
 - Collision magnitude and sign for the controlled contact:
 - Typical round-trip time (ms):

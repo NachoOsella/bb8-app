@@ -4,6 +4,7 @@ import {
   buildGetPowerState, buildGetVersions, buildPing, buildRoll,
   buildSetBackLed, buildSetHeading, buildSetInactivityTimeout, buildSetMainLed, buildStop,
   buildGetPersistentOptions, buildSetMotionTimeout, buildSetPersistentOptions, buildSetTemporaryOptions,
+  buildSetRotationRate,
 } from './commands';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, ROLL_FORWARD, ROLL_MODE_GO, ROLL_MODE_STOP, SOP2_RESPONSE } from './constants';
 
@@ -28,6 +29,7 @@ test('commands match doc 04 §3.5, including ADR-016 no-response movement', () =
     [buildGetPersistentOptions(13), 'FF FF 02 36 0D 01 B9'],
     [buildSetPersistentOptions(14, 0x10), 'FF FF 02 35 0E 05 00 00 00 10 A5'],
     [buildSetTemporaryOptions(15, 0x01), 'FF FF 02 37 0F 05 00 00 00 01 B1'],
+    [buildSetRotationRate(16, 0xff), 'FF FF 02 03 10 02 FF E9'],
   ] as const;
   for (const [result, hex] of cases) {
     if (!result.ok) throw new Error(JSON.stringify(result.error));

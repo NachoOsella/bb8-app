@@ -8,19 +8,17 @@ import { Label } from './Type';
 export function SteeringSwitch() {
   const runtime = useRuntime();
   const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
-  const aligned = useRuntimeSnapshot(snapshot => snapshot.aligned);
 
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel="Steer from">
       <Label style={styles.title}>Steer from</Label>
       <Option
-        label="BB-8" hint="Pushing up drives it the way it faces" value="robot" current={steering}
-        onPress={() => runtime.setSteering('robot')}
+        label="Me" hint="Pushing up always drives it the same way: away from you, once aimed" value="room" current={steering}
+        onPress={() => runtime.setSteering('room')}
       />
       <Option
-        label="Me" hint="Pushing up drives it away from you. Asks you to aim BB-8 first." value="room" current={steering}
-        // "Me" means nothing until the app knows which way that is; aiming then switches to it.
-        onPress={() => (aligned ? runtime.setSteering('room') : void runtime.beginAim())}
+        label="BB-8" hint="Pushing up drives it the way it faces" value="robot" current={steering}
+        onPress={() => runtime.setSteering('robot')}
       />
     </View>
   );

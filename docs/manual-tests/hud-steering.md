@@ -1,8 +1,8 @@
 # Manual test: HUD look and steering
 
-- Phase: ADR-022 (redesign and joystick frame)
+- Phase: ADR-022 and ADR-023 (redesign, joystick frame, and drive feel)
 - App build / commit:
-- Estimated time: 10 minutes
+- Estimated time: 15 minutes
 
 ## Before starting
 
@@ -15,11 +15,12 @@
 |---|---|---|---|
 | 1 | Open the app and scan. | Dark console with square, technical lettering (Exo 2). The sweep turns while scanning and BB-8 appears on the scope. | [ ] |
 | 2 | Connect. Walk around BB-8. | Its **blue back light is on**. On the dial, FRONT is at the top and the blue dot at the bottom. | [ ] |
-| 3 | Steer from **BB-8**. Push straight up, then release. | BB-8 leaves **with the blue light behind it**, whichever way it was facing. If it leaves toward the blue light or sideways, the test fails: note which way. | [ ] |
-| 4 | Push right and hold 2 s. Release. Push up. | It turns to its right and goes straight, without spinning on. On release the dial turns until FRONT is up again. Pushing up continues the same way. | [ ] |
-| 5 | Turn BB-8 a quarter turn with a push, send the app to the background, come back within 30 s, reconnect, and push up. | It leaves the way it was facing, not the way it first faced. | [ ] |
-| 6 | Tap **Me**. Put a finger on the dial without moving it, then drag it around until the blue light points at you. Tap **Set forward**. | Touching turns nothing; dragging turns BB-8 as much as the finger. Then **Me** is selected. | [ ] |
-| 7 | Push up, right, down, left, releasing each time. | Away from you, to your right, toward you, to your left. FRONT turns around the dial to match. | [ ] |
+| 3 | Put BB-8 down facing away from you (blue light toward you) and reconnect. Without aiming, push up, right, down, and left, releasing each time. | **Me** is selected and a cue offers **Aim now**. BB-8 goes away from you, to your right, toward you, to your left. Up means the same every time, however BB-8 ended up. | [ ] |
+| 4 | Rest a finger near the edge of the dial, without dragging, for 2 s. Then drag slowly, and then all the way. | Resting moves nothing. It creeps at first, then speeds up smoothly, toward where the finger moved **from where it landed**. Note whether the smallest pushes start it rolling. | [ ] |
+| 5 | On Slow, drive a circle and a figure of eight, then reverse direction in one drag. | It follows without sticking or jumping. Note any delay. | [ ] |
+| 6 | Turn BB-8 sideways by hand, tap **Aim now** (or **Aim**), put a finger on the dial without moving it, then drag around until the blue light points at you. Tap **Set forward**. | Touching turns nothing; dragging turns BB-8 as much as the finger, also when crossing the middle. The drawing keeps FRONT at the top; only the ring turns. The cue goes away. | [ ] |
+| 7 | Push up, right, down, left, releasing each time. Then steer from **BB-8** and push up. | As in step 3. Then, with **BB-8** selected, it leaves with the blue light behind it. | [ ] |
+| 7b | On each of Slow, Med, and Fast: push fully for 2 s in a clear line and release. | Note which is comfortable, and how far it rolls after release (cm). | [ ] |
 | 8 | Hold the stick and tap **STOP** with another finger. Repeat during Aim and during Patrol. | It stops at once and stays stopped until you lift and touch again. | [ ] |
 | 9 | Drive with the map open, tap **Me** or **Aim**, aim, and drive on. | The map and the path drawn so far do not turn or jump. | [ ] |
 | 10 | Tap **Tail light on**, then again. | The blue light goes off and on. | [ ] |
@@ -27,7 +28,9 @@
 
 ## Record
 
-- Step 3, which way it left:
+- Step 3, which way it left for each push:
+- Distance rolled after release on Slow / Med / Fast (cm):
+- Smallest push that moves it:
 - Does the dial ever disagree with the blue light? After how long?
 - Any lag while dragging, or dropped frames on Drive:
 - Phone / Android / BB-8:

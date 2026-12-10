@@ -11,7 +11,7 @@ export function AimPanel({ compact }: { compact: boolean }) {
     <View style={[styles.panel, compact && styles.panelCompact]}>
       <View style={styles.text}>
         <Body accessibilityLiveRegion="polite" color={colors.white} style={styles.instruction}>
-          Turn the dial until BB-8’s blue light points at you
+          Turn the dial until BB-8’s blue light points at you, as drawn below
         </Body>
         {!compact && <Body>Then pushing the stick up sends it away from you.</Body>}
       </View>

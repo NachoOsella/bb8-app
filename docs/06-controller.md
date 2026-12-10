@@ -84,14 +84,14 @@ There are two different uses:
 
 ### Manual mode (joystick)
 
-Connecting makes BB-8's current facing heading 0, so the app always knows where its front is (`RuntimeSnapshot.headingDeg`: the heading its stabilizer was last told to hold). The stick is read from a **frame**, `frameDeg`: the heading that pushing straight up means (ADR-022).
+Connecting makes BB-8's current facing heading 0, so the app always knows where its front is (`RuntimeSnapshot.headingDeg`: the heading its stabilizer was last told to hold). The stick is read from a **frame**, `frameDeg`: the heading that pushing straight up means (ADR-022, ADR-023).
 
 | `steering` | On screen | `frameDeg` |
 |---|---|---|
-| `'robot'` (default) | Steer from **BB-8** | BB-8's heading when the finger landed |
-| `'room'` | Steer from **Me** | the heading that aiming set |
+| `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it |
+| `'robot'` | Steer from **BB-8** | BB-8's heading when the finger landed |
 
-**The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. When the finger lifts, the frame follows BB-8 again. Every connection starts in `'robot'`.
+**The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. In `'robot'`, the frame follows BB-8 again once the finger lifts. Every connection starts in `'room'` with the frame at 0 and `aligned: false`; Drive then offers **Aim now**, without blocking driving.
 
 Aiming sets the `'room'` frame:
 

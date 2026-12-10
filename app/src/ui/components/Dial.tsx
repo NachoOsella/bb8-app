@@ -18,7 +18,7 @@ export type DialMotion = Record<
   | 'x' | 'y'
   /** How hard it is being driven, 0 to 1. */
   | 'pull'
-  /** Degrees clockwise from the top: BB-8's front, and the ring that marks its first heading. */
+  /** Degrees clockwise from the top: BB-8's front, and the ring. Its square is at the top, where pushing up goes; only aiming turns it. */
   | 'front' | 'ring',
   SharedValue<number>
 >;
@@ -33,29 +33,23 @@ export function useDialMotion(): DialMotion {
 }
 
 /** Keeps the dial turned the way BB-8 is, seen from whatever the top of the stick means right now. */
-export function useFacing({ front, ring }: DialMotion) {
+export function useFacing({ front }: DialMotion) {
   const runtime = useRuntime();
 
   useEffect(() => {
-    const turner = (value: SharedValue<number>, first: number) => {
-      let target = first;
-      value.value = first;
-      return (degrees: number) => {
-        const turn = wrapDeg(degrees - target); // the short way around
-        if (turn === 0) return;
-        target += turn;
-        value.value = withTiming(target, TURN);
-      };
+    const facing = () => {
+      const { headingDeg, frameDeg } = runtime.getSnapshot();
+      return headingDeg - frameDeg;
     };
-    const { headingDeg, frameDeg } = runtime.getSnapshot();
-    const turnFront = turner(front, headingDeg - frameDeg);
-    const turnRing = turner(ring, -frameDeg);
+    let target = facing();
+    front.value = target;
     return runtime.subscribe(() => {
-      const now = runtime.getSnapshot();
-      turnFront(now.headingDeg - now.frameDeg);
-      turnRing(-now.frameDeg);
+      const turn = wrapDeg(facing() - target); // the short way around
+      if (turn === 0) return;
+      target += turn;
+      front.value = withTiming(target, TURN);
     });
-  }, [runtime, front, ring]);
+  }, [runtime, front]);
 }
 
 function polar(radius: number, degrees: number) {

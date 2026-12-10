@@ -7,12 +7,12 @@ import {
 import { fieldsForMasks, PacketCollector, parseAsyncMessage } from '../../app/src/protocol';
 import type { SessionHeader, SessionLine } from '../../app/src/recorder/schema';
 import { wrapRad } from '../../app/src/shared/angles';
+import { MPS_PER_SPEED_UNIT } from '../../app/src/shared/speed';
 import { cmToM, yawDegToThetaRad } from '../../app/src/runtime/adapters';
 import { quantizedToRgba } from '../../app/src/shared/mapPalette';
 import type { Frame, FrameCollision, FrameMark, FramesLine, NavigationBrainLine } from './framesSchema';
 
 const FRAME_MS = 100;
-const METERS_PER_SPEED_UNIT = 0.0045; // Matches Simulator.ts.
 export type Mapper = 'slam' | 'baseline';
 type Options = { fromRx?: boolean; seed?: number; params?: unknown; mapper?: Mapper; emitFrames?: boolean };
 export type Trajectory = (Readonly<Pose> & { t: number; spreadPosM?: number })[];
@@ -95,7 +95,7 @@ export function replay(lines: readonly SessionLine[], options: Options = {}) {
       }
       case 'cmd':
         animation = line.source === 'animation';
-        commandedSpeedMps = line.kind === 'roll' ? (line.speed ?? 0) * METERS_PER_SPEED_UNIT : 0;
+        commandedSpeedMps = line.kind === 'roll' ? (line.speed ?? 0) * MPS_PER_SPEED_UNIT : 0;
         break;
       case 'reanchor':
         // The re-anchor changes the map pose, not the locator's coordinate frame.

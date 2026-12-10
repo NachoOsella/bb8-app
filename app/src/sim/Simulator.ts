@@ -4,13 +4,13 @@ import {
 } from '../protocol';
 import { headingToThetaRad, norm360, wrapRad, YAW_SIGN } from '../shared/angles';
 import { createRng, type Rng } from '../shared/rng';
+import { MPS_PER_SPEED_UNIT } from '../shared/speed';
 import { RoomGeometry, roomInMapFrame } from './geometry';
 import { encodeCollision, encodeSample, signed16 } from './packets';
 import { DEFAULT_SIM_NOISE, type Room, type SimNoiseParams, type SimPose, type TruthData, type TruthGrid } from './types';
 
 const RADIUS_M = 0.035; // doc 07 §5.1
 const STEP_MS = 10;
-const METERS_PER_SPEED_UNIT = 0.0045;
 const MAX_ACCEL = 1.1; // m/s²
 const TURN_RATE = 420 * Math.PI / 180; // rad/s
 const MAX_STREAM_HZ = 400; // doc 04 §6.1
@@ -68,7 +68,7 @@ export class Simulator {
 
   roll(speed: number, headingDeg: number, go = true): void {
     this.target = go ? wrapRad(headingToThetaRad(headingDeg) + this.headingOffset) : this.theta;
-    this.targetVelocity = go ? Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)) * METERS_PER_SPEED_UNIT : 0;
+    this.targetVelocity = go ? Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)) * MPS_PER_SPEED_UNIT : 0;
   }
 
   setHeading(headingDeg: number): void {
@@ -195,7 +195,7 @@ export class Simulator {
   private impact(nx: number, ny: number, strength: number, impactSpeed: number): CollisionData | undefined {
     const { meth, xt, xspd, yt, yspd, dead } = this.collisionConfig;
     if (meth === 0 || this.now < this.nextCollisionAt) return;
-    const speed = Math.min(BYTE_MASK, Math.round(impactSpeed / METERS_PER_SPEED_UNIT));
+    const speed = Math.min(BYTE_MASK, Math.round(impactSpeed / MPS_PER_SPEED_UNIT));
     const ax = signed16(strength * (nx * Math.sin(this.theta) - ny * Math.cos(this.theta)) * ACCEL_SCALE);
     const ay = signed16(strength * (nx * Math.cos(this.theta) + ny * Math.sin(this.theta)) * ACCEL_SCALE);
     const magX = signed16(Math.abs(ax));

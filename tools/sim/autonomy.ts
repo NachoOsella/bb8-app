@@ -5,11 +5,11 @@ import { contactPoint } from '../../app/src/brain/map/raster';
 import { CostMap } from '../../app/src/brain/planning';
 import type { SensorSample } from '../../app/src/protocol';
 import { wrapRad, yawDegToThetaRad } from '../../app/src/shared/angles';
+import { MPS_PER_SPEED_UNIT } from '../../app/src/shared/speed';
 import type { SimEvent } from '../../app/src/sim/Simulator';
 import type { NavigationBrainLine } from '../replay/framesSchema';
 
 const BRAIN_INTERVAL_MS = 500;
-const METERS_PER_SPEED_UNIT = 0.0045; // Matches Simulator.ts.
 
 export type AutonomyIntent = { behavior: 'explore' } | { behavior: 'goto'; target: Point };
 type SimBrainEvent = BaselineEvent | BrainEvent | { kind: 'SimContact'; t: number; known: boolean };
@@ -84,7 +84,7 @@ export class SimAutonomy {
     if (reanchor) this.events.push(this.mapper.reanchor(t));
 
     const { command } = result;
-    if (command.kind !== 'none') this.commandedSpeedMps = command.kind === 'roll' ? command.speed * METERS_PER_SPEED_UNIT : 0;
+    if (command.kind !== 'none') this.commandedSpeedMps = command.kind === 'roll' ? command.speed * MPS_PER_SPEED_UNIT : 0;
     return { command, brain: this.snapshot(t, softCollision), reanchor };
   }
 

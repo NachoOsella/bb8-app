@@ -187,9 +187,9 @@ Inactivity: **600 s** by default, **60 s** minimum. VERIFIED [S8: `sphero.js` co
 | `30` | **Roll** | `speed u8`, `heading u16`, `mode u8`, `reverse u8` | CONFLICT: see note |
 | `31` | Boost | 3 bytes | Names uncertain. |
 | `33` | Set raw motors | `leftMode u8`, `leftSpeed u8`, `rightMode u8`, `rightSpeed u8` | Modes: 0 off, 1 forward, 2 backward, 3 brake, 4 ignore. |
-| `34` | Set motion timeout | `u16` ms | D6: timeout may apply only if option `ENABLE_MOTION_TIMEOUT` (`0x10`) is enabled. It is unknown whether BB-8 has it enabled or what value it uses. See "Keep movement alive." |
-| `35` / `36` | Set / Get persistent options | `u32` flags | |
-| `37` / `38` | Set / Get temporary options | `u32` flags | |
+| `34` | Set motion timeout | `u16` ms | D6: applies only while persistent option bit 4 (`0x10`, motion timeouts) is set [S8]. It is unknown whether BB-8 ships with it set or what value it uses. See "Keep movement alive." |
+| `35` / `36` | Set / Get persistent options | `u32` flags | Set writes the config block, so send it only when a bit changes. Bit 4 (`0x10`) enables motion timeouts [S8]. |
+| `37` / `38` | Set / Get temporary options | `u32` flags | Bit 0 (`0x01`): stop on disconnect, the robot stops rolling when the BLE link drops [S8]. Cleared on sleep. UNVERIFIED on BB-8. |
 | `3A` | Get SKU | — | |
 | `50`–`57` | Macros (run, save temp, save, delete, init, abort, get/set status) | — | UNVERIFIED [S9: ROS driver for Sphero 2.0]. **Not verified on BB-8.** |
 
@@ -199,7 +199,7 @@ Inactivity: **600 s** by default, **60 s** minimum. VERIFIED [S8: `sphero.js` co
 
 **Rotate in place:** `roll` with `speed = 0`, `mode = 1` (GO), and the new heading. With `mode = 0` (STOP), the robot brakes instead of turning.
 
-**Keep movement alive:** `spherov2` (`SpheroEduAPI` mode) **resends speed every 0.8 s** while the robot moves [S1]. This project does the same: while `speed > 0`, resend the last `roll` every 500 ms even when unchanged (doc 06). Also, if firmware has a motion timeout (D6), configure it to ~1.5 s as a safety net: if the app hangs, the robot stops on its own.
+**Keep movement alive:** `spherov2` (`SpheroEduAPI` mode) **resends speed every 0.8 s** while the robot moves [S1]. This project does the same: while `speed > 0`, resend the last `roll` every 500 ms even when unchanged (doc 06). As a safety net that does not depend on the app, startup sets the motion timeout to **1500 ms** (enabling persistent bit 4 first if it is clear) and turns on temporary *stop on disconnect*: if the app hangs or the link drops, the robot stops on its own (doc 06 §Startup).
 
 ---
 
@@ -394,7 +394,7 @@ On `05`, `spherov2` sends a `ping` to keep it awake. [S1] This project does the 
 2. `get versions` → record in session header (doc 11).
 3. `get power state` → record; if battery is low, warn and do not start mapping.
 4. `set inactivity timeout` → **60 s** (ADR-016).
-4b. If D6 is confirmed: `set motion timeout` → ~1500 ms.
+4b. Motion safety, best effort (a failure is logged and startup goes on): `set temporary options` → `01` (stop on disconnect); `get persistent options` and, only if bit `0x10` is clear, `set persistent options` with it set; `set motion timeout` → 1500 ms.
 4c. `set heading` → 0: wherever BB-8 faces now becomes heading 0, even if it stayed awake, turned, since the last connection. Before the locator, so both agree (ADR-022).
 5. `configure locator` → `flags=0, x=0, y=0, tare=0`.
 6. `configure collision detection` → values from 8.2.
@@ -415,7 +415,7 @@ On disconnect: stop streaming (`MASK=0, MASK2=0`), `roll` STOP, and optionally `
 | D3 | Configure locator DLEN | Document says 2, fields total 7 | Phase 2: send 7 bytes and verify MRSP `00` and locator reset |
 | D4 | Macros on BB-8 | Only documented for Sphero 2.0 | Ideas for later: `get macro status` and see whether it returns `04`/`05` |
 | D5 | `set main LED` bytes | 3 (`spherov2`) vs 4 with `FLAG` (API 1.x) | **Resolved (protocol)** on `BB-533B` (2026-12-09): 3 bytes returned `MRSP 00`; confirm visual color change in Phase 0/1B |
-| D6 | Motion timeout | Enabled by default? What value? | Phase 2: read options (`02 36`/`02 38`) and measure whether the robot stops without resends |
+| D6 | Motion timeout | Enabled by default? Does `34` take effect on BB-8? | Startup now sets bit 4 and 1500 ms (section 10, 4b). Phone test: kill the app while BB-8 rolls and check it stops within ~1.5 s (doc 15 Q16) |
 | D7 | `get charger state` (`00 26`) byte value | Docs cite `00`/`01`/`02`, but `BB-533B` returned `0x42` (2026-12-09) | Read on and off the inductive charging base (Q13) |
 
 ---
@@ -429,6 +429,6 @@ On disconnect: stop streaming (`MASK=0, MASK2=0`), `roll` STOP, and optionally `
 - **[S5]** Alistair Buxton's BB-8 Python driver and derivatives: building SOP2 with response and timeout-reset bits. `https://gist.github.com/ali1234/5e5758d9c591090291d6`
 - **[S6]** `sphero-pwn` (npm): SOP2 and big-endian integers.
 - **[S7]** Sphero SDK, *Details on the Sphero API* (API v2, for contrast): `https://sdk.sphero.com/documentation/api-documents`
-- **[S8]** `orbotix/sphero.js`: command comments (default and minimum inactivity timeout).
+- **[S8]** `orbotix/sphero.js` (`lib/devices/sphero.js`, `lib/commands/sphero.js`): command comments (default and minimum inactivity timeout; motion timeout CID `34`; persistent option bits, bit 4 motion timeouts; temporary option bit 0 stop on disconnect; `u16`/`u32` big-endian arguments). `https://github.com/orbotix/sphero.js`
 - **[S9]** ROS `sphero_driver` (source): asynchronous message IDs and macro CIDs. `https://docs.ros.org/en/groovy/api/sphero_driver/html/sphero__driver_8py_source.html`
 - General specification: *Sphero API 1.20/1.50* (Orbotix PDF, cited by `spherov2` and gobot). The original `orbotix/DeveloperResources` repository was unavailable during research; if the PDF is found, cross-check tables 4.x and 6.x.

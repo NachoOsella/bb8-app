@@ -3,6 +3,7 @@ import {
   buildConfigureCollision, buildConfigureLocator, buildEnablePowerNotifications, buildSetDataStreaming,
   buildGetPowerState, buildGetVersions, buildPing, buildRoll,
   buildSetBackLed, buildSetHeading, buildSetInactivityTimeout, buildSetMainLed, buildStop,
+  buildGetPersistentOptions, buildSetMotionTimeout, buildSetPersistentOptions, buildSetTemporaryOptions,
 } from './commands';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, ROLL_FORWARD, ROLL_MODE_GO, ROLL_MODE_STOP, SOP2_RESPONSE } from './constants';
 
@@ -23,6 +24,10 @@ test('commands match doc 04 §3.5, including ADR-016 no-response movement', () =
     [buildSetDataStreaming(9, DEFAULT_STREAMING), 'FF FF 02 11 09 0E 00 28 00 01 00 01 E0 00 00 0D 80 00 00 3E'],
     [buildConfigureCollision(10, DEFAULT_COLLISION), 'FF FF 02 12 0A 07 01 32 46 32 46 1E CB'],
     [buildConfigureLocator(11, { flags: 0, x: -2, y: 300, yawTare: -90 }), 'FF FF 02 13 0B 08 00 FF FE 01 2C FF A6 08'],
+    [buildSetMotionTimeout(12, 1500), 'FF FF 02 34 0C 03 05 DC D9'],
+    [buildGetPersistentOptions(13), 'FF FF 02 36 0D 01 B9'],
+    [buildSetPersistentOptions(14, 0x10), 'FF FF 02 35 0E 05 00 00 00 10 A5'],
+    [buildSetTemporaryOptions(15, 0x01), 'FF FF 02 37 0F 05 00 00 00 01 B1'],
   ] as const;
   for (const [result, hex] of cases) {
     if (!result.ok) throw new Error(JSON.stringify(result.error));

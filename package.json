@@ -4,7 +4,9 @@
   "scripts": {
     "start": "bun run --cwd app start",
     "test": "bun run --cwd app test",
-    "typecheck": "bun run --cwd app typecheck",
+    "typecheck": "bun run --cwd app typecheck && bun run --cwd app typecheck:tools",
+    "sim": "bun tools/sim/index.ts",
+    "replay": "bun tools/replay/index.ts",
     "lint": "bun run --cwd app lint",
     "check:sim": "bun run --cwd app check:sim",
     "check:replay": "bun run --cwd app check:replay"

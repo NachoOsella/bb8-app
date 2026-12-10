@@ -8,8 +8,9 @@
     "test": "bun test",
     "typecheck": "bunx --bun tsc --noEmit",
     "lint": "bunx --bun eslint .",
-    "check:sim": "bun -e \"console.log('No simulator scenarios yet (Phase 3)')\"",
-    "check:replay": "bun -e \"console.log('No replay sessions yet (Phase 3)')\""
+    "typecheck:tools": "bunx --bun tsc -p ../tools/tsconfig.json",
+    "check:sim": "cd .. && bun tools/checkSim.ts",
+    "check:replay": "cd .. && bun tools/checkReplay.ts"
   },
   "dependencies": {
     "expo": "~58.1.2",

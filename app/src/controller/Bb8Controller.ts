@@ -1,11 +1,13 @@
 import {
-  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, ASYNC_DID_SLEEP, ASYNC_WILL_SLEEP, BLE_SERVICE,
-  BYTE_MASK, CMD_SAFE_INTERVAL_MS, INACTIVITY_TIMEOUT_SECONDS,
+  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, BLE_SERVICE, BYTE_MASK, CMD_SAFE_INTERVAL_MS,
+  DEFAULT_COLLISION, DEFAULT_LOCATOR, DEFAULT_STREAMING, INACTIVITY_TIMEOUT_SECONDS,
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
   buildGetPowerState, buildGetVersions, buildPing, buildSetBackLed, buildSetHeading,
-  buildSetInactivityTimeout, buildSetMainLed,
-  parsePowerState, parseVersions, type ProtocolError,
+  buildConfigureCollision, buildConfigureLocator, buildEnablePowerNotifications,
+  buildSetDataStreaming, buildSetInactivityTimeout, buildSetMainLed,
+  fieldsForMasks, parseAsyncMessage, parsePowerState, parseVersions, type AsyncPacket,
+  type CollisionConfig, type LocatorConfig, type ProtocolError, type StreamingConfig, type StreamingField,
 } from '../protocol';
 import { norm360, wrapDeg } from '../shared/angles';
 import { err, ok, type Result } from '../shared/result';
@@ -13,8 +15,9 @@ import type { BleTransport, DisconnectReason, TransportError } from '../transpor
 import { CommandQueue } from './CommandQueue';
 import { transitionConnection, type ConnectionEvent } from './connectionMachine';
 import {
-  systemScheduler, type ConnectionState, type ControllerError, type DiagnosticEvent, type PowerState,
-  type Rgb, type Scheduler, type TimerHandle, type VersionsInfo,
+  systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type DiagnosticEvent,
+  type PacketTrace, type PowerEvent, type PowerState, type Rgb, type SampleEvent, type Scheduler,
+  type TimerHandle, type VersionsInfo,
 } from './types';
 
 const CONNECT_TIMEOUT_MS = 10_000;
@@ -24,6 +27,8 @@ const JOYSTICK_MIN_SPEED = 34;
 const JOYSTICK_CURVE_EXPONENT = 1.35;
 const DEAD_MAN_MS = 500; // doc 06
 const LED_OFF: Rgb = { r: 0, g: 0, b: 0 };
+const STREAMING_OFF = { ...DEFAULT_STREAMING, mask: 0, mask2: 0 };
+const HEX_BYTES = Array.from({ length: BYTE_MASK + 1 }, (_, byte) => byte.toString(16).padStart(2, '0').toUpperCase());
 
 type Outcome<T> = Result<T, ControllerError>;
 type HandshakeStep = Extract<ControllerError, { kind: 'handshake' }>['step'];
@@ -31,6 +36,7 @@ type StartupStep = Extract<ControllerError, { kind: 'startup' }>['step'];
 
 type Session = {
   queue: CommandQueue;
+  fields: readonly StreamingField[];
   unsubscribe?: () => void;
   cancelWakeWait?: () => void;
   idlePing?: TimerHandle;
@@ -40,6 +46,10 @@ export class Bb8Controller {
   private connection: ConnectionState = { kind: 'idle' };
   private readonly stateListeners = new Set<(state: ConnectionState) => void>();
   private readonly diagnosticListeners = new Set<(event: DiagnosticEvent) => void>();
+  private readonly sampleListeners = new Set<(event: SampleEvent) => void>();
+  private readonly collisionListeners = new Set<(event: CollisionEvent) => void>();
+  private readonly powerListeners = new Set<(event: PowerEvent) => void>();
+  private readonly packetListeners = new Set<(trace: PacketTrace) => void>();
   private readonly removeTransportListener: () => void;
   private session?: Session;
   private closing?: Promise<void>;
@@ -91,14 +101,35 @@ export class Bb8Controller {
     return () => this.diagnosticListeners.delete(cb);
   }
 
+  onSample(cb: (event: SampleEvent) => void): () => void {
+    this.sampleListeners.add(cb);
+    return () => this.sampleListeners.delete(cb);
+  }
+
+  onCollision(cb: (event: CollisionEvent) => void): () => void {
+    this.collisionListeners.add(cb);
+    return () => this.collisionListeners.delete(cb);
+  }
+
+  onPower(cb: (event: PowerEvent) => void): () => void {
+    this.powerListeners.add(cb);
+    return () => this.powerListeners.delete(cb);
+  }
+
+  onPacketTrace(cb: (trace: PacketTrace) => void): () => void {
+    this.packetListeners.add(cb);
+    return () => this.packetListeners.delete(cb);
+  }
+
   async connect(deviceId: string): Promise<Outcome<void>> {
     if (this.disposed || this.closing || this.session) return this.notReady();
 
     const queue = new CommandQueue(this.transport, this.scheduler, error => {
       this.reportError(error);
       this.stopAndReport();
-    }, () => this.scheduler.now() < this.deadManDeadline);
-    const session: Session = { queue };
+    }, () => this.scheduler.now() < this.deadManDeadline,
+    (bytes, atMs) => this.tracePacket('tx', bytes, atMs));
+    const session: Session = { queue, fields: fieldsForMasks(DEFAULT_STREAMING.mask, DEFAULT_STREAMING.mask2) };
     this.session = session;
     this.lastHeading = 0;
     this.transition({ kind: 'connect', deviceId });
@@ -125,14 +156,23 @@ export class Bb8Controller {
     const power = await this.retryStartup(session, 'getPowerState', async () =>
       this.parse(await queue.enqueue(buildGetPowerState), parsePowerState));
     if (!power.ok) return this.failConnection(session, power.error);
-
-    const timeout = await this.retryStartup(session, 'setInactivityTimeout', () =>
-      queue.enqueue(seq => buildSetInactivityTimeout(seq, INACTIVITY_TIMEOUT_SECONDS)));
-    if (!timeout.ok) return this.failConnection(session, timeout.error);
-
     if (!this.isCurrent(session)) return this.notReady();
     this.firmware = versions.value;
     this.battery = power.value;
+
+    const setup = [
+      ['setInactivityTimeout', (seq: number) => buildSetInactivityTimeout(seq, INACTIVITY_TIMEOUT_SECONDS)],
+      ['resetLocator', (seq: number) => buildConfigureLocator(seq, DEFAULT_LOCATOR)],
+      ['configureCollisions', (seq: number) => buildConfigureCollision(seq, DEFAULT_COLLISION)],
+      ['enablePowerNotifications', (seq: number) => buildEnablePowerNotifications(seq, true)],
+      ['configureStreaming', (seq: number) => buildSetDataStreaming(seq, DEFAULT_STREAMING)],
+    ] as const;
+    for (const [step, build] of setup) {
+      const result = await this.retryStartup(session, step, () => queue.enqueue(build));
+      if (!result.ok) return this.failConnection(session, result.error);
+    }
+
+    if (!this.isCurrent(session)) return this.notReady();
     session.idlePing = this.scheduler.setInterval(() => {
       if (this.readyQueue() === queue && !queue.moving) this.ping(queue);
     }, IDLE_PING_MS);
@@ -143,6 +183,7 @@ export class Bb8Controller {
   private async handshake(session: Session): Promise<Outcome<void>> {
     const handshakeWrite = async (step: HandshakeStep, characteristic: string, data: Uint8Array) => {
       if (!this.isCurrent(session)) return this.notReady();
+      this.tracePacket('tx', data, this.scheduler.now());
       const result = await this.transport.write(BLE_SERVICE, characteristic, data, { withResponse: true });
       return result.ok ? result : this.handshakeError(step, result.error);
     };
@@ -153,22 +194,35 @@ export class Bb8Controller {
     if (!txPower.ok) return txPower;
     if (!this.isCurrent(session)) return this.notReady();
 
+    let notificationRtt: number | undefined;
+    let notificationAsync: AsyncPacket[] | undefined;
     const collector = new PacketCollector(packet => {
-      if (!this.isCurrent(session)) return;
+      if (this.session !== session) return;
       if (packet.kind === 'response') {
-        if (!session.queue.receive(packet)) {
+        const rtt = session.queue.receive(packet);
+        if (rtt !== undefined) notificationRtt = rtt;
+        else if (!this.closing) {
           this.diagnose({ kind: 'unexpected-response', seq: packet.seq, receivedAtMs: this.scheduler.now() });
         }
-      } else if (packet.id === ASYNC_DID_SLEEP) {
-        void this.close('remote', false);
-      } else if (packet.id === ASYNC_WILL_SLEEP && this.connection.kind === 'ready') {
-        this.ping(session.queue);
+      } else if (!this.closing) {
+        (notificationAsync ??= []).push(packet);
       }
     }, event => this.diagnose({ ...event, receivedAtMs: this.scheduler.now() }));
 
-    const subscription = await this.transport.subscribe(
-      ROBOT_SERVICE, RESPONSE_CHARACTERISTIC, data => collector.push(data),
-    );
+    const subscription = await this.transport.subscribe(ROBOT_SERVICE, RESPONSE_CHARACTERISTIC, data => {
+      if (this.session !== session) return;
+      const atMs = this.scheduler.now();
+      notificationRtt = undefined;
+      collector.push(data);
+      // Publish arrival bytes before decoded events can trigger another write.
+      const messages = notificationAsync;
+      notificationAsync = undefined;
+      this.tracePacket('rx', data, atMs, notificationRtt);
+      if (messages) for (const packet of messages) {
+        if (!this.isCurrent(session)) break;
+        this.handleAsync(session, packet, atMs);
+      }
+    });
     if (!subscription.ok) return this.handshakeError('subscribe', subscription.error);
     if (!this.isCurrent(session)) {
       subscription.value();
@@ -195,6 +249,33 @@ export class Bb8Controller {
       ping = await session.queue.enqueue(buildPing);
     }
     return ping.ok ? ok(undefined) : ping;
+  }
+
+  private handleAsync(session: Session, packet: AsyncPacket, receivedAtMs: number): void {
+    const parsed = parseAsyncMessage(packet, session.fields);
+    if (!parsed.ok) {
+      this.diagnose({ kind: 'invalid-async', id: packet.id, cause: parsed.error, receivedAtMs });
+      return;
+    }
+    const message = parsed.value;
+    switch (message?.kind) {
+      case 'sample':
+        for (const cb of this.sampleListeners) cb({ sample: message.sample, receivedAtMs });
+        break;
+      case 'collision':
+        for (const cb of this.collisionListeners) cb({ ...message.collision, receivedAtMs });
+        break;
+      case 'power':
+        if (this.battery) this.battery = { ...this.battery, state: message.state };
+        for (const cb of this.powerListeners) cb({ state: message.state, voltage: this.battery?.voltage ?? null, receivedAtMs });
+        break;
+      case 'will-sleep':
+        if (this.connection.kind === 'ready') this.ping(session.queue);
+        break;
+      case 'did-sleep':
+        void this.close('remote', false);
+        break;
+    }
   }
 
   private async retryStartup<T>(
@@ -250,7 +331,7 @@ export class Bb8Controller {
     queue.roll(value, this.lastHeading);
   }
 
-  driveJoystick(x: number, y: number, maxSpeed: number): void {
+  driveJoystick(x: number, y: number, maxSpeed: number) {
     const queue = this.readyQueue();
     if (!queue) return;
     const radius = Number.isFinite(x) && Number.isFinite(y) ? Math.min(1, Math.hypot(x, y)) : 0;
@@ -261,8 +342,9 @@ export class Bb8Controller {
         Math.pow((radius - JOYSTICK_DEAD_ZONE) / (1 - JOYSTICK_DEAD_ZONE), JOYSTICK_CURVE_EXPONENT))
       : 0;
     if (speed === 0) {
-      if (queue.moving) this.stopAndReport();
-      return;
+      if (!queue.moving) return;
+      this.stopAndReport();
+      return { kind: 'stop' } as const;
     }
 
     const now = this.scheduler.now();
@@ -283,6 +365,7 @@ export class Bb8Controller {
     this.lastJoystickSpeed = speed;
     this.lastHeading = heading;
     queue.roll(speed, heading);
+    return { kind: 'roll', speed, heading } as const;
   }
 
   private readonly checkDeadMan = (): void => {
@@ -332,6 +415,10 @@ export class Bb8Controller {
   }
 
   aimHeading(headingDeg: number): void {
+    this.rotateInPlace(headingDeg);
+  }
+
+  rotateInPlace(headingDeg: number): void {
     const queue = this.readyQueue();
     if (!queue || !Number.isFinite(headingDeg)) return;
     this.clearJoystick();
@@ -359,6 +446,28 @@ export class Bb8Controller {
     return result.ok ? ok(undefined) : result;
   }
 
+  async configureStreaming(config: StreamingConfig = DEFAULT_STREAMING): Promise<Outcome<void>> {
+    const session = this.session;
+    if (!session || this.readyQueue() !== session.queue) return this.notReady();
+    if (config.m !== 1) return err({ kind: 'protocol', cause: { kind: 'invalid-parameter', field: 'm', value: config.m } });
+    const fields = fieldsForMasks(config.mask, config.mask2);
+    const result = await this.sendSetting(session.queue, seq => buildSetDataStreaming(seq, config));
+    if (result.ok) session.fields = fields;
+    return result;
+  }
+
+  configureCollisions(config: CollisionConfig = DEFAULT_COLLISION): Promise<Outcome<void>> {
+    return this.sendSetting(this.readyQueue(), seq => buildConfigureCollision(seq, config));
+  }
+
+  resetLocator(config: LocatorConfig = DEFAULT_LOCATOR): Promise<Outcome<void>> {
+    return this.sendSetting(this.readyQueue(), seq => buildConfigureLocator(seq, config));
+  }
+
+  enablePowerNotifications(enabled = true): Promise<Outcome<void>> {
+    return this.sendSetting(this.readyQueue(), seq => buildEnablePowerNotifications(seq, enabled));
+  }
+
   async getPowerState(): Promise<Outcome<PowerState>> {
     const queue = this.readyQueue();
     if (!queue) return this.notReady();
@@ -383,6 +492,10 @@ export class Bb8Controller {
     this.removeTransportListener();
     this.stateListeners.clear();
     this.diagnosticListeners.clear();
+    this.sampleListeners.clear();
+    this.collisionListeners.clear();
+    this.powerListeners.clear();
+    this.packetListeners.clear();
   }
 
   private close(reason: DisconnectReason, stop: boolean): Promise<void> {
@@ -392,7 +505,7 @@ export class Bb8Controller {
 
     this.clearJoystick();
     // Queue STOP synchronously, before any pending roll can claim the next write.
-    const stopped = stop ? session.queue.stop(this.lastHeading) : undefined;
+    const stopped = stop ? session.queue.stop(this.lastHeading, seq => buildSetDataStreaming(seq, STREAMING_OFF)) : undefined;
     if (!stop) this.clearSession();
     this.closing = Promise.resolve().then(async () => {
       try {
@@ -431,6 +544,14 @@ export class Bb8Controller {
 
   private reportError(error: ControllerError): void {
     this.diagnose({ kind: 'command-error', error, receivedAtMs: this.scheduler.now() });
+  }
+
+  private tracePacket(dir: PacketTrace['dir'], bytes: Uint8Array, atMs: number, rttMs?: number): void {
+    if (this.packetListeners.size === 0) return;
+    let hex = '';
+    for (const byte of bytes) hex += (hex ? ' ' : '') + HEX_BYTES[byte]!;
+    const trace: PacketTrace = { dir, hex, atMs, rttMs };
+    for (const cb of this.packetListeners) cb(trace);
   }
 
   private diagnose(event: DiagnosticEvent): void {

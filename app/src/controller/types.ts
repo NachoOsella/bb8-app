@@ -1,7 +1,12 @@
-import type { CollectorDiagnostic, ProtocolError } from '../protocol';
+import type { CollectorDiagnostic, CollisionData, ProtocolError, SensorSample } from '../protocol';
 import type { DisconnectReason, TransportError } from '../transport/BleTransport';
 
-export type { PowerState, Rgb, VersionsInfo } from '../protocol';
+export type { PowerState, Rgb, SensorSample, VersionsInfo } from '../protocol';
+
+export type SampleEvent = { sample: SensorSample; receivedAtMs: number };
+export type CollisionEvent = CollisionData & { receivedAtMs: number };
+export type PowerEvent = { state: number; voltage: number | null; receivedAtMs: number };
+export type PacketTrace = { dir: 'tx' | 'rx'; hex: string; atMs: number; rttMs?: number };
 
 export type ConnectionState =
   | { kind: 'idle' }
@@ -18,11 +23,13 @@ export type ControllerError =
   | { kind: 'robot'; code: number; cid: number; did: number }
   | { kind: 'not-ready'; state: ConnectionState['kind'] }
   | { kind: 'handshake'; step: 'antiDos' | 'txPower' | 'subscribe' | 'wake'; cause: TransportError }
-  | { kind: 'startup'; step: 'getVersions' | 'getPowerState' | 'setInactivityTimeout'; cause: ControllerError };
+  | { kind: 'startup'; step: 'getVersions' | 'getPowerState' | 'setInactivityTimeout' | 'resetLocator'
+      | 'configureCollisions' | 'enablePowerNotifications' | 'configureStreaming'; cause: ControllerError };
 
 export type DiagnosticEvent = { receivedAtMs: number } & (
   | CollectorDiagnostic
   | { kind: 'unexpected-response'; seq: number }
+  | { kind: 'invalid-async'; id: number; cause: ProtocolError }
   | { kind: 'command-error'; error: ControllerError }
 );
 

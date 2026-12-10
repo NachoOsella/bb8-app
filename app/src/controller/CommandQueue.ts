@@ -15,7 +15,7 @@ const CLOSED: Result<never, ControllerError> = err({ kind: 'not-ready', state: '
 type CommandResult = Result<Uint8Array, ControllerError>;
 type Build = (seq: number) => Result<Uint8Array, ProtocolError>;
 type Job = { build: Build; resolve: (result: CommandResult) => void };
-type Pending = { did: number; cid: number; job: Job; timer?: TimerHandle };
+type Pending = { did: number; cid: number; job: Job; sentAtMs: number; timer?: TimerHandle };
 
 export class CommandQueue {
   private readonly jobs: Job[] = [];
@@ -27,6 +27,7 @@ export class CommandQueue {
   private nextWriteAt = -Infinity;
   private wakeTimer?: TimerHandle;
   private stopJob?: Job;
+  private beforeStop?: Job;
   private stopResult?: Promise<CommandResult>;
   private rollPending = false;
   private rollSpeed = 0;
@@ -39,6 +40,7 @@ export class CommandQueue {
     private readonly scheduler: Scheduler,
     private readonly onRollError: (error: ControllerError) => void,
     private readonly canSendRoll: () => boolean = () => true,
+    private readonly onTx?: (bytes: Uint8Array, atMs: number) => void,
   ) {}
 
   get moving(): boolean {
@@ -62,7 +64,7 @@ export class CommandQueue {
     this.drain();
   }
 
-  stop(heading: number): Promise<CommandResult> {
+  stop(heading: number, beforeStop?: Build): Promise<CommandResult> {
     if (this.closed) return Promise.resolve(CLOSED);
     this.rollPending = false;
     this.rollSpeed = 0;
@@ -70,6 +72,8 @@ export class CommandQueue {
     this.cancelKeepalive();
     if (this.stopResult) return this.stopResult;
 
+    // On disconnect, write streaming-off before STOP without waiting for its robot reply.
+    if (beforeStop) this.beforeStop = { build: beforeStop, resolve: () => {} };
     this.stopResult = new Promise(resolve => {
       this.stopJob = {
         build: seq => buildStop(seq, heading),
@@ -83,16 +87,16 @@ export class CommandQueue {
     return this.stopResult;
   }
 
-  receive({ seq, mrsp, data }: ResponsePacket): boolean {
+  receive({ seq, mrsp, data }: ResponsePacket): number | undefined {
     const response = this.pending.get(seq);
-    if (!response) return false;
+    if (!response) return;
 
     this.pending.delete(seq);
     if (response.timer !== undefined) this.scheduler.clearTimeout(response.timer);
     response.job.resolve(mrsp === MRSP.OK
       ? ok(data)
       : err({ kind: 'robot', code: mrsp, did: response.did, cid: response.cid }));
-    return true;
+    return this.scheduler.now() - response.sentAtMs;
   }
 
   close(): void {
@@ -103,6 +107,7 @@ export class CommandQueue {
     if (this.wakeTimer !== undefined) this.scheduler.clearTimeout(this.wakeTimer);
     this.stopJob?.resolve(CLOSED);
     this.stopJob = undefined;
+    this.beforeStop = undefined;
     this.activeJob?.resolve(CLOSED);
     for (const job of this.jobs) job.resolve(CLOSED);
     this.jobs.length = 0;
@@ -131,8 +136,9 @@ export class CommandQueue {
       return;
     }
 
-    const job = this.stopJob ?? this.jobs.shift();
-    this.stopJob = undefined;
+    const job = this.beforeStop ?? this.stopJob ?? this.jobs.shift();
+    if (this.beforeStop) this.beforeStop = undefined;
+    else this.stopJob = undefined;
     if (!job) {
       this.rollPending = false;
       if (!this.canSendRoll()) return;
@@ -164,11 +170,13 @@ export class CommandQueue {
     const startedAt = this.scheduler.now();
     const expectsRobotReply = bytes[1] === SOP2_RESPONSE;
     // Register before writing: notifications can arrive before the GATT write promise settles.
-    const response: Pending | undefined = expectsRobotReply && job ? { did: bytes[2]!, cid: bytes[3]!, job } : undefined;
+    const response: Pending | undefined = expectsRobotReply && job
+      ? { did: bytes[2]!, cid: bytes[3]!, job, sentAtMs: startedAt } : undefined;
     if (response) this.pending.set(seq, response);
     const mtuPayload = this.transport.mtu - 3;
     const limit = mtuPayload > 0 ? mtuPayload : DEFAULT_MTU_PAYLOAD;
     try {
+      this.onTx?.(bytes, startedAt);
       for (let offset = 0; offset < bytes.length; offset += limit) {
         const fragment = bytes.length <= limit ? bytes : bytes.subarray(offset, offset + limit);
         const result = await this.transport.write(ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, GATT_WRITE);

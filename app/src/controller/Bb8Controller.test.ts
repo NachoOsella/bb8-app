@@ -59,7 +59,7 @@ async function readyController(drop: (did: number, cid: number) => boolean = () 
   });
   const controller = new Bb8Controller(transport, clock);
   const connected = controller.connect('BB-test');
-  await clock.advance(600);
+  await clock.advance(840);
   expect(await connected).toEqual({ ok: true, value: undefined });
   transport.commands.length = 0;
   return { controller, transport, clock };

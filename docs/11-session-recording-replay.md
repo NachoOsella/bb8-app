@@ -44,7 +44,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `reanchor` | `source` (`button`/`returnHome`) | UI / runtime |
 | `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation) | runtime |
 | `ml` | `modelId`, `modelVersion`, `weightsSha256`, `featureVersion`, `actionSetVersion`, selected `policy`/`action` | brain / runtime (Phase 9) |
-| `footer` | `reason` (`user`, `disconnect`, `error`), optional `eventCount` (excludes header/footer) | runtime |
+| `footer` | `reason` (`user`, `disconnect`, `error`), optional `eventCount` (excludes header/footer), optional `stats` (`SessionStats`: duration, active drive time, distance, speeds, area, collisions, marks, modes, battery, samples, BLE gaps) | runtime |
 
 **Rule:** `rx` and `tx` are the source of truth. `sample` and `collision` are conveniences: they can always be regenerated from `rx` using the current `protocol/`. If the parser changes, replay uses `rx`.
 
@@ -68,7 +68,8 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 
 `Paths.document` is app-private storage (`/data/user/0/<package>/files/`); direct `adb pull` fails without root.
 
-- **Share** on the Sessions screen (using `expo-sharing`): normal option.
+- Older recordings without `footer.stats` (or cut short without a footer) are summarized once on demand by `SessionStorage` using `parseSessionStats` and cached in `recordings/stats-cache.json` (keyed by filename and byte size) so historical and per-session stats load quickly without re-parsing every NDJSON file.
+- **Share** on the Stats → Sessions screen (using `expo-sharing`): normal option.
 - With a development build (debuggable), over USB:
   ```bash
   adb exec-out run-as <package> tar -cf - files/recordings | tar -xf - -C ./

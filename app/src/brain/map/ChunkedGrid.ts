@@ -62,6 +62,22 @@ export class ChunkedGrid {
     chunk.revision++;
   }
 
+  get chunkCount(): number {
+    return this.chunks.size;
+  }
+
+  chunkRevision(cx: number, cy: number): number | undefined {
+    return this.chunks.get(`${cx},${cy}`)?.revision;
+  }
+
+  forEachChunk(visit: (cx: number, cy: number, revision: number, data: Readonly<Int8Array>) => void): void {
+    for (const [key, { revision, data }] of this.chunks) {
+      const separator = key.indexOf(',');
+      // The bytes are borrowed for the visit; callers must not mutate or retain them.
+      visit(Number(key.slice(0, separator)), Number(key.slice(separator + 1)), revision, data);
+    }
+  }
+
   canIncrementFrom(lastRevisions: ReadonlyMap<ChunkKey, number>): boolean {
     for (const [key, revision] of lastRevisions) {
       const chunk = this.chunks.get(key);

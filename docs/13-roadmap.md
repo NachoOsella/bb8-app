@@ -69,7 +69,7 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 - [x] Streaming (doc 04 §6.5), collisions, and battery notifications using the default ATT MTU. *(Independently reviewed; pending phone test.)*
 - [x] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing. *(Pending phone test.)*
 - [x] `Patrol` behavior (doc 08) as a session collector. *(Pending phone test.)*
-- [ ] Resolve D1, D3, Q5 (collision sign), Q15 (yaw sign), Q16 (motion timeout).
+- [ ] Resolve D1, D3, Q5 (collision sign), Q16 (motion timeout).
 - [ ] Measurements from doc 03.
 
 **Acceptance:** at least 5 sessions exported to the PC (1 m square, front and side collisions, one 90° turn, 2 Patrol sessions); doc 03 has real measurements. See the [manual test](manual-tests/phase-2.md).

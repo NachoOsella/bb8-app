@@ -199,7 +199,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - The **Ceramic** look is replaced by the **HUD** in doc 09. Skia now also draws the dial, the scope, and the speed trace (ADR-017 already brought it in). Add `expo-font` as a direct dependency (Expo already installs it) and bundle **Exo 2** (SIL Open Font License) in `app/assets/fonts/`.
 - **Rejected alternatives:**
   - *Re-read the robot's heading during a drag:* holding the stick sideways would spin BB-8 forever, through BLE latency.
-  - *Drive the dial from IMU yaw:* its turn direction is unverified (Q15). The heading the stabilizer was last told to hold is always in the same frame as `roll`.
+  - *Drive the dial from IMU yaw:* its turn direction was unverified (Q15, since resolved as R9). The heading the stabilizer was last told to hold is always in the same frame as `roll`.
   - *Aurebesh or film logos:* Lucasfilm property (`AGENTS.md` rule 8).
 - **Consequences:** Drive needs no aiming. If someone turns BB-8 by hand faster than it can stabilize, or its gyro drifts, the dial is off by that much; reconnecting or aiming fixes it. Needs a [phone test](manual-tests/hud-steering.md).
 - **Affected docs:** 03, 04, 06, 09, `AGENTS.md`.

@@ -420,8 +420,8 @@ function runFromSession(rows) {
         if (typeof row.x !== 'number' || typeof row.y !== 'number') break;
         origin ??= row;
         yaw0 ??= row.yaw;
-        // Units and signs as tools/replay/run.ts: cm from the first sample, yaw clockwise (YAW_SIGN).
-        const theta = typeof row.yaw === 'number' ? Math.PI / 2 - (row.yaw - yaw0) * Math.PI / 180
+        // Units and signs as tools/replay/run.ts: cm from the first sample, yaw counterclockwise (YAW_SIGN).
+        const theta = typeof row.yaw === 'number' ? Math.PI / 2 + (row.yaw - yaw0) * Math.PI / 180
           : frames[at].rawPose?.theta ?? Math.PI / 2;
         frames.push({ t: row.t, pose, rawPose: { x: (row.x - origin.x) / 100, y: (row.y - origin.y) / 100, theta }, mode, chunks: [] });
         break;

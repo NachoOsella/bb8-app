@@ -71,6 +71,6 @@ Phase 2:
 - [ ] BLE latency from command to visible movement, and from command to response.
 - [ ] Collision thresholds that detect a wall at mapping speed without triggering on rugs or uneven surfaces.
 - [ ] Battery runtime in mapping mode with streaming active.
-- [ ] Yaw turn direction (90° right turn) — Q15.
+- [x] Yaw turn direction: counterclockwise (doc 15 R9).
 - [ ] Does the robot stop if `roll` is no longer resent? After how many seconds? — D6/Q16.
 - [ ] Rate of false collisions caused by the head at mapping speed.

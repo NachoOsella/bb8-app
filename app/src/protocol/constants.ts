@@ -35,6 +35,7 @@ export const CID_CONFIGURE_COLLISION = 0x12; // doc 04 §8.2 [S3]
 export const CID_CONFIGURE_LOCATOR = 0x13; // doc 04 §7.1 [S1, S2]
 export const CID_SET_INACTIVITY_TIMEOUT = 0x25; // doc 04 §4.1 [S1]
 export const CID_SET_HEADING = 0x01; // doc 04 §4.2 [S1]
+export const CID_SET_ROTATION_RATE = 0x03; // doc 04 §4.2 [S1][S8]: u8, units of 0.784°/s
 export const CID_SET_MAIN_LED = 0x20; // doc 04 §4.2 [S1], D5
 export const CID_SET_BACK_LED = 0x21; // doc 04 §4.2 [S1]
 export const CID_ROLL = 0x30; // doc 04 §4.2 [S1], D2

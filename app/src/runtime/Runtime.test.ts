@@ -1,0 +1,78 @@
+import { expect, test } from 'bun:test';
+import type { Scheduler, TimerHandle } from '../controller';
+import { CID_ROLL, DID_SPHERO, ROLL_MODE_GO, ROLL_MODE_STOP } from '../protocol';
+// eslint-disable-next-line no-restricted-imports -- The runtime safety test exercises the real controller against a simulated robot.
+import { Simulator } from '../sim/Simulator';
+// eslint-disable-next-line no-restricted-imports -- Test-only transport injected through the runtime's BLE interface.
+import { SimTransport } from '../transport/testing/SimTransport';
+import { Runtime } from './Runtime';
+
+class FakeClock implements Scheduler {
+  private time = 0;
+  private nextId = 0;
+  private readonly timers = new Map<TimerHandle, { at: number; callback: () => void; everyMs?: number }>();
+
+  now = (): number => this.time;
+
+  setTimeout = (callback: () => void, delayMs: number): TimerHandle => this.add(callback, delayMs);
+  setInterval = (callback: () => void, delayMs: number): TimerHandle => this.add(callback, delayMs, delayMs);
+  clearTimeout = (id: TimerHandle): void => { this.timers.delete(id); };
+  clearInterval = this.clearTimeout;
+
+  private add(callback: () => void, delayMs: number, everyMs?: number): TimerHandle {
+    const id = ++this.nextId;
+    this.timers.set(id, { at: this.time + delayMs, callback, everyMs });
+    return id;
+  }
+
+  async advance(ms: number): Promise<void> {
+    const end = this.time + ms;
+    // Let asynchronous transport writes settle between virtual timer callbacks.
+    await Bun.sleep(0);
+    for (;;) {
+      const next = [...this.timers].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next) break;
+      const [id, timer] = next;
+      this.time = timer.at;
+      if (timer.everyMs === undefined) this.timers.delete(id);
+      else timer.at += timer.everyMs;
+      timer.callback();
+      await Bun.sleep(0);
+    }
+    this.time = end;
+  }
+}
+
+test('autonomy sends STOP at 500 ms without a fresh streaming sample', async () => {
+  const clock = new FakeClock();
+  const transport = new SimTransport(new Simulator({
+    name: 'empty', bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 1));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock });
+  const rollModes = () => transport.commands
+    .filter(command => command.did === DID_SPHERO && command.cid === CID_ROLL)
+    .map(command => command.data[3]);
+
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1000);
+    await connecting;
+    expect(runtime.getSnapshot().connection.kind).toBe('ready');
+
+    runtime.startExplore();
+    await clock.advance(25);
+    transport.step(100); // One sample, arriving between brain ticks.
+    await clock.advance(499);
+    expect(runtime.getSnapshot().mode).toBe('explore');
+    expect(rollModes()).toEqual([ROLL_MODE_STOP, ROLL_MODE_GO]);
+
+    await clock.advance(1);
+    expect(runtime.getSnapshot().mode).toBe('manual');
+    expect(rollModes()).toEqual([ROLL_MODE_STOP, ROLL_MODE_GO, ROLL_MODE_STOP]);
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});

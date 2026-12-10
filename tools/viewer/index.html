@@ -97,8 +97,10 @@ th:first-child { text-align: left; }
 .pairs dt { color: var(--muted); white-space: nowrap; }
 .pairs dd { margin: 0; text-align: right; white-space: nowrap; }
 .pairs .wide dd { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-#robot table { table-layout: fixed; }
+#robot table, #scores table { table-layout: fixed; }
 #robot th:first-child { width: 26%; }
+#scores th:first-child { width: 42%; }
+#confidence.lost { color: var(--danger); font-weight: 500; }
 #hint { color: var(--muted); }
 #layers ul { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 #layers label { display: flex; align-items: center; gap: 8px; min-height: 27px; cursor: pointer; }
@@ -120,7 +122,10 @@ th:first-child { text-align: left; }
 #log .new i { background: var(--red); }
 #log .known i { background: var(--green); }
 #log .mark i { background: var(--ink); border-radius: 0; }
-#log .mode { color: var(--muted); }
+#log .lost { color: var(--danger); font-weight: 500; }
+#log .lost i { border: 2px solid var(--red); }
+#log .found i { border: 2px solid var(--green); }
+#log .mode, #log .quietly { color: var(--muted); }
 #log .now { background: var(--plate); box-shadow: inset 4px 0 0 var(--orange); }
 #log li.later { opacity: 0.55; }
 
@@ -202,6 +207,8 @@ th:first-child { text-align: left; }
     </table>
     <dl class="pairs">
       <div class="wide"><dt>Mode</dt><dd id="mode">–</dd></div>
+      <div class="wide slam" hidden><dt>Confidence</dt><dd id="confidence">–</dd></div>
+      <div class="wide slam" hidden><dt>Spread</dt><dd id="spread">–</dd></div>
       <div class="wide"><dt>Collisions</dt><dd id="collisions">–</dd></div>
     </dl>
   </section>
@@ -211,7 +218,7 @@ th:first-child { text-align: left; }
     <p id="hint">Click the map to read a cell.</p>
     <dl class="pairs" id="cell" hidden></dl>
   </section>
-  <section id="scores" hidden><h2>Scores</h2><div id="score-sets"></div></section>
+  <section id="scores" hidden><table></table></section>
   <section id="events"><h2>Events</h2><ol id="log"></ol></section>
   <section id="about" hidden><h2>Recording</h2><dl class="pairs"></dl></section>
 </aside>
@@ -273,7 +280,7 @@ function parseFile(text) {
   let json = first;
   if (!json) { try { json = JSON.parse(text); } catch { /* reported below */ } }
   if (json?.version === 1 && json.grid && json.trajectory) return { kind: 'truth', data: json, skipped: 0 };
-  if (json?.baseline) return { kind: 'metrics', data: json, skipped: 0 };
+  if (json?.baseline || json?.slam) return { kind: 'metrics', data: json, skipped: 0 };
   throw new Error('it is not a replay, recording, truth, or metrics file');
 }
 
@@ -339,8 +346,9 @@ const clearNotes = () => $('notes').replaceChildren();
 
 // ---------- The run being viewed ----------
 
-// One shape for both sources: { mapped, res, size, palette, frames, times, hits, marks, log, checkpoints }.
-// A frame is { t, pose, rawPose, mode, refresh, chunks, particles, jump }.
+// One shape for both sources: { mapped, res, size, palette, frames, times, hits, marks, log, checkpoints, located }.
+// located: a particle filter wrote spread and confidence.
+// A frame is { t, pose, rawPose, mode, refresh, chunks, particles, spread, confidence, jump }.
 let run = null;
 let now = 0; // ms of replay time
 let index = 0; // last frame at or before now
@@ -362,7 +370,10 @@ function defaultPalette() {
   return { minQ: -127, rgba };
 }
 
-const EVENT_NAMES = { NewObstacle: ['New obstacle', 'new'], KnownObstacleHit: ['Known obstacle', 'known'], Reanchored: ['Re-anchored at home', 'mark'] };
+const EVENT_NAMES = {
+  NewObstacle: ['New obstacle', 'new'], KnownObstacleHit: ['Known obstacle', 'known'], Reanchored: ['Re-anchored at home', 'mark'],
+  Lost: ['Position lost', 'lost'], Relocalized: ['Position found again', 'found'], Resampled: ['Particles resampled', 'quietly'],
+};
 
 function runFromFrames({ meta, frames }) {
   const built = emptyRun({
@@ -375,6 +386,7 @@ function runFromFrames({ meta, frames }) {
     const spot = row.pose ?? row.rawPose;
     built.frames.push({
       t: row.t, pose: row.pose, rawPose: row.rawPose, mode: row.mode, refresh: row.fullRefresh, particles: row.particles,
+      spread: row.spread, confidence: row.confidence,
       jump: events.some(event => event.kind === 'Reanchored'),
       chunks: (row.chunks ?? []).map(({ cx, cy, rev, q }) => ({ cx, cy, rev, q: Int8Array.from(q) })),
     });
@@ -441,6 +453,7 @@ const CHECKPOINT = 100; // frames
 
 function finishRun(built) {
   built.times = built.frames.map(frame => frame.t);
+  built.located = built.frames.some(frame => frame.spread || typeof frame.confidence === 'number');
   const chunks = new Map();
   built.frames.forEach((frame, n) => {
     applyChunks(chunks, frame);
@@ -642,6 +655,7 @@ function paint() {
   if (on.truth && files.truth) drawTruthRoom(files.truth.data);
   if (on.grid) drawGrid();
   if (run) {
+    if (on.robot && frame.pose) drawHalo(frame); // under the paths and hits, so it never tints them
     if (on.raw) drawPath(upTo(index, 'rawPose'), color.ink, 4, 0.3);
     if (on.truth && files.truth) drawTruthPath(files.truth.data);
     if (on.path) drawPath(upTo(index, 'pose'), color.orange, 2, 1);
@@ -809,6 +823,22 @@ function drawHome() {
   pen.fillText('Home', x + 8 * dpr, y + 5 * dpr);
 }
 
+const HALO_FROM = 0.015; // m of spread, as the phone's map
+
+/** The robot is most likely inside: two spreads, the radius the calibration score uses (doc 07). */
+function drawHalo({ pose, spread, confidence }) {
+  if (!(spread?.posM >= HALO_FROM)) return;
+  pen.fillStyle = pen.strokeStyle = confidence === 0 ? color.red : color.orange;
+  pen.lineWidth = 1.5 * dpr;
+  pen.beginPath();
+  pen.arc(X(pose.x), Y(pose.y), 2 * spread.posM * view.scale * dpr, 0, 2 * Math.PI);
+  pen.globalAlpha = 0.1;
+  pen.fill();
+  pen.globalAlpha = 0.8;
+  pen.stroke();
+  pen.globalAlpha = 1;
+}
+
 function drawRobot({ x, y, theta }) {
   const radius = robotSize();
   const px = X(x), py = Y(y);
@@ -880,16 +910,21 @@ function drawMarks() {
   }
 }
 
+/** A dot's area follows its weight against the average, so an even cloud is an even gray. */
 function drawParticles(values) {
-  let heaviest = 0;
-  for (let n = 2; n < values.length; n += 3) heaviest = Math.max(heaviest, values[n]);
+  const dots = [];
+  let total = 0;
   for (let n = 0; n + 2 < values.length; n += 3) {
-    const x = X(values[n]), y = Y(values[n + 1]);
-    pen.globalAlpha = 0.2 + 0.7 * (heaviest ? values[n + 2] / heaviest : 0);
-    for (const [side, fill] of [[5 * dpr, color.plate], [3 * dpr, color.ink]]) { // edged, to show on walls
-      pen.fillStyle = fill;
-      pen.fillRect(x - side / 2, y - side / 2, side, side);
-    }
+    dots.push([values[n], values[n + 1], values[n + 2]]);
+    total += values[n + 2];
+  }
+  dots.sort((a, b) => a[2] - b[2]); // the likeliest on top
+  for (const [x, y, weight] of dots) {
+    const times = total ? weight * dots.length / total : 1;
+    const radius = 1.75 * dpr * Math.min(2, Math.max(0.75, Math.sqrt(times)));
+    pen.globalAlpha = Math.min(1, Math.max(0.5, 0.75 * times));
+    disc(X(x), Y(y), radius + 0.5 * dpr, color.plate); // edged, to show on walls
+    disc(X(x), Y(y), radius, times > 1.5 ? color.ink : color.muted);
   }
   pen.globalAlpha = 1;
 }
@@ -989,6 +1024,13 @@ function showState() {
   }));
   $('mode').textContent = modeName(frame?.mode) ?? '–';
 
+  const { spread, confidence } = frame ?? {};
+  const lost = confidence === 0;
+  for (const row of document.querySelectorAll('.slam')) row.hidden = !run?.located;
+  $('confidence').textContent = lost ? 'Lost' : typeof confidence === 'number' ? `${number(confidence * 100, 0)}%` : '–';
+  $('confidence').classList.toggle('lost', lost);
+  $('spread').textContent = spread ? `${number(spread.posM, 2)} m · ${number(spread.angRad * 180 / Math.PI, 1)}°` : '–';
+
   const hits = run?.hits.filter(hit => hit.at <= index) ?? [];
   const known = hits.filter(hit => hit.known).length;
   $('collisions').textContent = !run ? '–' : run.mapped ? `${hits.length - known} new, ${known} known` : String(hits.length);
@@ -1063,22 +1105,37 @@ function markLog() {
   if (gap < 0 || gap + item.offsetHeight > list.clientHeight) list.scrollTop += gap - list.clientHeight / 2;
 }
 
-const SCORES = { ateRmseM: ['ATE RMSE', v => (v == null ? '–' : `${number(v, 3)} m`)], occupancyPrecision: ['Precision', v => number(v, 3)], occupancyRecall: ['Recall', v => number(v, 3)], matchedSamples: ['Samples', v => number(v, 0)] };
+const meters = v => (v == null ? '–' : `${number(v, 3)} m`);
+const SCORES = {
+  ateRmseM: ['ATE RMSE', meters],
+  occupancyPrecision: ['Precision', v => number(v, 3)],
+  occupancyRecall: ['Recall', v => number(v, 3)],
+  calibration: ['Calibration', v => (v == null ? '–' : `${number(v * 100, 1)}%`)],
+  meanSpreadPosM: ['Mean spread', meters],
+  maxSpreadPosM: ['Max spread', meters],
+  matchedSamples: ['Samples', v => number(v, 0)],
+};
+const SLAM_ONLY = ['calibration', 'meanSpreadPosM', 'maxSpreadPosM']; // the baseline has no spread, so null there is not a missing score
+const MAPPERS = { baseline: 'Baseline', slam: 'SLAM' };
 
-/** One set per mapper, so SLAM will sit below the baseline. */
+/** One column per mapper. */
 function showScores() {
   const mappers = Object.entries(files.metrics?.data ?? {}).filter(([, scores]) => scores && typeof scores === 'object');
   $('scores').hidden = !mappers.length;
-  $('score-sets').replaceChildren(...mappers.flatMap(([mapper, scores]) => {
-    const list = document.createElement('dl');
-    list.className = 'pairs';
-    const keys = Object.keys(scores).filter(key => key in SCORES || typeof scores[key] === 'number');
-    fillPairs(list, keys.map(key => {
+  const present = (key, scores) => (key in SCORES ? key in scores : typeof scores[key] === 'number') && !(SLAM_ONLY.includes(key) && scores[key] == null);
+  const keys = [...new Set([...Object.keys(SCORES), ...mappers.flatMap(([, scores]) => Object.keys(scores))])]
+    .filter(key => mappers.some(([, scores]) => present(key, scores)));
+  const line = (tag, name, values) => {
+    const row = document.createElement('tr');
+    row.append(textElement('th', name), ...values.map(value => textElement(tag, value)));
+    return row;
+  };
+  $('scores').querySelector('table').replaceChildren(
+    line('th', 'Scores', mappers.map(([mapper]) => MAPPERS[mapper] ?? mapper)),
+    ...keys.map(key => {
       const [name, show] = SCORES[key] ?? [key, v => number(v, 3)];
-      return [name, show(scores[key])];
+      return line('td', name, mappers.map(([, scores]) => (present(key, scores) ? show(scores[key]) : '')));
     }));
-    return mappers.length > 1 ? [textElement('p', mapper), list] : [list];
-  }));
 }
 
 function showAbout() {

@@ -8,7 +8,7 @@ import {
   type Rgb, type Scheduler, type SensorSample, type TimerHandle,
 } from '../controller';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
-import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
+import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 import { mmPerSecToMPerSec } from './adapters';
@@ -109,6 +109,7 @@ export type RuntimeSnapshot = Readonly<{
   latestSample: SensorSample | null;
   lastCollision: CollisionEvent | null;
   collisionCount: number;
+  liveStats: SessionStats | null;
   diagnostics: DiagnosticsSnapshot;
 } & RecordingSnapshot & LiveMapState>;
 
@@ -165,6 +166,7 @@ export class Runtime {
     latestSample: null,
     lastCollision: null,
     collisionCount: 0,
+    liveStats: null,
     diagnostics: this.telemetry.diagnostics(),
     ...NO_MAP,
   };
@@ -190,15 +192,19 @@ export class Runtime {
     this.controller.onStateChange(connection => {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
+        const nowMs = this.scheduler.now();
         this.seed = Date.now() >>> 0;
         this.liveMap.reset(this.seed);
+        const battery = this.controller.powerState ?? null;
+        this.telemetry.startSession(nowMs, battery);
         this.update({
           connection,
           ...this.liveMapState(),
           lastReanchorAtMs: null,
           connectedDevice: this.snapshot.devices.find(device => device.id === id)
             ?? { id, name: null, rssi: null },
-          battery: this.controller.powerState ?? null,
+          battery,
+          liveStats: this.telemetry.liveStats(nowMs),
         });
         this.publishHeading();
         this.applyTailLight();
@@ -216,7 +222,7 @@ export class Runtime {
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
           aligned: false, steering: 'room',
-          latestSample: null, lastCollision: null, collisionCount: 0,
+          latestSample: null, lastCollision: null, collisionCount: 0, liveStats: null,
           ...NO_MAP,
         });
         if (this.recording.busy) void this.finishRecording('disconnect');
@@ -239,8 +245,7 @@ export class Runtime {
     });
     this.controller.onSample(({ sample, receivedAtMs }) => {
       this.brainLoop.onSample(receivedAtMs);
-      this.telemetry.latestSample = sample;
-      this.telemetry.lastSampleAtMs = receivedAtMs;
+      this.telemetry.recordSample(sample, receivedAtMs);
       this.log({
         k: 'sample', x: sample.locatorX ?? null, y: sample.locatorY ?? null, vx: sample.vx ?? null, vy: sample.vy ?? null,
         yaw: sample.yaw ?? null, ax: sample.ax ?? null, ay: sample.ay ?? null, az: sample.az ?? null,
@@ -253,8 +258,7 @@ export class Runtime {
     });
     this.controller.onCollision(event => {
       const { axes, receivedAtMs, ...data } = event;
-      this.telemetry.lastCollision = event;
-      this.telemetry.collisionCount++;
+      this.telemetry.recordCollision(event);
       if (this.patrol) this.patrol.collision = true;
       this.log({ k: 'collision', axis: axes, ...data }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
@@ -272,6 +276,7 @@ export class Runtime {
       this.scheduleTelemetry();
     });
     this.controller.onPower(({ state, voltage, receivedAtMs }) => {
+      this.telemetry.recordPower(state, voltage, receivedAtMs);
       this.log({ k: 'power', state, voltage }, receivedAtMs);
       if (state === POWER_CRITICAL && this.cancelBrain('critical-battery')) void this.sendStop('brain');
       this.update({ battery: this.controller.powerState ?? null });
@@ -606,6 +611,7 @@ export class Runtime {
     this.patrol = { behavior: new PatrolBehavior(this.seed, heading), collision: false };
     this.log({ k: 'intent', kind: 'startPatrol', heading, seed: this.seed });
     this.log({ k: 'behavior', name: 'patrol' });
+    this.telemetry.recordBehavior('patrol', this.scheduler.now());
     void this.sendStop('brain');
     this.brainLoop.start(this.telemetry.lastSampleAtMs);
     this.update({ mode: 'patrol' });
@@ -701,15 +707,18 @@ export class Runtime {
     let failureText: string | undefined;
     for (const event of result.events ?? []) {
       switch (event.kind) {
-        case 'BehaviorChanged':
-          this.log({ k: 'behavior', name: event.to === 'WallFollow' && result.wallFollowSide
-            ? `WallFollow:${result.wallFollowSide}` : event.to === 'Manual' ? 'manual' : event.to }, nowMs);
+        case 'BehaviorChanged': {
+          const behaviorName = event.to === 'WallFollow' && result.wallFollowSide
+            ? `WallFollow:${result.wallFollowSide}` : event.to === 'Manual' ? 'manual' : event.to;
+          this.log({ k: 'behavior', name: behaviorName }, nowMs);
+          this.telemetry.recordBehavior(behaviorName, nowMs);
           if (event.to === 'Manual' && event.reason === 'failed') {
             failureText = event.from === 'GoTo' ? 'Could not reach target'
               : event.from === 'ReturnHome' ? 'Could not return home'
               : event.from === 'Relocalize' ? 'Could not relocalize' : 'Autonomy stopped';
           }
           break;
+        }
         case 'SoftCollision': {
           events.push(...this.liveMap.onCollision(nowMs, { fromWallFollow: side !== undefined, side, softCollision: true }));
           break;
@@ -858,7 +867,11 @@ export class Runtime {
 
   addMark(label: string): void {
     const value = label.trim();
-    if (value) this.log({ k: 'mark', label: value });
+    if (value) {
+      const nowMs = this.scheduler.now();
+      this.telemetry.recordMark(value, nowMs);
+      this.log({ k: 'mark', label: value }, nowMs);
+    }
   }
 
   async refreshSessions(): Promise<void> {
@@ -921,6 +934,7 @@ export class Runtime {
         latestSample: this.telemetry.latestSample,
         lastCollision: this.telemetry.lastCollision,
         collisionCount: this.telemetry.collisionCount,
+        liveStats: this.telemetry.liveStats(this.scheduler.now()),
         diagnostics: this.telemetry.diagnostics(),
         recordingEvents: this.recording.snapshot().recordingEvents,
         ...(this.snapshot.connection.kind === 'ready' ? this.liveMapState() : NO_MAP),

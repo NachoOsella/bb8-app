@@ -1,4 +1,5 @@
 import type { SessionEvent, SessionHeader, SessionLine, SessionStopReason } from './schema';
+import { SessionStatsAccumulator } from './stats';
 
 export interface SessionWriter {
   writeBytes(bytes: Uint8Array): void | Promise<void>;
@@ -7,6 +8,7 @@ export interface SessionWriter {
 
 export class Recorder {
   private readonly encoder = new TextEncoder();
+  private readonly stats = new SessionStatsAccumulator();
   private lines: string[] = [];
   private lastTime = 0;
   private events = 0;
@@ -15,6 +17,7 @@ export class Recorder {
   private closing?: Promise<void>;
 
   constructor(private readonly writer: SessionWriter, header: SessionHeader, readonly startedAtMs: number) {
+    this.stats.onHeader(header);
     this.buffer(header);
   }
 
@@ -28,7 +31,9 @@ export class Recorder {
 
   append(event: SessionEvent, atMs: number): void {
     if (this.closing) return;
-    this.buffer({ ...event, t: this.relativeTime(atMs) });
+    const t = this.relativeTime(atMs);
+    this.stats.onEvent(event, t);
+    this.buffer({ ...event, t });
     this.events++;
   }
 
@@ -47,7 +52,8 @@ export class Recorder {
 
   stop(reason: SessionStopReason, atMs: number): Promise<void> {
     if (this.closing) return this.closing;
-    this.buffer({ k: 'footer', t: this.relativeTime(atMs), reason, eventCount: this.events });
+    const t = this.relativeTime(atMs);
+    this.buffer({ k: 'footer', t, reason, eventCount: this.events, stats: this.stats.snapshot(t) });
     this.closing = (async () => {
       try {
         try {

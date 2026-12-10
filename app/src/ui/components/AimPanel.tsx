@@ -1,31 +1,24 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, space, touchTarget } from '../theme';
+import { colors, EDGE, space } from '../theme';
+import { Key } from './Key';
+import { Body, Label, Reading } from './Type';
 
 export function AimPanel({ compact }: { compact: boolean }) {
   const runtime = useRuntime();
 
   return (
     <View style={[styles.panel, compact && styles.panelCompact]}>
-      <Text accessibilityLiveRegion="polite" style={styles.instruction}>Turn until the blue light faces you</Text>
+      <View style={styles.text}>
+        <Body accessibilityLiveRegion="polite" color={colors.white} style={styles.instruction}>
+          Turn the dial until BB-8’s blue light points at you
+        </Body>
+        {!compact && <Body>Then pushing the stick up sends it away from you.</Body>}
+      </View>
+      <Heading compact={compact} />
       <View style={styles.row}>
-        <Heading compact={compact} />
-        <View style={styles.actions}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void runtime.confirmAim()}
-            style={({ pressed }) => [styles.button, styles.confirm, pressed && styles.confirmPressed]}
-          >
-            <Text maxFontSizeMultiplier={1.3} style={styles.confirmText}>Set forward</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void runtime.cancelAim()}
-            style={({ pressed }) => [styles.button, styles.cancel, pressed && styles.cancelPressed]}
-          >
-            <Text maxFontSizeMultiplier={1.3} style={styles.cancelText}>Cancel</Text>
-          </Pressable>
-        </View>
+        <Key label="Cancel" onPress={() => void runtime.cancelAim()} />
+        <Key label="Set forward" latched onPress={() => void runtime.confirmAim()} />
       </View>
     </View>
   );
@@ -36,29 +29,18 @@ function Heading({ compact }: { compact: boolean }) {
   const degrees = useRuntimeSnapshot(snapshot => snapshot.aimHeadingDeg);
   return (
     <View accessible accessibilityLabel={`Heading ${degrees} degrees`} accessibilityLiveRegion="polite">
-      <Text style={styles.label}>Heading</Text>
-      <Text maxFontSizeMultiplier={1} style={[styles.value, compact && styles.valueCompact]}>{degrees}°</Text>
+      <Label>Heading</Label>
+      <Reading maxFontSizeMultiplier={1} style={[styles.value, compact && styles.valueCompact]}>{degrees}°</Reading>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  panel: { flexGrow: 1, justifyContent: 'center', gap: space.lg, paddingHorizontal: space.lg, paddingVertical: 12 },
+  panel: { flexGrow: 1, justifyContent: 'center', gap: space.lg, paddingHorizontal: EDGE, paddingVertical: 12 },
   panelCompact: { gap: 12, paddingVertical: space.sm },
-  instruction: { color: colors.ink, fontSize: 17, lineHeight: 24, fontWeight: '500' },
-  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { color: colors.muted, fontSize: 14, lineHeight: 20 },
-  value: {
-    color: colors.ink, fontSize: 60, lineHeight: 64, letterSpacing: -2, marginLeft: -3,
-    includeFontPadding: false, fontVariant: ['tabular-nums'],
-  },
-  valueCompact: { fontSize: 48, lineHeight: 52 },
-  actions: { width: 168, gap: space.sm },
-  button: { minHeight: touchTarget, borderRadius: touchTarget / 2, alignItems: 'center', justifyContent: 'center' },
-  confirm: { backgroundColor: colors.orange },
-  confirmPressed: { backgroundColor: colors.orangePressed },
-  confirmText: { color: colors.ink, fontSize: 17, lineHeight: 22, fontWeight: '500' },
-  cancel: { borderWidth: 2, borderColor: colors.ink },
-  cancelPressed: { backgroundColor: colors.recess },
-  cancelText: { color: colors.ink, fontSize: 17, lineHeight: 22 },
+  text: { gap: space.xs },
+  instruction: { fontSize: 18, lineHeight: 25 },
+  row: { flexDirection: 'row', gap: space.sm },
+  value: { fontSize: 60, lineHeight: 66 },
+  valueCompact: { fontSize: 44, lineHeight: 50 },
 });

@@ -4,10 +4,10 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import { Easing, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { Canvas, Fill, Group, useCanvasSize, type Transforms3d } from 'react-native-skia';
 import { wrapRad } from '../../shared';
-import { MAP_UNKNOWN } from '../../shared/mapPalette';
 import { useMapCamera } from '../hooks/useMapCamera';
 import { useMapChunks } from '../hooks/useMapChunks';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
+import { colors } from '../theme';
 import { Bumps, Chunk, Grid, Halo, Home, Particles, Robot, Trail, type DrawnPose } from './mapScene';
 
 const POSE_GLIDE = { duration: 250, easing: Easing.linear }; // one snapshot interval
@@ -89,7 +89,7 @@ function Scene({ layers, transform, meter, robot }: SceneProps) {
 
   return (
     <Canvas style={StyleSheet.absoluteFill} android={{ opaque: true }}>
-      <Fill color={MAP_UNKNOWN} />
+      <Fill color={colors.mapUnknown} />
       <Group transform={transform}>
         {Array.from(chunks.values(), chunk => <Chunk key={chunk.key} chunk={chunk} side={side} />)}
         {/* Over the chunks, which are opaque and would hide it wherever there is a map. */}
@@ -106,5 +106,5 @@ function Scene({ layers, transform, meter, robot }: SceneProps) {
 }
 
 const styles = StyleSheet.create({
-  map: { flex: 1, backgroundColor: MAP_UNKNOWN },
+  map: { flex: 1, backgroundColor: colors.mapUnknown },
 });

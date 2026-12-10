@@ -1,9 +1,10 @@
 import { useEffect, type ReactNode } from 'react';
-import { BackHandler, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import { Key } from '../components/Key';
 import { RecordingClock } from '../components/RecordingClock';
+import { Title } from '../components/Type';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, space } from '../theme';
+import { space } from '../theme';
 import { DiagnosticsBody, DiagnosticsSubtitle } from './Diagnostics';
 import { MapBody, MapSubtitle } from './Map';
 import { SessionsBody, SessionsSubtitle } from './Sessions';
@@ -37,7 +38,7 @@ export function SheetHeader({ sheet, onClose }: { sheet: SheetName; onClose: () 
     <View style={styles.header}>
       <View style={styles.text}>
         <View style={styles.titleLine}>
-          <Text accessibilityRole="header" maxFontSizeMultiplier={1.3} style={styles.title}>{title}</Text>
+          <Title>{title}</Title>
           {clockBesideTitle && <RecordingClock />}
         </View>
         {recording && !clockBesideTitle ? <RecordingClock /> : subtitle}
@@ -58,6 +59,5 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   text: { flex: 1 },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3 },
   body: { flex: 1 },
 });

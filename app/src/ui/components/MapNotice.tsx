@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors } from '../theme';
+import { colors, fonts } from '../theme';
 
 const SHOWN_MS = 2000;
 const LOST_SHOWN_MS = 4000; // it asks for something, so it stays longer
@@ -63,7 +63,7 @@ export function Notice({ text }: { text: string }) {
 const styles = StyleSheet.create({
   notice: { position: 'absolute', left: 0, right: 0, bottom: 12, alignItems: 'center' },
   text: {
-    maxWidth: '90%', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, overflow: 'hidden',
-    backgroundColor: colors.plate, color: colors.ink, fontSize: 14, lineHeight: 20, textAlign: 'center',
+    maxWidth: '90%', paddingHorizontal: 14, paddingVertical: 6, borderWidth: 1.5, borderColor: colors.cream,
+    backgroundColor: colors.panel, color: colors.white, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, textAlign: 'center',
   },
 });

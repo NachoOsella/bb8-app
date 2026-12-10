@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { SessionSummary } from '../../runtime';
-import { Seam } from '../components/Seam';
+import { Rail } from '../components/Rail';
 import { duration, fileSize, moment, plural } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, space, touchTarget } from '../theme';
+import { colors, EDGE, fonts, space, touchTarget } from '../theme';
 
 export function SessionsSubtitle() {
   const sessions = useRuntimeSnapshot(snapshot => snapshot.sessions);
@@ -30,7 +30,7 @@ export function SessionsBody() {
       data={sessions}
       keyExtractor={session => session.name}
       renderItem={({ item }) => <Session session={item} />}
-      ItemSeparatorComponent={Seam}
+      ItemSeparatorComponent={Separator}
       ListEmptyComponent={loaded ? <Empty /> : undefined}
       contentContainerStyle={styles.list}
     />
@@ -83,6 +83,8 @@ function Session({ session }: { session: SessionSummary }) {
   );
 }
 
+const Separator = () => <View style={styles.separator}><Rail /></View>;
+
 function Empty() {
   return (
     <View style={styles.empty}>
@@ -94,15 +96,16 @@ function Empty() {
 
 const styles = StyleSheet.create({
   list: { flexGrow: 1 },
-  session: { paddingHorizontal: space.lg, paddingTop: 12 },
-  title: { color: colors.ink, fontSize: 17, lineHeight: 24, fontWeight: '500' },
-  detail: { color: colors.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  separator: { paddingHorizontal: EDGE },
+  session: { paddingHorizontal: EDGE, paddingTop: 12 },
+  title: { color: colors.white, fontFamily: fonts.medium, fontSize: 18, lineHeight: 24 },
+  detail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
   actions: { flexDirection: 'row', alignItems: 'center' },
-  file: { flex: 1, color: colors.muted, fontSize: 12, lineHeight: 16 },
+  file: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
   action: { minWidth: touchTarget, minHeight: touchTarget, justifyContent: 'center', paddingHorizontal: 12 },
   lastAction: { marginRight: -12 },
   dimmed: { opacity: 0.5 },
-  share: { color: colors.ink, fontSize: 15, lineHeight: 20, fontWeight: '500', textDecorationLine: 'underline' },
-  delete: { color: colors.danger, fontSize: 15, lineHeight: 20, textDecorationLine: 'underline' },
-  empty: { paddingHorizontal: space.lg, paddingVertical: space.lg, gap: space.xs },
+  share: { color: colors.cream, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 },
+  delete: { color: colors.danger, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20 },
+  empty: { paddingHorizontal: EDGE, paddingVertical: space.lg, gap: space.xs },
 });

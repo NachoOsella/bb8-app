@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Disc } from '../components/Disc';
 import { Faceplate } from '../components/Faceplate';
 import { HeaderLink } from '../components/HeaderLink';
-import { Tuner } from '../components/Tuner';
+import { HexButton } from '../components/HexButton';
+import { Scope } from '../components/Scope';
+import { Body, Title } from '../components/Type';
 import { connectionStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import type { SheetName } from '../sheets/Sheet';
-import { colors } from '../theme';
+import { colors, fonts, space } from '../theme';
 
 export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   const runtime = useRuntime();
@@ -32,27 +33,22 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
     <Faceplate
       header={(
         <>
-          <Text accessibilityRole="header" maxFontSizeMultiplier={1.3} style={styles.title}>Find your BB-8</Text>
-          <View style={styles.status}>
-            <Text
-              accessibilityLiveRegion="polite"
-              maxFontSizeMultiplier={1.3}
-              style={[styles.statusText, { color: scanning ? colors.muted : status.color }]}
-            >
-              {scanning ? 'Scanning nearby…' : status.label}
-            </Text>
+          <Title>Find your BB-8</Title>
+          <Body accessibilityLiveRegion="polite" color={scanning ? colors.cyan : status.color}>
+            {scanning ? 'Scanning nearby…' : status.label}
+          </Body>
+          <View style={styles.links}>
             <HeaderLink label="Sessions" onPress={() => onOpen('sessions')} />
-            <View style={styles.lastLink}>
-              <HeaderLink label="Diagnostics" onPress={() => onOpen('diagnostics')} />
-            </View>
+            <HeaderLink label="Diagnostics" onPress={() => onOpen('diagnostics')} />
           </View>
         </>
       )}
       main={size => (
-        <Disc
+        <HexButton
           size={size}
-          color={targetId ? colors.orange : colors.recess}
-          pressedColor={colors.orangePressed}
+          fill={targetId ? colors.coralDeep : colors.panel}
+          pressedFill={colors.coralDim}
+          stroke={targetId ? colors.cream : colors.lineDim}
           disabled={!targetId}
           accessibilityLabel={connecting ? `${status.label} Cancel connecting to ${targetName}` : `Connect ${targetName}`}
           accessibilityState={{ disabled: !targetId, busy: connecting }}
@@ -61,18 +57,17 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
           <Text maxFontSizeMultiplier={1.2} style={[styles.connect, !targetId && styles.unavailable]}>
             {connecting ? status.label : 'Connect'}
           </Text>
-          {(connecting || devices.length > 1) && (
-            <Text maxFontSizeMultiplier={1.2} style={styles.connectDetail}>
-              {connecting ? 'Tap to cancel' : targetName}
-            </Text>
+          {targetId && (
+            <Body maxFontSizeMultiplier={1.2} color={colors.cream}>{connecting ? 'Tap to cancel' : targetName}</Body>
           )}
-        </Disc>
+        </HexButton>
       )}
       side={size => (
-        <Disc
+        <HexButton
           size={size}
-          color={connecting ? colors.recess : colors.ink}
-          pressedColor={colors.inkPressed}
+          fill={colors.panel}
+          pressedFill={colors.pressed}
+          stroke={connecting ? colors.lineDim : colors.cyan}
           disabled={connecting}
           accessibilityLabel={scanning ? 'Stop scan' : 'Scan'}
           accessibilityState={{ disabled: connecting }}
@@ -81,10 +76,10 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
           <Text maxFontSizeMultiplier={1.2} style={[styles.scan, connecting && styles.unavailable]}>
             {scanning ? 'Stop\nscan' : 'Scan'}
           </Text>
-        </Disc>
+        </HexButton>
       )}
     >
-      <Tuner
+      <Scope
         devices={devices}
         selectedId={targetId}
         scanning={scanning}
@@ -96,12 +91,8 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
 }
 
 const styles = StyleSheet.create({
-  title: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3 },
-  status: { flexDirection: 'row', alignItems: 'flex-end' },
-  statusText: { flex: 1, fontSize: 14, lineHeight: 20 },
-  lastLink: { marginRight: -7 },
-  connect: { color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3, textAlign: 'center' },
-  connectDetail: { color: colors.ink, fontSize: 15, lineHeight: 20 },
-  scan: { color: colors.bone, fontSize: 17, lineHeight: 21, fontWeight: '500', textAlign: 'center' },
+  links: { flexDirection: 'row', gap: space.lg, marginTop: space.xs },
+  connect: { color: colors.white, fontFamily: fonts.medium, fontSize: 28, lineHeight: 34, textAlign: 'center' },
+  scan: { color: colors.white, fontFamily: fonts.medium, fontSize: 17, lineHeight: 21, textAlign: 'center' },
   unavailable: { color: colors.muted },
 });

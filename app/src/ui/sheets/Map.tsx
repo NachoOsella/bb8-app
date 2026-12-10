@@ -8,7 +8,7 @@ import { MapNotice, Notice } from '../components/MapNotice';
 import { measure } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { useTap } from '../hooks/useTap';
-import { colors, space, touchTarget } from '../theme';
+import { colors, EDGE, fonts, space, touchTarget } from '../theme';
 
 const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['particles', 'Cloud']] as const;
 
@@ -130,17 +130,20 @@ function Chip({ label, accessibilityLabel, on, onPress }: ChipProps) {
 }
 
 const styles = StyleSheet.create({
-  pose: { color: colors.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
-  sure: { color: colors.ink, fontWeight: '500' },
-  lost: { color: colors.red, fontWeight: '500' },
+  pose: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  sure: { color: colors.cream, fontFamily: fonts.medium },
+  lost: { color: colors.danger, fontFamily: fonts.medium },
   body: { flex: 1 },
   map: { flex: 1 },
   chips: { position: 'absolute', top: 0, left: 8, right: 8, flexDirection: 'row', flexWrap: 'wrap' },
   apart: { marginLeft: 'auto' },
   chip: { minHeight: touchTarget, minWidth: touchTarget, paddingHorizontal: 2, justifyContent: 'center' },
-  chipFace: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 15, alignItems: 'center', backgroundColor: colors.plate },
-  chipOff: { backgroundColor: colors.recess },
-  chipText: { color: colors.ink, fontSize: 14, lineHeight: 20, fontWeight: '500' },
-  chipTextOff: { textDecorationLine: 'line-through' },
-  keys: { flexDirection: 'row', gap: space.sm, paddingHorizontal: 20, paddingVertical: space.sm },
+  chipFace: {
+    paddingHorizontal: 10, paddingVertical: 5, alignItems: 'center',
+    borderWidth: 1.5, borderColor: colors.line, backgroundColor: colors.panel,
+  },
+  chipOff: { borderColor: colors.lineDim, backgroundColor: colors.space },
+  chipText: { color: colors.white, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18 },
+  chipTextOff: { color: colors.muted, textDecorationLine: 'line-through' },
+  keys: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE, paddingVertical: space.sm },
 });

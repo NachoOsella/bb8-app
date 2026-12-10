@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { PacketTrace } from '../../runtime';
 import { Key } from '../components/Key';
-import { Seam } from '../components/Seam';
+import { Rail } from '../components/Rail';
 import { connectionStatus, measure } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, space } from '../theme';
+import { colors, EDGE, fonts, space } from '../theme';
 
 // Runtime refreshes these readings four times a second, so each block selects its own fields.
 
@@ -23,9 +23,9 @@ export function DiagnosticsBody() {
   return (
     <ScrollView>
       <Sensors />
-      <Seam />
+      <View style={styles.rail}><Rail /></View>
       <Link />
-      <Seam />
+      <View style={styles.rail}><Rail /></View>
       <Packets />
     </ScrollView>
   );
@@ -136,21 +136,22 @@ function Packet({ packet: { dir, hex, rttMs } }: { packet: PacketTrace }) {
 }
 
 const styles = StyleSheet.create({
-  block: { paddingHorizontal: space.lg, paddingVertical: 12 },
-  muted: { color: colors.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  rail: { paddingHorizontal: EDGE },
+  block: { paddingHorizontal: EDGE, paddingVertical: 12 },
+  muted: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
   note: { marginBottom: space.sm },
-  ink: { color: colors.ink, fontSize: 15, lineHeight: 20, fontWeight: '500' },
+  ink: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
   row: { flexDirection: 'row', alignItems: 'baseline', paddingVertical: 4 },
-  name: { flex: 1, color: colors.muted, fontSize: 14, lineHeight: 20 },
+  name: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
   value: {
-    width: 56, color: colors.ink, fontSize: 15, lineHeight: 20, textAlign: 'right', fontVariant: ['tabular-nums'],
+    width: 56, color: colors.cream, fontFamily: fonts.medium, fontSize: 15, lineHeight: 20, textAlign: 'right', fontVariant: ['tabular-nums'],
   },
   column: { color: colors.muted },
-  unit: { width: 42, paddingLeft: space.sm, color: colors.muted, fontSize: 13, lineHeight: 20 },
+  unit: { width: 52, paddingLeft: space.sm, color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 20 },
   link: { flexDirection: 'row', justifyContent: 'space-between' },
   right: { alignItems: 'flex-end' },
   big: {
-    color: colors.ink, fontSize: 26, lineHeight: 32, fontWeight: '500', letterSpacing: -0.3,
+    color: colors.cream, fontFamily: fonts.regular, fontSize: 28, lineHeight: 34,
     fontVariant: ['tabular-nums'],
   },
   error: { color: colors.danger },
@@ -158,10 +159,10 @@ const styles = StyleSheet.create({
   packetsTitle: { flex: 1 },
   packet: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingVertical: 3 },
   direction: {
-    width: 26, borderRadius: 4, overflow: 'hidden', textAlign: 'center', fontSize: 11, lineHeight: 18, fontWeight: '500',
-    color: colors.ink, backgroundColor: colors.recess,
+    width: 26, textAlign: 'center', fontFamily: fonts.medium, fontSize: 11, lineHeight: 18,
+    color: colors.white, backgroundColor: colors.line,
   },
-  sent: { color: colors.bone, backgroundColor: colors.ink },
-  hex: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18, fontFamily: 'monospace' },
-  rtt: { color: colors.muted, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  sent: { color: colors.inkOnCream, backgroundColor: colors.cream },
+  hex: { flex: 1, color: colors.text, fontSize: 12, lineHeight: 18, fontFamily: 'monospace' },
+  rtt: { color: colors.muted, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18, fontVariant: ['tabular-nums'] },
 });

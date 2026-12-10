@@ -11,6 +11,7 @@ export class Explore implements Behavior {
   private readonly tracker = new FrontierTracker();
   private readonly blacklist = new FrontierBlacklist();
   private nextRefresh = -Infinity;
+  private retryAt?: number;
   private candidates: readonly FrontierCandidate[] = [];
   private active?: GoTo;
   private stuckTarget?: Waypoint;
@@ -32,7 +33,7 @@ export class Explore implements Behavior {
     if (afterContact) this.discovering = false;
   }
 
-  recordSoftContact(nowMs: number): readonly BrainEvent[] {
+  recordContact(nowMs: number): readonly BrainEvent[] {
     const events: BrainEvent[] = [];
     if (this.active) {
       this.stuckTarget = this.active.target;
@@ -45,6 +46,17 @@ export class Explore implements Behavior {
   step(ctx: BehaviorContext): BehaviorResult {
     const events: BrainEvent[] = [];
     if (ctx.newObstacle) this.resetNavigation();
+    if (this.discovering && this.discoveryHeading === undefined) {
+      ctx.grid.forEachChunk((_cx, _cy, _revision, cells) => {
+        if (this.discovering && cells.some(l => l / LOG_ODDS_SCALE < PLANNING_PARAMS.frontierFreeMaxL)) {
+          this.discovering = false;
+        }
+      });
+    }
+    if (this.discovering) {
+      this.discoveryHeading ??= ctx.pose.theta;
+      return { command: roll(PLANNING_PARAMS.vMapping, this.discoveryHeading), status: 'running', events };
+    }
     if (ctx.nowMs >= this.nextRefresh) this.refresh(ctx, events);
 
     let navigate = this.active;
@@ -65,17 +77,15 @@ export class Explore implements Behavior {
       }
     }
 
-    if (this.discovering) {
-      this.discoveryHeading ??= ctx.pose.theta;
-      return { command: roll(PLANNING_PARAMS.vMapping, this.discoveryHeading), status: 'running', events, frontiers: this.frontiers };
-    }
-    return { command: { kind: 'stop' }, status: 'succeeded', events, frontiers: this.frontiers };
+    return { command: { kind: 'stop' }, status: this.retryAt === undefined ? 'succeeded' : 'running',
+      events, frontiers: this.frontiers };
   }
 
   private refresh(ctx: BehaviorContext, events: BrainEvent[], failedTarget = this.stuckTarget): void {
     this.nextRefresh = ctx.nowMs + FRONTIER_REFRESH_MS;
     this.tracker.sync(ctx.grid);
-    const { ranked, failures } = this.tracker.rank(ctx.costMap, ctx.pose, { nowMs: ctx.nowMs, blacklist: this.blacklist });
+    const { ranked, failures, retryAt } = this.tracker.rank(ctx.costMap, ctx.pose, { nowMs: ctx.nowMs, blacklist: this.blacklist });
+    this.retryAt = retryAt;
     const reported: Waypoint[] = failedTarget ? [failedTarget] : [];
     for (const { target } of failures) {
       // Nearby medians share a blacklist entry; count this planning pass only once for that area.
@@ -83,12 +93,13 @@ export class Explore implements Behavior {
       this.recordFailure(target, ctx.nowMs, events);
       reported.push(target);
     }
-    this.candidates = ranked.filter(({ target }) => !this.blacklist.isBlocked(target, ctx.nowMs));
-    if (this.discovering) {
-      ctx.grid.forEachChunk((_cx, _cy, _revision, data) => {
-        if (this.discovering && data.some(l => l / LOG_ODDS_SCALE < PLANNING_PARAMS.tauFree)) this.discovering = false;
-      });
-    }
+    this.candidates = ranked.filter(({ target }) => {
+      const until = this.blacklist.blockedUntil(target, ctx.nowMs);
+      if (until === ctx.nowMs) return true;
+      this.retryAt = Math.min(this.retryAt ?? Infinity, until);
+      return false;
+    });
+    if (this.retryAt !== undefined) this.nextRefresh = Math.min(this.nextRefresh, this.retryAt);
   }
 
   private pickTarget(ctx: BehaviorContext, failedTarget = this.stuckTarget): GoTo | undefined {

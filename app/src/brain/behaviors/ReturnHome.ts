@@ -9,7 +9,7 @@ const APPROACH_M = 0.20;
 const APPROACH_DIRECTIONS = 16;
 const APPROACH_ARRIVAL_M = 0.04;
 const DOCK_ZONE_M = 0.25;
-const DOCK_ARRIVAL_M = 0.10;
+const DOCK_ARRIVAL_M = 0.06;
 const DOCK_TIMEOUT_MS = 10_000;
 const DOCK_STOP_SPEED_MPS = 0.02;
 
@@ -65,7 +65,8 @@ export class ReturnHome implements Behavior {
       }
     }
     return {
-      command: driveToward(PLANNING_PARAMS.vApproach, this.probeHeading ?? towardHome, ctx.pose.theta),
+      command: driveToward(PLANNING_PARAMS.vApproach * Math.min(1, Math.max(0.4, d / APPROACH_M)),
+        this.probeHeading ?? towardHome, ctx.pose.theta),
       status: 'running',
     };
   }

@@ -12,10 +12,12 @@ export type FrontierSegment = {
 };
 export type FrontierCandidate = { segment: FrontierSegment; target: Waypoint; route: PlanSuccess; score: number };
 export type FrontierFailure = { target: Waypoint; reason: PlanFailure['reason'] };
-export type FrontierRanking = { ranked: FrontierCandidate[]; failures: FrontierFailure[] };
+export type FrontierRanking = { ranked: FrontierCandidate[]; failures: FrontierFailure[]; retryAt?: number };
 export type FrontierOptions = PlanOptions & { nowMs: number; blacklist?: FrontierBlacklist };
 
 type FailureEntry = { target: Waypoint; count: number; blockedUntilMs?: number };
+
+const RANKED_LIMIT = 3;
 
 export class FrontierBlacklist {
   private entries: FailureEntry[] = [];
@@ -23,8 +25,16 @@ export class FrontierBlacklist {
   constructor(private readonly params: PlanningParams = PLANNING_PARAMS) {}
 
   isBlocked(target: Waypoint, nowMs: number): boolean {
-    return this.entries.some(entry => entry.blockedUntilMs !== undefined && entry.blockedUntilMs > nowMs &&
-      distance(entry.target, target) <= this.params.frontierBlacklistRadiusM);
+    return this.blockedUntil(target, nowMs) > nowMs;
+  }
+
+  blockedUntil(target: Waypoint, nowMs: number): number {
+    let until = nowMs;
+    for (const entry of this.entries) {
+      if (entry.blockedUntilMs !== undefined && entry.blockedUntilMs > until &&
+          distance(entry.target, target) <= this.params.frontierBlacklistRadiusM) until = entry.blockedUntilMs;
+    }
+    return until;
   }
 
   recordFailure(target: Waypoint, nowMs: number): void {
@@ -88,7 +98,7 @@ export class FrontierTracker {
       if (!dirty.has(key)) return;
       const cells: GridCell[] = [];
       for (let index = 0; index < data.length; index++) {
-        if (data[index]! / LOG_ODDS_SCALE >= this.params.tauFree) continue;
+        if (data[index]! / LOG_ODDS_SCALE >= this.params.frontierFreeMaxL) continue;
         const i = cx * CHUNK_SIZE + index % CHUNK_SIZE;
         const j = cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
         if (CARDINAL.some(([di, dj]) => Math.abs(grid.get(i + di, j + dj)) <= this.params.unknownMaxAbsL)) cells.push([i, j]);
@@ -113,24 +123,41 @@ export class FrontierTracker {
     if (!this.grid) return { ranked, failures };
     this.sync(this.grid);
     costMap.sync(this.grid);
-    const routes = new Map<ReturnType<typeof cellKey>, ReturnType<typeof planRoute>>();
-    for (const segment of this.segments) {
-      const cell = adjustTarget(segment.median, this.grid, costMap, this.params.tauFree);
-      if (!cell) continue;
-      const target = costMap.cellToWorld(...cell);
-      if (blacklist?.isBlocked(target, nowMs)) continue;
+    const grid = this.grid;
+    const [si, sj] = costMap.worldToCell(start.x, start.y);
+    const probes = this.segments.flatMap(segment =>
+      probeTargets(segment, grid, costMap, this.params, start, blacklist, nowMs).map(({ cell, target, steps, blockedUntil }) => {
+        const dx = Math.abs(si - cell[0]);
+        const dy = Math.abs(sj - cell[1]);
+        const minCost = Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+        // Favor large gaps over spending the session tracing narrow unknown slivers.
+        const gain = Math.pow(segment.size, this.params.frontierScoreAlpha) * steps ** 2;
+        return { segment, cell, target, gain, bound: gain / (1 + minCost * costMap.res), blockedUntil };
+      }),
+    );
+    probes.sort((a, b) => a.blockedUntil - b.blockedUntil || b.bound - a.bound);
+    const considered = new Set<ReturnType<typeof cellKey>>();
+    let retryAt: number | undefined;
+    for (const { segment, cell, target, gain, bound, blockedUntil } of probes) {
+      if (blockedUntil > nowMs && (ranked.length || retryAt !== undefined)) break;
+      // The remaining probes cannot improve the shortlist even with an unobstructed route.
+      if (ranked.length === RANKED_LIMIT && bound < ranked[RANKED_LIMIT - 1]!.score) break;
       const key = cellKey(...cell);
-      let route = routes.get(key);
-      if (!route) {
-        route = planRoute(costMap, start, target, planOptions);
-        routes.set(key, route);
-        if (!route.ok) failures.push({ target, reason: route.reason });
+      if (considered.has(key)) continue;
+      considered.add(key);
+      const route = planRoute(costMap, start, target, planOptions);
+      if (!route.ok) {
+        if (blockedUntil === nowMs) failures.push({ target, reason: route.reason });
+        continue;
       }
-      if (route.ok) ranked.push({ segment, target, route, score: Math.pow(segment.size, this.params.frontierScoreAlpha) / (1 + route.cost) });
+      if (blockedUntil > nowMs) retryAt = blockedUntil;
+      else {
+        ranked.push({ segment, target, route, score: gain / (1 + route.cost * costMap.res) });
+        ranked.sort((a, b) => b.score - a.score);
+        if (ranked.length > RANKED_LIMIT) ranked.pop();
+      }
     }
-    // Stable sort preserves traversal order for equal scores.
-    ranked.sort((a, b) => b.score - a.score);
-    return { ranked, failures };
+    return { ranked, failures, retryAt };
   }
 }
 
@@ -175,22 +202,30 @@ function groupSegments(cells: readonly GridCell[], res: number, params: Planning
   return segments;
 }
 
-function adjustTarget(median: GridCell, grid: ChunkedGrid, costMap: CostMap, tauFree: number): GridCell | undefined {
-  const { hardInflationCells, softInflationCells } = costMap.params;
-  const maxSteps = hardInflationCells + softInflationCells + 1;
-  const seen = new Set([cellKey(...median)]);
-  const queue = [{ cell: median, steps: 0 }];
-  for (const { cell: [i, j], steps } of queue) {
-    if (grid.get(i, j) < tauFree && Number.isFinite(costMap.traversalCost(i, j))) return [i, j];
-    if (steps >= maxSteps) continue;
-    for (const [di, dj] of NEIGHBORS) {
-      const cell: GridCell = [i + di, j + dj];
-      const key = cellKey(...cell);
-      if (seen.has(key) || costMap.cellKind(...cell) === 'blocked') continue;
-      if (di !== 0 && dj !== 0 && (costMap.cellKind(i + di, j) === 'blocked' || costMap.cellKind(i, j + dj) === 'blocked')) continue;
-      seen.add(key);
-      queue.push({ cell, steps: steps + 1 });
+type Probe = { cell: GridCell; target: Waypoint; steps: number; blockedUntil: number; offset: number };
+
+function probeTargets(segment: FrontierSegment, grid: ChunkedGrid, costMap: CostMap, params: PlanningParams,
+  start: Waypoint, blacklist: FrontierBlacklist | undefined, nowMs: number): Probe[] {
+  // A free median alone reveals nothing with contact-only sensing. Keep an outward probe per direction.
+  const maxSteps = Math.ceil(params.frontierProbeM / grid.res);
+  const best: (Probe | undefined)[] = [];
+  for (const [i, j] of segment.cells) {
+    if (!Number.isFinite(costMap.traversalCost(i, j))) continue;
+    const offset = Math.abs(i - segment.median[0]) + Math.abs(j - segment.median[1]);
+    for (const [direction, [di, dj]] of CARDINAL.entries()) {
+      for (let step = 1; step <= maxSteps; step++) {
+        const cell: GridCell = [i + step * di, j + step * dj];
+        if (Math.abs(grid.get(...cell)) > params.unknownMaxAbsL || !Number.isFinite(costMap.traversalCost(...cell))) break;
+        const target = costMap.cellToWorld(...cell);
+        if (distance(start, target) < grid.res / 2) continue;
+        const blockedUntil = blacklist?.blockedUntil(target, nowMs) ?? nowMs;
+        const previous = best[direction];
+        if (!previous || blockedUntil < previous.blockedUntil ||
+            (blockedUntil === previous.blockedUntil && (step > previous.steps || (step === previous.steps && offset < previous.offset)))) {
+          best[direction] = { cell, target, steps: step, blockedUntil, offset };
+        }
+      }
     }
   }
-  return undefined;
+  return best.filter((probe): probe is Probe => probe !== undefined);
 }

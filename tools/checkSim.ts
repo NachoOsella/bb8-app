@@ -5,6 +5,7 @@ import type { Room, TruthData } from '../app/src/sim/types';
 import { WORLDS } from '../app/src/sim/worlds';
 import { computeMetrics } from './replay/metrics';
 import { replay, snapshotJson, type Mapper } from './replay/run';
+import { checkAutonomy, checkAutonomySmoke } from './sim/checkAutonomy';
 import { simulateSession } from './sim/session';
 
 const SEEDS = [1, 2, 3, 4, 5];
@@ -14,7 +15,10 @@ const EXIT_WORLDS = [WORLDS['box-center'], WORLDS['l-shape'], WORLDS.cluttered];
 const EXIT_SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
 const REQUIRED_ATE_REDUCTION_PERCENT = 25;
 
-const { values } = parseArgs({ args: Bun.argv.slice(2), options: { 'exit-check': { type: 'boolean' } } });
+const { values } = parseArgs({
+  args: Bun.argv.slice(2), options: { 'exit-check': { type: 'boolean' }, autonomy: { type: 'boolean' } },
+});
+if (values.autonomy && values['exit-check']) throw new Error('Choose either --autonomy or --exit-check');
 const exitCheck = values['exit-check'] ?? false;
 const seeds = exitCheck ? EXIT_SEEDS : SEEDS;
 const worlds = exitCheck ? EXIT_WORLDS : Object.values(WORLDS);
@@ -27,36 +31,42 @@ type Comparison = { baseline: Score; slam: Score };
 type SummaryScore = Score & { precision: number; recall: number };
 type ComparisonSummary = { baseline: SummaryScore; slam: SummaryScore };
 
-console.log(`Phase 5 ${exitCheck ? 'exit check' : 'simulator comparison'}: ${worlds.length} worlds × ${seeds.length} seeds, ${DURATION_MS / 1000} s per run.`);
-console.log(tableRow('world / statistic', 'base ATE (m)', 'slam ATE (m)', 'Δ ATE%', 'base prec/rec', 'slam prec/rec', 'SLAM cal', 'base/slam ms/tick'));
-const allScores: Comparison[] = [];
-for (const room of worlds) {
-  if (new RoomGeometry(room).surface(room.home.x, room.home.y, 0.10)) {
-    throw new Error(`${room.name}: insufficient clearance at home`);
-  }
-  const scores = seeds.map(seed => compare(room, seed));
-  allScores.push(...scores);
-  printComparison(`${room.name} mean`, summarize(scores, false));
-  if (exitCheck) printComparison(`${room.name} worst`, summarize(scores, true));
-}
+if (values.autonomy) checkAutonomy();
+else checkPatrol();
 
-const overall = exitCheck ? summarize(allScores, false) : undefined;
-if (overall) {
-  printComparison('overall mean', overall);
-  printComparison('overall worst', summarize(allScores, true));
-}
-const missing = (mapper: Mapper, key: 'precision' | 'recall') => allScores.filter(score => score[mapper][key] === null).length;
-console.log(`Undefined occupancy scores count as zero in this table (base ${missing('baseline', 'precision')}/${missing('baseline', 'recall')}, slam ${missing('slam', 'precision')}/${missing('slam', 'recall')} precision/recall scores missing).`);
-if (overall) {
-  console.log('Worst rows use maximum ATE and CPU time and minimum precision, recall, and calibration for each mapper.');
-  const reduction = ateReduction(overall);
-  const precisionOk = overall.slam.precision >= overall.baseline.precision;
-  const recallOk = overall.slam.recall >= overall.baseline.recall;
-  const passed = reduction >= REQUIRED_ATE_REDUCTION_PERCENT && precisionOk && recallOk;
-  console.log(`Doc 07 §12 simulator criterion: ${passed ? 'MET' : 'NOT MET'} (overall means; require ≥ ${REQUIRED_ATE_REDUCTION_PERCENT}% ATE reduction and no drop in either occupancy metric).`);
-  console.log(`ATE reduction ${reduction.toFixed(1)}%; SLAM meanPose ATE ${overall.slam.meanAte!.toFixed(3)} m; occupancy precision ${precisionOk ? 'did not decrease' : 'decreased'}, recall ${recallOk ? 'did not decrease' : 'decreased'}. Real-session review is separate.`);
-} else {
-  console.log(`Passed ${allScores.length} scenarios (simulator and mapper determinism; decoded/RX parity for both mappers; no accuracy threshold).`);
+function checkPatrol(): void {
+  console.log(`Phase 5 ${exitCheck ? 'exit check' : 'simulator comparison'}: ${worlds.length} worlds × ${seeds.length} seeds, ${DURATION_MS / 1000} s per run.`);
+  console.log(tableRow('world / statistic', 'base ATE (m)', 'slam ATE (m)', 'Δ ATE%', 'base prec/rec', 'slam prec/rec', 'SLAM cal', 'base/slam ms/tick'));
+  const allScores: Comparison[] = [];
+  for (const room of worlds) {
+    if (new RoomGeometry(room).surface(room.home.x, room.home.y, 0.10)) {
+      throw new Error(`${room.name}: insufficient clearance at home`);
+    }
+    const scores = seeds.map(seed => compare(room, seed));
+    allScores.push(...scores);
+    printComparison(`${room.name} mean`, summarize(scores, false));
+    if (exitCheck) printComparison(`${room.name} worst`, summarize(scores, true));
+  }
+
+  const overall = exitCheck ? summarize(allScores, false) : undefined;
+  if (overall) {
+    printComparison('overall mean', overall);
+    printComparison('overall worst', summarize(allScores, true));
+  }
+  const missing = (mapper: Mapper, key: 'precision' | 'recall') => allScores.filter(score => score[mapper][key] === null).length;
+  console.log(`Undefined occupancy scores count as zero in this table (base ${missing('baseline', 'precision')}/${missing('baseline', 'recall')}, slam ${missing('slam', 'precision')}/${missing('slam', 'recall')} precision/recall scores missing).`);
+  if (overall) {
+    console.log('Worst rows use maximum ATE and CPU time and minimum precision, recall, and calibration for each mapper.');
+    const reduction = ateReduction(overall);
+    const precisionOk = overall.slam.precision >= overall.baseline.precision;
+    const recallOk = overall.slam.recall >= overall.baseline.recall;
+    const passed = reduction >= REQUIRED_ATE_REDUCTION_PERCENT && precisionOk && recallOk;
+    console.log(`Doc 07 §12 simulator criterion: ${passed ? 'MET' : 'NOT MET'} (overall means; require ≥ ${REQUIRED_ATE_REDUCTION_PERCENT}% ATE reduction and no drop in either occupancy metric).`);
+    console.log(`ATE reduction ${reduction.toFixed(1)}%; SLAM meanPose ATE ${overall.slam.meanAte!.toFixed(3)} m; occupancy precision ${precisionOk ? 'did not decrease' : 'decreased'}, recall ${recallOk ? 'did not decrease' : 'decreased'}. Real-session review is separate.`);
+  } else {
+    checkAutonomySmoke();
+    console.log(`Passed ${allScores.length} scenarios (simulator and mapper determinism; decoded/RX parity for both mappers; no accuracy threshold).`);
+  }
 }
 
 function compare(room: Room, seed: number): Comparison {

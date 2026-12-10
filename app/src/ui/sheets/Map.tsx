@@ -12,24 +12,32 @@ import { colors, space, touchTarget } from '../theme';
 
 const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['particles', 'Cloud']] as const;
 
-/** How sure the map is of where BB-8 is, then where that is, in meters. Heading is clockwise from the way it faced at home, as on the aim dial. */
+/** Where BB-8 is, in meters, led by how sure the map is when the mapper scores that. Heading is clockwise from the way it faced at home, as on the aim dial. */
 export function MapSubtitle() {
   const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
-  const confidence = useRuntimeSnapshot(({ mapConfidence }) => measure(mapConfidence && mapConfidence * 100));
+  const confidence = useRuntimeSnapshot(({ mapConfidence }) => measure(mapConfidence != null ? mapConfidence * 100 : null));
+  const scored = useRuntimeSnapshot(({ mapConfidence, slamLost }) => mapConfidence !== null || slamLost);
   const x = useRuntimeSnapshot(({ pose }) => measure(pose?.x, 2));
   const y = useRuntimeSnapshot(({ pose }) => measure(pose?.y, 2));
   const heading = useRuntimeSnapshot(({ pose }) => measure(pose && norm360(Math.round(thetaRadToHeading(pose.theta)))));
+  const place = `X ${x}, Y ${y} meters, heading ${heading} degrees`;
+  const sure = lost ? 'Position lost, last estimate' : `Position ${confidence} percent sure,`;
   return (
     <Text
-      accessibilityLabel={`${lost ? 'Position lost, last estimate' : `Position ${confidence} percent sure,`} X ${
-        x}, Y ${y} meters, heading ${heading} degrees`}
+      accessibilityLabel={scored ? `${sure} ${place}` : `BB-8 is at ${place}`}
       maxFontSizeMultiplier={1.3}
       numberOfLines={1}
       style={styles.pose}
     >
-      {/* First, so that running out of room never hides it. */}
-      <Text style={lost ? styles.lost : styles.sure}>{lost ? 'Lost' : `${confidence}%`}</Text>
-      {'   '}X {x}{'   '}Y {y}{'   '}{heading}°
+      {scored ? (
+        <>
+          {/* First, so that running out of room never hides it. */}
+          <Text style={lost ? styles.lost : styles.sure}>{lost ? 'Lost' : `${confidence}%`}</Text>
+          {'   '}X {x}{'   '}Y {y}{'   '}{heading}°
+        </>
+      ) : (
+        <>X {x} m{'   '}Y {y} m{'   '}{heading}°</>
+      )}
     </Text>
   );
 }
@@ -40,6 +48,7 @@ export function MapBody() {
   const [following, setFollowing] = useState(true);
   const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true, particles: true });
   const [clearing, setClearing] = useState(false);
+  const hasParticles = useRuntimeSnapshot(snapshot => snapshot.mapParticles !== null);
   const stopFollowing = useCallback(() => setFollowing(false), []);
 
   return (
@@ -50,7 +59,7 @@ export function MapBody() {
           ? <Notice text="Clear the map and make this spot home?" />
           : <MapNotice />}
         <View pointerEvents="box-none" style={styles.chips}>
-          {LAYERS.map(([layer, label]) => (
+          {LAYERS.filter(([layer]) => layer !== 'particles' || hasParticles).map(([layer, label]) => (
             <Chip
               key={layer}
               label={label}

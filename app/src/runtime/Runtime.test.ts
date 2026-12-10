@@ -177,3 +177,83 @@ test('after Aim, turning the phone turns what up means; turning following off ke
     await disposing;
   }
 });
+
+test('a canceled gesture always ends with STOP, and nothing moves BB-8 after it', async () => {
+  const clock = new FakeClock();
+  const transport = new SimTransport(new Simulator({
+    name: 'empty', bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 1));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock });
+  const rolls = () => transport.commands.filter(command => command.did === DID_SPHERO && command.cid === CID_ROLL);
+
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1400);
+    await connecting;
+
+    for (const gesture of ['lookAround', 'nod', 'shakeNo', 'shiver'] as const) {
+      const before = rolls().length;
+      runtime.playGesture(gesture);
+      await clock.advance(250);
+      expect(runtime.getSnapshot().gesture).toBe(gesture);
+      expect(rolls().length).toBeGreaterThan(before);
+
+      runtime.cancelGesture();
+      await clock.advance(200); // The STOP waits its turn behind rolls already queued.
+      expect(runtime.getSnapshot().gesture).toBeNull();
+      expect(rolls().at(-1)!.data[3]).toBe(ROLL_MODE_STOP);
+      const sent = rolls().length;
+      await clock.advance(3000);
+      expect(rolls().length).toBe(sent);
+    }
+
+    // Played to the end, a gesture stops too.
+    runtime.playGesture('lookAround');
+    await clock.advance(3000);
+    expect(runtime.getSnapshot().gesture).toBeNull();
+    expect(rolls().at(-1)!.data[3]).toBe(ROLL_MODE_STOP);
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});
+
+test('collisions during a gesture never reach the map', async () => {
+  const clock = new FakeClock();
+  // Bumps on the head every few hundred milliseconds, with nothing around to bump into.
+  const transport = new SimTransport(new Simulator({
+    name: 'empty', bounds: [[-1, -1], [1, -1], [1, 1], [-1, 1]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 1, { headCollisionRate: 4 }));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock });
+
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1400);
+    await connecting;
+
+    runtime.playGesture('lookAround');
+    for (let elapsed = 0; elapsed < 1800; elapsed += 50) {
+      transport.step(50);
+      await clock.advance(50);
+    }
+    const duringGesture = runtime.getSnapshot();
+    expect(duringGesture.collisionCount).toBeGreaterThan(0);
+    expect(duringGesture.mapCollisions).toHaveLength(0);
+
+    await clock.advance(500);
+    expect(runtime.getSnapshot().gesture).toBeNull();
+    // The same bumps with no gesture playing are mapped: the test can see a hit.
+    for (let elapsed = 0; elapsed < 2000 && runtime.getSnapshot().mapCollisions.length === 0; elapsed += 50) {
+      transport.step(50);
+      await clock.advance(50);
+    }
+    expect(runtime.getSnapshot().mapCollisions.length).toBeGreaterThan(0);
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});

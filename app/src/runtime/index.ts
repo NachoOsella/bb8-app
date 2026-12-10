@@ -9,6 +9,8 @@ export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from 
 export type { Pose } from '../brain/map/params';
 export type { SessionStorage } from './sessionStorage';
 export type { RoomStorage, RoomSummary } from './roomStorage';
+export { GESTURE_NAMES, RECIPE_NAMES, type GestureName, type Mood, type RecipeName } from '../expression';
+export type { AudioOutput, ExpressionSettings } from './personality';
 export type { DiagnosticsSnapshot } from './telemetry';
 export type { SessionStats, SessionSummary } from '../recorder/schema';
 export { aggregateHistoricalStats, type HistoricalStats } from '../recorder/stats';

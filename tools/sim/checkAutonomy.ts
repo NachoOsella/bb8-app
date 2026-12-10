@@ -144,7 +144,7 @@ function surfaceCells({ cells, width, height }: TruthGrid): [number, number][] {
   return surface;
 }
 
-function wallCoverage(truth: TruthGrid, { grid, params }: BaselineMapper) {
+export function wallCoverage(truth: TruthGrid, { grid, params }: BaselineMapper) {
   const surface = surfaceCells(truth);
   const covered = surface.filter(([i, j]) => {
     for (let dj = -1; dj <= 1; dj++) {

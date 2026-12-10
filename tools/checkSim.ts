@@ -6,6 +6,7 @@ import { WORLDS } from '../app/src/sim/worlds';
 import { computeMetrics } from './replay/metrics';
 import { replay, snapshotJson, type Mapper } from './replay/run';
 import { checkAutonomy, checkAutonomySmoke } from './sim/checkAutonomy';
+import { checkRooms } from './sim/checkRooms';
 import { simulateSession } from './sim/session';
 
 const SEEDS = [1, 2, 3, 4, 5];
@@ -16,9 +17,11 @@ const EXIT_SEEDS = Array.from({ length: 20 }, (_, i) => i + 1);
 const REQUIRED_ATE_REDUCTION_PERCENT = 25;
 
 const { values } = parseArgs({
-  args: Bun.argv.slice(2), options: { 'exit-check': { type: 'boolean' }, autonomy: { type: 'boolean' } },
+  args: Bun.argv.slice(2), options: { 'exit-check': { type: 'boolean' }, autonomy: { type: 'boolean' }, rooms: { type: 'boolean' } },
 });
-if (values.autonomy && values['exit-check']) throw new Error('Choose either --autonomy or --exit-check');
+if ([values.autonomy, values['exit-check'], values.rooms].filter(Boolean).length > 1) {
+  throw new Error('Choose one of --autonomy, --exit-check or --rooms');
+}
 const exitCheck = values['exit-check'] ?? false;
 const seeds = exitCheck ? EXIT_SEEDS : SEEDS;
 const worlds = exitCheck ? EXIT_WORLDS : Object.values(WORLDS);
@@ -32,6 +35,7 @@ type SummaryScore = Score & { precision: number; recall: number };
 type ComparisonSummary = { baseline: SummaryScore; slam: SummaryScore };
 
 if (values.autonomy) checkAutonomy();
+else if (values.rooms) checkRooms();
 else checkPatrol();
 
 function checkPatrol(): void {

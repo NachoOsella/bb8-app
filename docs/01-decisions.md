@@ -233,3 +233,19 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Reconnect when the app returns to the foreground:* doc 05 keeps that manual, to avoid surprise connections.
 - **Consequences:** A brief drop costs the user one tap on **I'm at home**, not the map. If BB-8 is not put back at home before that tap, the kept map and the new odometry disagree; **Reset map** recovers. Needs a [phone test](manual-tests/reconnect.md).
 - **Affected docs:** 05, `docs/manual-tests/reconnect.md`.
+
+## ADR-025 — After Aim, Steer from Me follows the phone's compass
+
+- **Status:** Proposed (2026-12-10). Amends ADR-023.
+- **Context:** Under ADR-023, up means away from the driver only while the driver keeps facing the way they faced at Aim. The user asked for driving that is "much more intuitive with respect to the phone": turning around, or walking to the other side of BB-8, flipped the controls until they aimed again.
+- **Decision:**
+  - Add `expo-sensors` and read `DeviceMotion` rotation in the UI layer (`usePhoneHeading`), only while Drive is mounted, steering is `'room'` and **Follow my phone** is on. The runtime gets plain degrees through `setPhoneHeading()` and stays free of native modules.
+  - Confirming Aim stores the phone's heading. While following, the `'room'` frame is the aimed frame plus the phone's turn since then. Only that change counts.
+  - **Follow my phone** is on by default and sits under Steer from in Setup. Turning it off, or the sensor stopping, keeps the frame where it points then.
+  - A drag keeps the frame it started with, as before.
+- **Rejected alternatives:**
+  - *Use the phone's absolute compass heading and BB-8's own:* BB-8 has no compass, so the two cannot be compared without Aim anyway.
+  - *Use the gyroscope alone:* no magnetometer noise near BB-8's motors, but it drifts faster than the fused rotation vector.
+  - *Let the frame turn during a drag:* every turn of the wrist would swerve BB-8 mid-drive.
+- **Consequences:** A new native module, so the APK has to be rebuilt. Its manifest asks for `ACTIVITY_RECOGNITION` (for a pedometer this app does not use), so `app.json` blocks that permission. The compass near motors or metal can wander; Re-aim resets it, and the option can be turned off. When the phone is held close to upright, Android's azimuth gets unsteady. Needs a [phone test](manual-tests/drive-feel.md).
+- **Affected docs:** 06, 09, `docs/manual-tests/drive-feel.md`.

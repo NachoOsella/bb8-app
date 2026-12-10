@@ -89,7 +89,7 @@ Connecting makes BB-8's current facing heading 0, so the app always knows where 
 
 | `steering` | On screen | `frameDeg` |
 |---|---|---|
-| `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it |
+| `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it; after Aim it also turns with the phone (below) |
 | `'robot'` | Steer from **BB-8** | BB-8's heading when the finger landed |
 
 **The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. In `'robot'`, the frame follows BB-8 again once the finger lifts. Every connection starts in `'room'` with the frame at 0 and `aligned: false`; Drive then offers **Aim now**, without blocking driving.
@@ -99,6 +99,8 @@ Aiming sets the `'room'` frame:
 1. `beginAim()`: stop, turn off the main LED, then turn the blue back LED to maximum.
 2. `aimHeading(headingDeg)`: rotate in place with `roll(0, heading)` in GO mode. The queue coalesces these commands without a keepalive.
 3. `endAim(restoreLed, restoreBackLed)`: stop any pending rotation and restore both lights. On confirm, the runtime takes the current heading as the frame and switches to `'room'`; Cancel keeps the old one. It never sends `Set heading`, which would turn the live map.
+
+**Following the phone (ADR-025).** With **Follow my phone** on (the default, in Setup), the UI reads the phone's compass heading from `expo-sensors` `DeviceMotion` about 10 times a second, smoothed as a direction, and passes it to `Runtime.setPhoneHeading()`. Confirming Aim stores the phone's heading then (or the first reading after it, if the sensor had not reported yet); afterwards the `'room'` frame is the aimed frame plus however far the phone has turned since. So a driver who turns around still pushes up to send BB-8 away from them. Only the change since Aim counts, so a compass that is off by a fixed amount does no harm; a slow drift does, and Re-aim clears it. A drag still keeps the frame it started with. Turning the option off, switching to Steer from BB-8, or the sensor stopping keeps the frame where it points at that moment, so it never jumps. On Android `alpha = -azimuth` (expo-sensors `DeviceMotionModule.kt`), so the clockwise heading is `−alpha`. UNVERIFIED on a phone: the sign, and how steady the compass is near motors and when the phone is held close to upright.
 
 `setTailLight()` controls the back LED the rest of the time: on by default, since it is what shows BB-8's back to the driver.
 
@@ -169,5 +171,7 @@ The queue and movement checks cover:
 3. **Dead man and keepalive:** with speed > 0 and no joystick events for 500 ms → `stop`; with heartbeat events and no changes → resend `roll` every 500 ms.
 4. **Stalled write:** startup sends the motion-safety commands, and a GATT write that never settles drops the link after 1 s instead of holding `stop` behind it.
 5. **Start boost:** a start from rest rolls harder for 300 ms, never above max speed, then settles on the push.
+
+The runtime test checks that, after Aim, turning the phone turns what up means, and that turning following off keeps the frame where it was.
 
 A regression test also checks that `didSleep` drops queued writes and cancels keepalive. Signed streaming and collision decoding are covered in `protocol/`. Test live streaming and packet diagnostics on the phone.

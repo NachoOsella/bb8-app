@@ -14,6 +14,7 @@ import { RecordingPanel } from '../components/RecordingPanel';
 import { SpeedSwitch } from '../components/SpeedSwitch';
 import { Label, Reading, Title } from '../components/Type';
 import { measure, MODES, powerStatus } from '../format';
+import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
 import { COMPACT_HEIGHT, colors, EDGE, fonts, space } from '../theme';
@@ -34,6 +35,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
   const unaimed = useRuntimeSnapshot(({ steering, aligned, mode }) => steering === 'room' && !aligned && mode === 'manual');
   const well = useRef<DragHandle>(null);
+  usePhoneHeading();
 
   const drive = useCallback((x: number, y: number) => runtime.setJoystick(x, y), [runtime]);
   const release = useCallback(() => void runtime.releaseJoystick(), [runtime]);

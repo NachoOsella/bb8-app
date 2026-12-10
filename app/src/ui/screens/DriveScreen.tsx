@@ -35,6 +35,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const compact = useWindowDimensions().height < COMPACT_HEIGHT;
   const aiming = useRuntimeSnapshot(snapshot => snapshot.aiming);
   const patrolling = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol');
+  const autonomous = useRuntimeSnapshot(snapshot => snapshot.mode !== 'manual');
   const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
   const well = useRef<DragHandle>(null);
   const trace = useRef<Trace>([]);
@@ -54,7 +55,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   return (
     <Faceplate
       header={sheet ? <SheetHeader sheet={sheet} onClose={onClose} /> : <DriveHeader onOpen={onOpen} />}
-      corner={aiming ? undefined : patrolling
+      corner={aiming ? undefined : autonomous
         ? <Label color={colors.cream} numberOfLines={2}>{'Touch dial\nto drive'}</Label>
         : <SteeringSwitch />}
       main={size => (

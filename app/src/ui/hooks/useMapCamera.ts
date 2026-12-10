@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import {
+  useCompetingGestures, useLongPressGesture, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture,
+} from 'react-native-gesture-handler';
 import { useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated';
 import type { Transforms3d } from 'react-native-skia';
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets';
@@ -14,6 +16,7 @@ const CLOSEST_FIT = 150;
 
 const FIT_EDGE_DP = 32;
 const PAN_SLOP_DP = 8;
+const LONG_PRESS_MS = 500; // a tap is anything shorter
 const MOVE = { duration: 250 };
 
 type Options = {
@@ -23,10 +26,13 @@ type Options = {
   following: boolean;
   /** Must be stable. The user moved the map by hand. */
   onPan: () => void;
+  /** Both must be stable. A spot in the room, in meters from home. */
+  onTap: (x: number, y: number) => void;
+  onLongPress: (x: number, y: number) => void;
 };
 
 /** Where the map is seen from. Everything that moves with a finger or the robot stays on the UI thread. */
-export function useMapCamera({ width, height, robot, following, onPan }: Options) {
+export function useMapCamera({ width, height, robot, following, onPan, onTap, onLongPress }: Options) {
   const runtime = useRuntime();
   const meter = useSharedValue(100);
   // The point at the center of the view, in meters from home, or from the robot while following.
@@ -145,5 +151,42 @@ export function useMapCamera({ width, height, robot, following, onPan }: Options
     },
   }), [focusX, focusY, follow, height, meter, width, x, y]));
 
-  return { transform, meter, gesture: useSimultaneousGestures(pan, pinch), fit };
+  /** The spot under a finger: `transform` undone. Screen y grows down the view, world y up it. */
+  const worldAt = useCallback((px: number, py: number): [x: number, y: number] => {
+    'worklet';
+    return [
+      x.value + (follow.value ? robot.x.value : 0) + (px - width / 2) / meter.value,
+      y.value + (follow.value ? robot.y.value : 0) - (py - height / 2) / meter.value,
+    ];
+  }, [follow, height, meter, robot, width, x, y]);
+
+  // A tap sends BB-8 somewhere, so a pan too short to move the map, or two fingers, must not count.
+  const severalFingers = useSharedValue(false);
+  const tap = useTapGesture(useMemo(() => ({
+    cancelsJSResponder: false,
+    maxDistance: PAN_SLOP_DP,
+    maxDuration: LONG_PRESS_MS,
+    onTouchesDown: (event: { numberOfTouches: number }) => {
+      'worklet';
+      severalFingers.value = event.numberOfTouches > 1;
+    },
+    onActivate: (event: { x: number; y: number }) => {
+      'worklet';
+      if (!severalFingers.value) scheduleOnRN(onTap, ...worldAt(event.x, event.y));
+    },
+  }), [onTap, severalFingers, worldAt]));
+
+  const longPress = useLongPressGesture(useMemo(() => ({
+    cancelsJSResponder: false,
+    maxDistance: PAN_SLOP_DP,
+    minDuration: LONG_PRESS_MS,
+    onActivate: (event: { x: number; y: number }) => {
+      'worklet';
+      scheduleOnRN(onLongPress, ...worldAt(event.x, event.y));
+    },
+  }), [onLongPress, worldAt]));
+
+  // Whichever comes first, a tap, a long press, or moving the map, ends the others.
+  const move = useSimultaneousGestures(pan, pinch);
+  return { transform, meter, gesture: useCompetingGestures(move, longPress, tap), fit };
 }

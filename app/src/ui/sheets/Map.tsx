@@ -1,16 +1,17 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { norm360, thetaRadToHeading } from '../../shared';
 import { TapKey } from '../components/Key';
 import { MapCanvas, type MapHandle, type MapLayers } from '../components/MapCanvas';
 import { MapNotice, Notice } from '../components/MapNotice';
-import { measure } from '../format';
+import { Label } from '../components/Type';
+import { isCritical, measure, MODES } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { useTap } from '../hooks/useTap';
 import { colors, EDGE, fonts, space, touchTarget } from '../theme';
 
-const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['particles', 'Cloud']] as const;
+const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['frontiers', 'Frontiers'], ['particles', 'Cloud']] as const;
 
 /** Where BB-8 is, in meters, led by how sure the map is when the mapper scores that. Heading is clockwise from the way it faced at home, as on the aim dial. */
 export function MapSubtitle() {
@@ -42,52 +43,132 @@ export function MapSubtitle() {
   );
 }
 
+/** A question about the map, asked over it and answered with the keys below: a dialog would cover STOP. */
+type Question = { kind: 'clear' } | { kind: 'go'; x: number; y: number; state: 'occupied' | 'unknown' };
+
+const QUESTIONS = {
+  occupied: 'That spot is occupied — go anyway?',
+  unknown: 'That spot is unexplored — go anyway?',
+} as const;
+const CELL_NAMES = { free: 'Free', occupied: 'Wall', unknown: 'Unknown' } as const;
+const REPLY_SHOWN_MS = 3000;
+const THERE_M = 0.15; // as close as BB-8 gets to a target
+
 export function MapBody() {
   const runtime = useRuntime();
   const map = useRef<MapHandle>(null);
   const [following, setFollowing] = useState(true);
-  const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true, particles: true });
-  const [clearing, setClearing] = useState(false);
+  const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true, frontiers: true, particles: true });
+  const [question, setQuestion] = useState<Question | null>(null);
+  const [reply, setReply] = useState<{ text: string } | null>(null);
   const hasParticles = useRuntimeSnapshot(snapshot => snapshot.mapParticles !== null);
+  const lifted = useRuntimeSnapshot(snapshot => snapshot.lifted);
+  const asked = lifted && question?.kind === 'go' ? null : question; // it cannot go anywhere now
+  const spot = asked?.kind === 'go' ? asked : null;
+  const clearing = asked?.kind === 'clear';
+  const asking = useMemo(() => (spot ? [spot.x, spot.y] as const : null), [spot]);
   const stopFollowing = useCallback(() => setFollowing(false), []);
+  const answered = useCallback(() => setQuestion(null), []);
+
+  useEffect(() => {
+    if (!reply) return;
+    const timer = setTimeout(() => setReply(null), REPLY_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [reply]);
+
+  /** Hands the wheel to BB-8, and says so if it will not take it. */
+  const begin = useCallback((start: () => void, failure: string) => {
+    const before = runtime.getSnapshot();
+    start();
+    const { mode, lifted: held, battery, lastReanchorAtMs } = runtime.getSnapshot();
+    const took = mode !== 'manual' || lastReanchorAtMs !== before.lastReanchorAtMs; // or it was home already
+    // MapNotice already says what to do about a lifted BB-8.
+    setReply(took || held ? null : { text: isCritical(battery) ? 'Battery critical — charge BB-8 first' : failure });
+  }, [runtime]);
+
+  const goTo = useCallback((x: number, y: number) => {
+    const { pose } = runtime.getSnapshot();
+    if (pose && Math.hypot(x - pose.x, y - pose.y) < THERE_M) setReply({ text: 'BB-8 is already there' });
+    else begin(() => runtime.goTo(x, y), 'BB-8 sees no way to that spot');
+  }, [runtime, begin]);
+
+  const tapped = useCallback((x: number, y: number) => {
+    setQuestion(null);
+    if (clearing) return; // a tap off the question is a no
+    const cell = runtime.inspectCell(x, y);
+    if (!cell) return;
+    if (cell.state === 'free' || runtime.getSnapshot().lifted) goTo(x, y);
+    else setQuestion({ kind: 'go', x, y, state: cell.state });
+  }, [runtime, clearing, goTo]);
+
+  const held = useCallback((x: number, y: number) => {
+    const cell = runtime.inspectCell(x, y);
+    if (!cell) return;
+    const sign = cell.logOdds >= 0.005 ? '+' : '';
+    setReply({
+      text: `${CELL_NAMES[cell.state]} · L ${sign}${measure(cell.logOdds, 2)} (${Math.round(cell.probability * 100)}%)`,
+    });
+  }, [runtime]);
 
   return (
     <View style={styles.body}>
       <View style={styles.map}>
-        <MapCanvas ref={map} layers={layers} following={following} onPan={stopFollowing} />
-        {clearing
-          ? <Notice text="Clear the map and make this spot home?" />
-          : <MapNotice />}
-        <View pointerEvents="box-none" style={styles.chips}>
-          {LAYERS.filter(([layer]) => layer !== 'particles' || hasParticles).map(([layer, label]) => (
-            <Chip
-              key={layer}
-              label={label}
-              on={layers[layer]}
-              onPress={() => setLayers(current => ({ ...current, [layer]: !current[layer] }))}
-            />
-          ))}
-          <View style={styles.apart}>
-            <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setClearing(true)} />
+        <MapCanvas
+          ref={map} layers={layers} following={following} asking={asking}
+          onPan={stopFollowing} onTap={tapped} onLongPress={held}
+        />
+        {asked
+          ? <Notice text={asked.kind === 'clear' ? 'Clear the map and make this spot home?' : QUESTIONS[asked.state]} />
+          : <MapNotice reply={reply?.text ?? null} />}
+        <View pointerEvents="box-none" style={styles.over}>
+          <View pointerEvents="box-none" style={styles.chips}>
+            {LAYERS.filter(([layer]) => layer !== 'particles' || hasParticles).map(([layer, label]) => (
+              <Chip
+                key={layer}
+                label={label}
+                on={layers[layer]}
+                onPress={() => setLayers(current => ({ ...current, [layer]: !current[layer] }))}
+              />
+            ))}
+            <View style={styles.apart}>
+              <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setQuestion({ kind: 'clear' })} />
+            </View>
           </View>
+          <ModeBadge />
         </View>
       </View>
-      {clearing ? (
-        <View style={styles.keys}>
-          <TapKey label="Keep map" onPress={() => setClearing(false)} />
-          <TapKey
-            label="Clear map"
-            onPress={() => {
-              runtime.resetMap();
-              setClearing(false);
-            }}
-          />
+      <View style={styles.keys}>
+        {/* A question borrows only the upper row, so the map under it keeps its size. */}
+        <View style={styles.row}>
+          {clearing ? (
+            <>
+              <TapKey label="Keep map" onPress={answered} />
+              <TapKey
+                label="Clear map"
+                onPress={() => {
+                  runtime.resetMap();
+                  answered();
+                }}
+              />
+            </>
+          ) : spot ? (
+            <>
+              <TapKey label="Cancel" accessibilityLabel="Do not go there" onPress={answered} />
+              <TapKey
+                label="Go anyway"
+                onPress={() => {
+                  answered();
+                  goTo(spot.x, spot.y);
+                }}
+              />
+            </>
+          ) : <ModeKeys begin={begin} />}
         </View>
-      ) : (
-        <View style={styles.keys}>
+        <View style={styles.row}>
           <TapKey
             label="I’m at home"
             accessibilityHint="Put BB-8 on its starting spot, facing the same way, before pressing"
+            latched={lifted || undefined}
             onPress={() => runtime.reanchorHome()}
           />
           <TapKey
@@ -105,7 +186,45 @@ export function MapBody() {
             }}
           />
         </View>
-      )}
+      </View>
+    </View>
+  );
+}
+
+/** Pressing the lit one gives the wheel back; pressing another changes what BB-8 does. */
+function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => void }) {
+  const runtime = useRuntime();
+  const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  const exploring = mode === 'explore' || mode === 'wallFollow' || mode === 'relocalize';
+  const returning = mode === 'returnHome';
+  const end = () => void runtime.stopAutonomy();
+
+  return (
+    <>
+      <TapKey
+        label="Explore"
+        accessibilityHint={exploring ? undefined : 'BB-8 maps the room by itself until you stop it or touch the joystick'}
+        latched={exploring}
+        onPress={exploring ? end : () => begin(() => runtime.startExplore(), 'BB-8 cannot explore right now')}
+      />
+      <TapKey
+        label="Return home"
+        latched={returning}
+        onPress={returning ? end : () => begin(() => runtime.returnHome(), 'BB-8 sees no way home')}
+      />
+      {mode === 'goTo' && <TapKey label="Cancel go-to" latched onPress={end} />}
+    </>
+  );
+}
+
+/** What BB-8 is doing by itself. */
+function ModeBadge() {
+  const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  if (mode === 'manual') return null;
+  return (
+    <View pointerEvents="none" accessible accessibilityLiveRegion="polite" accessibilityLabel={MODES[mode].label} style={styles.badge}>
+      <View style={styles.pin} />
+      <Label color={colors.cream}>{MODES[mode].label}</Label>
     </View>
   );
 }
@@ -135,7 +254,8 @@ const styles = StyleSheet.create({
   lost: { color: colors.danger, fontFamily: fonts.medium },
   body: { flex: 1 },
   map: { flex: 1 },
-  chips: { position: 'absolute', top: 0, left: 8, right: 8, flexDirection: 'row', flexWrap: 'wrap' },
+  over: { position: 'absolute', top: 0, left: 8, right: 8 },
+  chips: { flexDirection: 'row', flexWrap: 'wrap' },
   apart: { marginLeft: 'auto' },
   chip: { minHeight: touchTarget, minWidth: touchTarget, paddingHorizontal: 2, justifyContent: 'center' },
   chipFace: {
@@ -145,5 +265,11 @@ const styles = StyleSheet.create({
   chipOff: { borderColor: colors.lineDim, backgroundColor: colors.space },
   chipText: { color: colors.white, fontFamily: fonts.medium, fontSize: 13, lineHeight: 18 },
   chipTextOff: { color: colors.muted, textDecorationLine: 'line-through' },
-  keys: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE, paddingVertical: space.sm },
+  badge: {
+    flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 7, marginLeft: 2,
+    paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1.5, borderColor: colors.cream, backgroundColor: colors.panel,
+  },
+  pin: { width: 7, height: 7, backgroundColor: colors.cream },
+  keys: { gap: space.sm, paddingHorizontal: EDGE, paddingVertical: space.sm },
+  row: { flexDirection: 'row', gap: space.sm },
 });

@@ -1,6 +1,7 @@
 import { BaselineMapper } from '../brain/map/BaselineMapper';
 import type { ChunkedGrid, ChunkKey, MapSnapshot } from '../brain/map/ChunkedGrid';
 import type { Pose } from '../brain/map/params';
+import { PLANNING_PARAMS } from '../brain/planning';
 import { ParticleFilter, type MapExportCache, type SlamCollisionInput, type SlamEvent, type SlamOutput } from '../brain/slam';
 import type { SensorSample } from '../controller';
 import { wrapRad } from '../shared/angles';
@@ -61,9 +62,9 @@ export class LiveMap {
 
   inspectCell(x: number, y: number): CellInspection {
     const { grid } = this;
-    const { tauFree, tauOcc } = this.mapper.params;
+    const { tauOcc } = this.mapper.params;
     const logOdds = grid.get(Math.floor(x / grid.res), Math.floor(y / grid.res));
-    const state = logOdds > tauOcc ? 'occupied' : logOdds < tauFree ? 'free' : 'unknown';
+    const state = logOdds > tauOcc ? 'occupied' : logOdds < -PLANNING_PARAMS.unknownMaxAbsL ? 'free' : 'unknown';
     return { state, logOdds, probability: 1 / (1 + Math.exp(-logOdds)) };
   }
 

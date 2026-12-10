@@ -43,7 +43,25 @@ export type SessionEvent =
   | { k: 'ml'; modelId: string; modelVersion: string; weightsSha256: string; featureVersion: string;
     actionSetVersion: string; policy: string; action: string };
 
-export type SessionFooter = { k: 'footer'; reason: SessionStopReason; eventCount?: number };
+export type SessionStats = Readonly<{
+  durationMs: number;
+  activeDriveMs: number;
+  distanceM: number;
+  maxSpeedMps: number;
+  avgSpeedMps: number;
+  collisions: number;
+  marks: number;
+  markCounts: Readonly<Record<string, number>>;
+  modes: readonly string[];
+  areaWidthM: number;
+  areaHeightM: number;
+  batteryStartV: number | null;
+  batteryEndState: number | null;
+  sampleCount: number;
+  rxGapCount: number;
+}>;
+
+export type SessionFooter = { k: 'footer'; reason: SessionStopReason; eventCount?: number; stats?: SessionStats };
 export type SessionLine = SessionHeader | ((SessionEvent | SessionFooter) & { t: number });
 
 export type SessionSummary = {
@@ -53,4 +71,5 @@ export type SessionSummary = {
   durationMs: number | null;
   eventCount: number | null;
   bytes: number;
+  stats: SessionStats | null;
 };

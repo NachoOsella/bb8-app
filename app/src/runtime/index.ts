@@ -8,7 +8,8 @@ export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from 
 export type { Pose } from '../brain/map/params';
 export type { SessionStorage } from './sessionStorage';
 export type { DiagnosticsSnapshot } from './telemetry';
-export type { SessionSummary } from '../recorder/schema';
+export type { SessionStats, SessionSummary } from '../recorder/schema';
+export { aggregateHistoricalStats, type HistoricalStats } from '../recorder/stats';
 export type { DeviceInfo } from '../transport/BleTransport';
 export type {
   CollisionEvent, ConnectionState, ControllerError, PacketTrace, PowerEvent, PowerState, Rgb, SampleEvent, SensorSample,

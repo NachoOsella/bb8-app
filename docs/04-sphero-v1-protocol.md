@@ -349,7 +349,9 @@ Firmware calculates the accelerometer signal "power" on X and Y and emits an asy
 - Official document [S3]: `Meth, Xt, Xspd, Yt, Yspd, Dead`.
 - `spherov2` [S1]: signature `(method, x_threshold, y_threshold, x_speed, y_speed, dead_time)` and called with `(90, 130, 90, 130, 1)`, which under the official order means `Xt=90, Xspd=130, Yt=90, Yspd=130, Dead=1 (10 ms)`.
 
-**Provisional decision:** use official order and values `Meth=01, Xt=90, Xspd=130, Yt=90, Yspd=130, Dead=30` (300 ms) as a starting point; calibrate in Phase 2 (doc 03 measurements).
+**Provisional decision:** use official order and values `Meth=01, Xt=50, Xspd=70, Yt=50, Yspd=70, Dead=30` (300 ms). The first values, 90 and 130, reported **no** collisions on `BB-533B` (2026-12-10, speed ≤ 70) across three bumps and a corner, with accelerations up to 4 g. The new ones are below the typical range, so check on hardware that they neither miss walls nor fire while driving (Q12). The order (D1) stays open; only the threshold values changed.
+
+Example, SEQ 10: `FF FF 02 12 0A 07 01 32 46 32 46 1E CB`.
 
 ### 8.3 Collision message (async `07`) VERIFIED [S1, S3]
 

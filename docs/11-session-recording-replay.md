@@ -20,7 +20,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
  "phone":{"model":"…","android":"…"},
  "room":{"id":"living","startedAtHome":true},
  "config":{"streaming":{"N":40,"M":1,"mask":"0x0001E000","mask2":"0x0D800000"},
-           "collision":{"meth":1,"xt":90,"xspd":130,"yt":90,"yspd":130,"dead":30},
+           "collision":{"meth":1,"xt":50,"xspd":70,"yt":50,"yspd":70,"dead":30},
            "brainParams":{"…":"…"}},
  "ml":{"mapCompleter":{"modelId":null,"modelVersion":null,"weightsSha256":null},
        "exploration":{"policy":"classic","modelId":null,"modelVersion":null,"weightsSha256":null}},

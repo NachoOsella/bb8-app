@@ -23,7 +23,7 @@ export interface Bb8Controller {
   // Heading / calibration
   beginAim(): Promise<Result<void, ControllerError>>;
   aimHeading(headingDeg: number): void;
-  endAim(confirm: boolean, restoreLed?: Rgb | null): Promise<Result<void, ControllerError>>;
+  endAim(restoreLed?: Rgb | null, restoreBackLed?: number): Promise<Result<void, ControllerError>>;
 
   // Lights
   setMainLed(rgb: Rgb): Promise<Result<void, ControllerError>>;
@@ -58,7 +58,7 @@ ready ──disconnect / remote / willSleep without session──▶ disconnecte
 ```
 
 - `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3). The controller keeps the default ATT MTU and connection priority (doc 05). On `didSleep` (async `14`), close the session as a remote disconnect and discard queued commands without sending `stop`.
-- `configuring`: Read versions and power state, set the inactivity timeout to 60 s, then configure locator, collisions, power notifications, and streaming with one sample per packet. If a step fails, retry once, then abort and report which step failed. On a normal disconnect, attempt the streaming-off write before STOP without waiting for its robot reply.
+- `configuring`: Read versions and power state, set the inactivity timeout to 60 s, set the current facing as heading 0, then configure locator, collisions, power notifications, and streaming with one sample per packet. If a step fails, retry once, then abort and report which step failed. On a normal disconnect, attempt the streaming-off write before STOP without waiting for its robot reply.
 - Implement it as a pure function `transition(state, event) → state`. No dedicated tests: validate it with the manual connection test (critical-test policy, doc 12).
 
 ## `CommandQueue`
@@ -84,11 +84,22 @@ There are two different uses:
 
 ### Manual mode (joystick)
 
-Use the traditional calibration:
+Connecting makes BB-8's current facing heading 0, so the app always knows where its front is (`RuntimeSnapshot.headingDeg`: the heading its stabilizer was last told to hold). The stick is read from a **frame**, `frameDeg`: the heading that pushing straight up means (ADR-022).
+
+| `steering` | On screen | `frameDeg` |
+|---|---|---|
+| `'robot'` (default) | Steer from **BB-8** | BB-8's heading when the finger landed |
+| `'room'` | Steer from **Me** | the heading that aiming set |
+
+**The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. When the finger lifts, the frame follows BB-8 again. Every connection starts in `'robot'`.
+
+Aiming sets the `'room'` frame:
 
 1. `beginAim()`: stop, turn off the main LED, then turn the blue back LED to maximum.
 2. `aimHeading(headingDeg)`: rotate in place with `roll(0, heading)` in GO mode. The queue coalesces these commands without a keepalive.
-3. `endAim(confirm, restoreLed)`: stop any pending rotation. Confirm only when the blue LED points toward the user, then set the current heading to 0°. Cancel leaves the heading reference unchanged. Both paths turn off the blue LED and restore the previous main LED color if known.
+3. `endAim(restoreLed, restoreBackLed)`: stop any pending rotation and restore both lights. On confirm, the runtime takes the current heading as the frame and switches to `'room'`; Cancel keeps the old one. It never sends `Set heading`, which would turn the live map.
+
+`setTailLight()` controls the back LED the rest of the time: on by default, since it is what shows BB-8's back to the driver.
 
 ### Mapping mode (SLAM)
 
@@ -103,7 +114,7 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 
 ## Joystick
 
-- The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = dx / radius`, `y = −dy / radius`, where `(dx, dy)` is the finger's position from the **center of the well**. A touch counts from the first contact, without dragging; only touches inside the circle count, so a near miss on STOP never drives. Angle: `heading = norm360(atan2(x, y) in degrees)` (up = 0°, right = 90°, same as the robot).
+- The component supplies `(x, y)` in [−1, 1] with **positive y upward**. React Native screen vertical coordinates increase downward, so: `x = dx / radius`, `y = −dy / radius`, where `(dx, dy)` is the finger's position from the **center of the well**. A touch counts from the first contact, without dragging; only touches inside the circle count, so a near miss on STOP never drives. Angle: `heading = norm360(atan2(x, y) in degrees + frameDeg)` (up = the frame, right = 90° from it, same as the robot).
 - **Heartbeat:** gestures emit events only when the finger moves. While the finger remains down, the component re-emits the latest position every 150–200 ms; otherwise the dead man would stop the robot while the finger is still.
 - Speed: zero through the 0.1 dead zone. Above it, interpolate from `min(maxSpeed, 34)` to `maxSpeed` with a 1.35 exponent on the normalized radius. The floor helps overcome static friction without exceeding the selected speed cap.
 - Send: at most every 60 ms if heading changes by more than 3° or speed by more than 5. Changes of at least 12° or 20 speed units bypass the joystick throttle; the command queue still spaces writes by at least 60 ms. If unchanged, keepalive resends every 500 ms. On release: immediate, high-priority `stop`.

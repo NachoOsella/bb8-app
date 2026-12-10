@@ -187,3 +187,19 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Delete `brain/slam/` immediately:* premature before Phase 2 real drift measurements and Phase 6 `WallFollow` segments (doc 07 §5.3) are available to test the filter under its intended observability conditions.
 - **Consequences:** Live phone mapping remains on the reliable raw-odometry baseline with home re-anchoring; the Map UI automatically hides the `Cloud` chip and confidence prefix in baseline mode while staying ready for SLAM mode. Phase 6 (`Explore`, `WallFollow`, `GoTo`, `ReturnHome`, `Relocalize`) can proceed unblocked on the baseline map, and `ParticleFilter` remains runnable in replay and opt-in runtime for calibrated re-evaluation. Before starting Phase 9, revisit this ADR and either pass the doc 07 §12 gate or re-plan Phase 9 inputs per ADR-019.
 - **Affected docs:** 01, 07, 09, 11, 13, `AGENTS.md`.
+
+## ADR-022 — Steer from BB-8's own front, and a Star Wars HUD look
+
+- **Status:** Accepted (2026-12-10)
+- **Context:** The user reported that driving is hard because they never know which way is BB-8's front: pushing the stick up always meant heading 0, an arbitrary direction until aimed, and nothing on screen or on the robot showed the front. They asked for a control that rotates with the robot and for a full redesign with a Star Wars look, from a reference image (dark sci-fi console: thin pinned lines, hexagons, coral data, cream numbers).
+- **Decision:**
+  - The joystick is read from a **frame**. By default (`steering: 'robot'`) pushing up drives BB-8 the way it already faces, and the dial turns with it. The frame is taken once per touch and held until the finger lifts. `steering: 'room'` ("Me" on screen) keeps up pointing away from the driver; it requires aiming.
+  - Connecting sends `Set heading 0` before the locator reset, so BB-8's current facing is always heading 0. Aiming **no longer** sends `Set heading`; it only sets the `'room'` frame, so it cannot turn the live map (doc 04 §7.2).
+  - BB-8's blue back LED stays on while connected (switchable), and the dial draws it in the same place.
+  - The **Ceramic** look is replaced by the **HUD** in doc 09. Skia now also draws the dial, the scope, and the speed trace (ADR-017 already brought it in). Add `expo-font` as a direct dependency (Expo already installs it) and bundle **Exo 2** (SIL Open Font License) in `app/assets/fonts/`.
+- **Rejected alternatives:**
+  - *Re-read the robot's heading during a drag:* holding the stick sideways would spin BB-8 forever, through BLE latency.
+  - *Drive the dial from IMU yaw:* its turn direction is unverified (Q15). The heading the stabilizer was last told to hold is always in the same frame as `roll`.
+  - *Aurebesh or film logos:* Lucasfilm property (`AGENTS.md` rule 8).
+- **Consequences:** Drive needs no aiming. If someone turns BB-8 by hand faster than it can stabilize, or its gyro drifts, the dial is off by that much; reconnecting or aiming fixes it. Needs a [phone test](manual-tests/hud-steering.md).
+- **Affected docs:** 03, 04, 06, 09, `AGENTS.md`.

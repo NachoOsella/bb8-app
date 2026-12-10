@@ -16,17 +16,16 @@
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | 1 | Turn off Bluetooth and start a scan. Turn it back on, grant the requested permissions, and scan again. | The first attempt shows Bluetooth is off. The next scan lists the `BB-` device. | [ ] |
-| 2 | Connect to the BB-8 and wait until ready. Set the main LED to red. | While connecting, the orange disc shows each phase and tapping it cancels. When ready, Drive opens by itself with a battery reading, and the main LED turns red. | [ ] |
+| 2 | Connect to the BB-8 and wait until ready. Set the main LED to red. | While connecting, the big hexagon shows each phase and tapping it cancels. When ready, Drive opens by itself with a battery reading, and the main LED turns red. | [ ] |
 | 3 | At low speed, hold the joystick still for 3 seconds, then release it. Drive for 5 minutes, changing direction and releasing periodically. | A steady hold keeps the robot moving. Release starts braking without a visible delay. The link stays up and the robot does not stop unexpectedly. | [ ] |
 | 4 | While holding the joystick with one finger, tap **STOP** with a second finger (keep the first finger down for 1 s). Then start moving again and put the app in the background. | STOP brakes immediately and cancels the active drag so the 175 ms heartbeat does not restart movement until you lift and touch again. STOP stays clear of Android system navigation buttons and Drive fits cleanly without accidental scrolling. With an error banner showing, STOP and the joystick have not moved. On backgrounding, the app attempts to stop and disconnect. | [ ] |
-| 5 | Reconnect, leave the controls idle for 90 seconds, then slide along the color rail and lift on a new color. Tap **Disconnect** at the top of Drive and reconnect once more. | The LED color changes after the idle period and the robot accepts a fresh connection. | [ ] |
+| 5 | Reconnect, leave the controls idle for 90 seconds, then slide along the colored hexagons and lift on a new color. Tap **Disconnect** at the top of Drive and reconnect once more. | The LED color changes after the idle period and the robot accepts a fresh connection. | [ ] |
 
 ## Aim and drive feel
 
 - [ ] At Slow, touch the top of the joystick well without dragging, then touch the left side. The robot moves at once, in the direction touched. Lifting the finger stops it.
 
-- [ ] Set a visible main LED color. Tap the **Aim** key above the joystick. The robot stops, the main LED turns off, and the blue LED lights. Drag around the dial until the blue LED faces you. While dragging, tap **STOP** with a second finger: the robot stops turning and ignores that drag until you lift and touch again. Finish aiming, tap **Set forward**, then briefly push up at low speed. The robot moves away from you, and the previous main LED color returns.
-- [ ] Open Aim again, rotate, then cancel. The blue LED turns off, the main LED color returns, and pushing up still moves in the previously calibrated direction.
+- [ ] Aiming and steering: see [hud-steering.md](hud-steering.md).
 - [ ] At the default speed of 130 on a clear floor, push the joystick halfway from center, then change direction. Note whether the robot starts moving without needing a full push, and whether a direction change is delayed.
 
 ## Record

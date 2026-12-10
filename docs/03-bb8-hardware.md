@@ -49,7 +49,7 @@ The robot's "forward" direction depends on how the internal carriage was oriente
 
 In this project:
 
-- **Manual mode:** same calibration, using `roll` at speed 0 to rotate + `set_heading(0)` on confirmation.
+- **Manual mode:** no calibration needed: the joystick drives from BB-8's own front, and its blue back light stays on (ADR-022). To drive from where you stand instead, aim: the same ritual, with `roll` at speed 0, but confirming it changes only the joystick's frame.
 - **Mapping mode:** the official Locator document recommends **not using `Set Heading`** when coordinate-system consistency matters; instead rotate with `roll` at speed 0 and maintain a **private heading offset** that is added to every command. See docs 04 and 06 for details.
 
 ## Pending measurements

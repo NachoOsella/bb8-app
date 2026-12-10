@@ -7,7 +7,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 | Screen | Contents | Phase |
 |---|---|---|
 | **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
-| **Drive** | Joystick, Stop, Aim, Patrol, Record, light color, max speed, battery | 1–2 |
+| **Drive** | Joystick dial, Stop, Steer from BB-8 / Me, Aim, Patrol, Record, speed trace, light color, tail light, max speed, battery | 1–2 |
 | **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
 | **Sessions** | Recording list: date, duration, events, size, share, delete (confirmed) | 2 |
 | **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
@@ -17,7 +17,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 
 Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**: Sessions or Diagnostics, reached from links in the header of both screens, or Map, reached from the key row on Drive. A sheet survives connecting and losing the connection, and Close or Android's Back closes it. With no robot it fills the screen, so recordings can be shared with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading the sensors. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. The Map sheet exists only while connected: it closes when the connection ends, and keeps the screen awake while open.
 
-While patrolling or recording, the light-color panel gives its place to the live panel (bumps and position; elapsed time, event count, and the Bump, Corner, and Slip marks) and the screen stays awake. Aim, Patrol, Record, and Map are push keys above the discs; a running one is latched dark and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
+While recording, the light color gives its place to the elapsed time, event count, and the Bump, Corner, and Slip marks. The screen stays awake while recording or patrolling. Aim, Patrol, Record, and Map are keys above the dial; a running one is lit and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
 
 **Several fingers at once.** React Native on Android sends every finger to the view the *first* finger touched (`JSTouchDispatcher`), so a `Pressable` or `onTouchStart` never hears a second finger while the first holds the joystick. Anything that must work while driving therefore has its own gesture-handler gesture: the joystick and aim dial (`fingerTracker`), STOP and the marks (`Contact`, on touch), and the map's buttons (`useTap`). Set `cancelsJSResponder: false` on all of them. TalkBack sends no touches, so each also needs an accessibility action or an `onPress`.
 
@@ -89,7 +89,7 @@ This makes cost proportional to what changes, not map size.
 **As built** (`ui/components/MapCanvas.tsx`, `mapScene.tsx`, `ui/hooks/useMapCamera.ts`, `useMapChunks.ts`):
 
 - **One transform.** Chunks, path, bumps, home, and robot are all drawn in meters with x right and y down, inside one `Group` that moves and scales. World y points up, so `mapScene.tsx` is the only place that negates it: chunk pixel row `15 - ly`, chunk top edge `-(cy + 1) * side`, points `(x, -y)`, robot rotation `-theta`. Line widths and markers divide by the camera scale to keep their size on screen.
-- **Image lifetime.** Each chunk is a component inside the `<Canvas>`, keyed by chunk, that makes its `SkImage` and disposes of it in an effect cleanup. Skia's renderer runs that cleanup after recording the scene without the image, whether the chunk got a new revision, left on `fullRefresh`, or the map closed.
+- **Image lifetime.** Each chunk is a component inside the `<Canvas>`, keyed by chunk, that makes its `SkImage` and disposes of it one second after its effect cleanup. Not at once: the camera redraws the last recorded scene on the UI thread, and may still be drawing the old image.
 - **The grid is drawn over the chunks**, which are opaque, at low opacity.
 - **Render cost.** Only `Scene` and the position readout render at 4 Hz. The camera, the robot's glide, and the uncertainty halo radius (`robot radius + 2 × spread.posM`, fading in from 1.0–1.5 cm spread and capped at 50 cm, orange normally and red when `slamLost`) run on the UI thread via Reanimated.
 - **Particle cloud (Phase 5).** When `mapParticles` is non-null, `Particles` draws up to three weight-bucketed `<Points>` groups (`< 0.5×` average in `faint`, normal in `muted`, `> 1.5×` in `ink`) underneath the robot with zero native objects to dispose.
@@ -102,7 +102,7 @@ This makes cost proportional to what changes, not map size.
 4. Frontiers (accent-colored points), toggleable.
 5. Traversed trajectory (polyline with decreasing opacity).
 6. Planned route (dotted line).
-7. Collisions: points; red = new obstacle, green = known obstacle.
+7. Collisions: points; coral = new obstacle, cream = known obstacle.
 8. Particle cloud, toggleable and useful for understanding confidence.
 9. Robot: true-size circle + heading arrow; halo grows with `spread`.
 10. *Home* marker.
@@ -133,7 +133,7 @@ The UI has no automated tests (doc 12 policy): validate visually on the phone.
 
 ## Map debugging on Linux: HTML viewer
 
-The app **does not** run in a browser (ADR-015). To view maps, trajectories, collisions, particles, and the simulator's ground-truth map on a PC, use the **HTML viewer** in `tools/viewer/` (doc 11 §4). It shares only the color palette with the app (log-odds → color) so both render the same way.
+The app **does not** run in a browser (ADR-015). To view maps, trajectories, collisions, particles, and the simulator's ground-truth map on a PC, use the **HTML viewer** in `tools/viewer/` (doc 11 §4). It has its own light palette; both blend log-odds into color with `shared/mapPalette.ts`.
 
 ## Accessibility and real-world use
 
@@ -142,17 +142,27 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 - Sounds can be disabled.
 - Keep the screen on while patrolling, recording, or mapping (`expo-keep-awake`).
 
-## Visual direction: Ceramic
+## The joystick dial
 
-The app looks and behaves like a piece of hardware made for this droid: a **light ceramic housing**, in the spirit of Braun and Teenage Engineering. The user chose this direction over two dark alternatives on 2026-12-09. Apply it to every new screen. It is built only from React Native Views, borders, and shadows (no SVG, gradients, or blur; Skia draws the map and nothing else, ADR-017) and uses no Star Wars/Lucasfilm logos, fonts, or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
+BB-8 seen from above, in the middle of the dial: drag it the way it should go. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
 
-- **Color does a job.** The housing is warm off-white (`#E8E5DC`) and nearly everything printed on it is ink (`#1D1C19`). Orange (`#E4570B`) marks the robot and the action that reaches it: the selected station, Connect, the ring on the joystick. Red (`#C4161C`) is reserved for **STOP**, errors, and a critical battery. The robot's own light color may appear at full strength on its color control. No neon, glow, or dark cockpit; the one lit thing drawn is the blue dot on the aim dial, because BB-8's back light really is on then.
-- **Physical controls.** Discs, a slide switch, a color rail, a recessed joystick well. Shadows only where a part is really raised or sunk. Panels meet at a seam (a shadow line over a lit edge), not in cards.
-- **One place per control.** Every screen uses `Faceplate`: a header, a flexible middle, and two discs that never move. Connect (orange) becomes the joystick well; Scan (ink) becomes STOP. Errors, large text, and short phones take space from the middle; the discs stay put above the system bar. While aiming, the joystick well becomes a dial and the middle holds Set forward and Cancel; STOP does not change.
-- **Readouts mean something.** The Connect screen is a tuning scale from -100 to -30 dBm, and each robot sits at its real signal strength. Do not add dials, rings, or meters that show no data.
-- **Type.** System font, weights 400 and 500 (700 only for STOP), sentence case, tabular numbers for anything measured. Text contrast is at least 4.5:1.
-- **Motion.** Short and spatial: a disc melts into the control that replaces it, the switch knob slides, the needle sweeps while scanning. Native driver only, never blocking touch, and off when Android asks for reduced motion. No React state updates per frame.
+- **The front is always marked:** the cream arc, arrow, and FRONT, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
+- **Steer from BB-8** (default): the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release the whole dial turns back to front-up, like a ship's compass. The small white square marks the way it faced on connecting.
+- **Steer from Me:** up is away from you, and the front turns around the dial. The first tap on Me opens Aim.
+- The red hexagon grows with the push.
+- **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing.
 
-Recording is the one other use of red: a small dot beside the elapsed time.
+Everything that moves is a Reanimated shared value; driving renders no React.
+
+## Visual direction: HUD
+
+The app is a cockpit console out of Star Wars: thin lines pinned by small white squares, hexagons, and bright readouts on near-black. The user chose it on 2026-12-10, from a reference image, over the earlier light Ceramic look (ADR-022). Apply it to every new screen. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
+
+- **Color does a job.** Cream (`#FCDFBD`) is anything measured, and whatever is switched on. Cyan (`#A9E6E6`) is a good link: status, Scan, the lit part of a line, map walls. Coral (`#F2485B`) is live signal: the speed trace, the push on the dial, bumps. Solid red (`#E8202F`) is **STOP** and the recording dot only. Blue (`#4DA3FF`) is BB-8's back light and nothing else. Slate (`#46525F`) is structure.
+- **Shapes.** Lines pinned at their ends (`Rail`), square-cornered keys with two pins (`Key`), hexagons standing on a corner (`Hex`, plain Views). No cards, no rounded corners, no drop shadows. Only lights glow.
+- **One place per control.** Every screen uses `Faceplate`: a header, a flexible middle, and two controls that never move. Connect becomes the dial; Scan becomes STOP. Errors, large text, and short phones take space from the middle; below 760 dp Drive drops the trace.
+- **Readouts mean something.** The scope on Connect puts each robot at its signal strength, closer when stronger (the angle only keeps them apart). The trace on Drive is the last 15 s of speed (bright) and shaking (dark), with a pin at each bump. Do not add dials, meters, or codes that show no data, however good they would look.
+- **Type.** Exo 2, one family per weight (`fonts` in `theme.ts`): never set `fontWeight`. Use `Title`, `Reading`, `Body`, and `Label` from `components/Type.tsx`. Labels are small spaced capitals; anything to press or to act on is in sentence case. Text contrast is at least 4.5:1; `faint` is for drawing only.
+- **Motion.** Short and spatial, on the UI thread, never blocking touch, and off when Android asks for reduced motion.
 
 See [Screens](#screens) for navigation.

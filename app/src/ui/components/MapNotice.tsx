@@ -4,30 +4,42 @@ import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, fonts } from '../theme';
 
 const SHOWN_MS = 2000;
-const LOST_SHOWN_MS = 4000; // it asks for something, so it stays longer
+const ASKS_SHOWN_MS = 4000; // it asks for something, so it stays longer
 const JUMP_M = 0.1;
 
-/** Says why the robot's marker just moved without BB-8 moving, or that it can no longer be trusted. */
-export function MapNotice() {
+type Shown = { text: string; shownMs: number; urgent?: boolean };
+
+/**
+ * Why BB-8 stopped driving itself, why its marker just moved without BB-8 moving, or that the
+ * marker can no longer be trusted. `reply`, the answer to what the user just did, yields only to
+ * what asks them to act.
+ */
+export function MapNotice({ reply }: { reply: string | null }) {
   const runtime = useRuntime();
   const pose = useRuntimeSnapshot(snapshot => snapshot.pose);
   const reanchoredAtMs = useRuntimeSnapshot(snapshot => snapshot.lastReanchorAtMs);
   const localization = useRuntimeSnapshot(snapshot => snapshot.lastLocalizationEvent);
-  const [notice, setNotice] = useState<{ text: string; shownMs: number }>();
-  const last = useRef({ pose, reanchoredAtMs, localization, atMs: 0 });
+  const autonomy = useRuntimeSnapshot(snapshot => snapshot.autonomyNotice);
+  const lifted = useRuntimeSnapshot(snapshot => snapshot.lifted);
+  const [notice, setNotice] = useState<Shown>();
+  const last = useRef({ pose, reanchoredAtMs, localization, autonomy, atMs: 0 });
 
   useEffect(() => {
     const previous = last.current;
     const atMs = performance.now();
-    last.current = { pose, reanchoredAtMs, localization, atMs };
+    last.current = { pose, reanchoredAtMs, localization, autonomy, atMs };
     // Most telling first: going home also recovers the position, and recovering it also moves the marker.
     if (reanchoredAtMs !== null && reanchoredAtMs !== previous.reanchoredAtMs) {
       setNotice({ text: 'Position set to home', shownMs: SHOWN_MS });
       return;
     }
+    if (autonomy && autonomy !== previous.autonomy) {
+      setNotice({ text: autonomy.text, shownMs: ASKS_SHOWN_MS, urgent: true });
+      return;
+    }
     if (localization && localization !== previous.localization) {
       setNotice(localization.kind === 'Lost'
-        ? { text: 'Position uncertain — return home', shownMs: LOST_SHOWN_MS }
+        ? { text: 'Position uncertain — return home', shownMs: ASKS_SHOWN_MS, urgent: true }
         : { text: 'Position recovered', shownMs: SHOWN_MS });
       return;
     }
@@ -40,7 +52,7 @@ export function MapNotice() {
     if (Math.hypot(pose.x - previous.pose.x, pose.y - previous.pose.y) > JUMP_M + rolled) {
       setNotice(current => current ?? { text: 'Position corrected', shownMs: SHOWN_MS });
     }
-  }, [pose, reanchoredAtMs, localization, runtime]);
+  }, [pose, reanchoredAtMs, localization, autonomy, runtime]);
 
   useEffect(() => {
     if (!notice) return;
@@ -48,14 +60,17 @@ export function MapNotice() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  return notice ? <Notice text={notice.text} /> : null;
+  // BB-8 will not drive itself again until it is home, so this one stays.
+  if (lifted) return <Notice urgent text={autonomy?.text ?? 'BB-8 lifted — place at home'} />;
+  if (reply !== null && !notice?.urgent) return <Notice text={reply} />;
+  return notice ? <Notice urgent={notice.urgent} text={notice.text} /> : null;
 }
 
 /** A line of text over the bottom of the map. */
-export function Notice({ text }: { text: string }) {
+export function Notice({ text, urgent }: { text: string; urgent?: boolean }) {
   return (
     <View pointerEvents="none" style={styles.notice}>
-      <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.3} style={styles.text}>{text}</Text>
+      <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.3} style={[styles.text, urgent && styles.urgent]}>{text}</Text>
     </View>
   );
 }
@@ -66,4 +81,5 @@ const styles = StyleSheet.create({
     maxWidth: '90%', paddingHorizontal: 14, paddingVertical: 6, borderWidth: 1.5, borderColor: colors.cream,
     backgroundColor: colors.panel, color: colors.white, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, textAlign: 'center',
   },
+  urgent: { borderColor: colors.danger },
 });

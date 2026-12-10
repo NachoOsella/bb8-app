@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Canvas, DashPathEffect, LinearGradient, Path, useCanvasSize, vec } from 'react-native-skia';
-import { measure } from '../format';
+import { measure, MODES } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, EDGE, fonts } from '../theme';
 import { Label, Reading } from './Type';
@@ -120,12 +120,13 @@ function Measured({ name, unit, children }: { name: string; unit?: string; child
 
 /** Who is driving. */
 function ModeTab() {
-  const patrolling = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol');
+  const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  const own = mode === 'manual' ? null : MODES[mode];
   return (
-    <View accessible accessibilityLabel={patrolling ? 'On patrol' : 'Manual driving'} style={[styles.tab, patrolling && styles.tabLit]}>
+    <View accessible accessibilityLabel={own?.label ?? 'Manual driving'} style={[styles.tab, own && styles.tabLit]}>
       <View style={styles.tabText}>
-        <Label maxFontSizeMultiplier={1} color={patrolling ? colors.inkOnCream : colors.white}>
-          {patrolling ? 'Patrol' : 'Manual'}
+        <Label maxFontSizeMultiplier={1} color={own ? colors.inkOnCream : colors.white}>
+          {own?.tab ?? 'Manual'}
         </Label>
       </View>
     </View>

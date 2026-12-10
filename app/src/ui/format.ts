@@ -1,4 +1,4 @@
-import type { ConnectionState, ControllerError, PowerState } from '../runtime';
+import type { ConnectionState, ControllerError, PowerState, RuntimeMode } from '../runtime';
 import { colors } from './theme';
 
 type TransportError = Extract<ControllerError, { kind: 'transport' }>['cause'];
@@ -60,7 +60,17 @@ export function errorMessage(error: ControllerError): string {
   }
 }
 
-/** Critical battery, doc 04 §4.1: the runtime refuses to patrol. */
+/** What BB-8 is doing by itself: in full, and short enough for the trace's tab. */
+export const MODES: Record<Exclude<RuntimeMode, 'manual'>, { label: string; tab: string }> = {
+  patrol: { label: 'Patrolling', tab: 'Patrol' },
+  explore: { label: 'Exploring', tab: 'Explore' },
+  wallFollow: { label: 'Following wall', tab: 'Wall' },
+  goTo: { label: 'Going to target', tab: 'Go to' },
+  returnHome: { label: 'Returning home', tab: 'Home' },
+  relocalize: { label: 'Relocalizing', tab: 'Locate' },
+};
+
+/** Critical battery, doc 04 §4.1: the runtime refuses to drive by itself. */
 export const isCritical = (power: PowerState | null) => power?.state === 4;
 
 /** A reading with a true minus sign and no "-0", or a dash when there is none. */

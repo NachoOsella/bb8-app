@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo } from 'react';
 import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
 import {
-  AlphaType, Circle, ColorType, FilterMode, Group, Image, MipmapMode, Path, Points, Rect, Skia,
+  AlphaType, Circle, ColorType, DashPathEffect, FilterMode, Group, Image, MipmapMode, Path, Points, Rect, Skia,
   type SkImage, type SkPath,
 } from 'react-native-skia';
 import { CHUNK_SIZE, type ChunkSnapshot, type MapCollision } from '../../runtime';
@@ -69,12 +69,12 @@ export const Chunk = memo(function Chunk({ chunk, side }: { chunk: ChunkSnapshot
   );
 });
 
-function polyline(points: readonly Point[]): SkPath {
+function polyline(points: readonly Point[], breakAtM = Infinity): SkPath {
   const builder = Skia.PathBuilder.Make();
   let last: Point | undefined;
   for (const point of points) {
     const [x, y] = point;
-    if (last && Math.hypot(x - last[0], y - last[1]) < JUMP_M) builder.lineTo(x, -y);
+    if (last && Math.hypot(x - last[0], y - last[1]) < breakAtM) builder.lineTo(x, -y);
     else builder.moveTo(x, -y);
     last = point;
   }
@@ -84,12 +84,61 @@ function polyline(points: readonly Point[]): SkPath {
 }
 
 export function Trail({ points, meter }: { points: readonly Point[]; meter: Scale }) {
-  const path = useOwned(useMemo(() => polyline(points), [points]));
+  const path = useOwned(useMemo(() => polyline(points, JUMP_M), [points]));
   const width = useDerivedValue(() => 2 / meter.value);
   return (
     <Path path={path} style="stroke" strokeWidth={width} strokeJoin="round" strokeCap="round" color={colors.cream} />
   );
 }
+
+/** The way BB-8 means to go: dashes, so it is never taken for the trail it crosses. */
+export const Route = memo(function Route({ points, meter }: { points: readonly Point[]; meter: Scale }) {
+  const path = useOwned(useMemo(() => polyline(points), [points]));
+  const width = useDerivedValue(() => 2.5 / meter.value);
+  const rim = useDerivedValue(() => 5.5 / meter.value);
+  const dashes = useDerivedValue(() => [7 / meter.value, 5 / meter.value]);
+  return (
+    <>
+      <Path
+        path={path} style="stroke" strokeWidth={rim} strokeJoin="round" strokeCap="round"
+        color={colors.mapUnknown} opacity={0.7}
+      />
+      <Path path={path} style="stroke" strokeWidth={width} strokeJoin="round" color={colors.cyan}>
+        <DashPathEffect intervals={dashes} />
+      </Path>
+    </>
+  );
+});
+
+/** Where BB-8 is going; or, while `asking`, where it would go. */
+export function Target({ at: [x, y], meter, asking }: { at: Point; meter: Scale; asking: boolean }) {
+  const dp = useDerivedValue(() => [{ scale: 1 / meter.value }]);
+  return (
+    <Group transform={[{ translateX: x }, { translateY: -y }]}>
+      <Group transform={dp} style="stroke">
+        <Path path={CROSSHAIR} strokeWidth={5} color={colors.mapUnknown} opacity={0.7} />
+        <Path path={CROSSHAIR} strokeWidth={2} color={asking ? colors.muted : colors.cyan} />
+      </Group>
+    </Group>
+  );
+}
+
+// A ring with four ticks across it, open in the middle.
+const CROSSHAIR = 'M-9 0A9 9 0 1 1 9 0A9 9 0 1 1 -9 0M-14 0H-5M5 0H14M0 -14V-5M0 5V14';
+
+/** Where the map ends and BB-8 could look next. Square and amber: bumps are round, walls are cyan. */
+export const Frontiers = memo(function Frontiers({ points, meter }: { points: readonly Point[]; meter: Scale }) {
+  const dot = useDerivedValue(() => 6 / meter.value);
+  const rim = useDerivedValue(() => 9 / meter.value);
+  const at = useMemo(() => points.map(([x, y]) => ({ x, y: -y })), [points]);
+  if (at.length === 0) return null;
+  return (
+    <>
+      <Points points={at} style="stroke" strokeCap="square" strokeWidth={rim} color={colors.mapUnknown} />
+      <Points points={at} style="stroke" strokeCap="square" strokeWidth={dot} color={colors.warning} />
+    </>
+  );
+});
 
 /** Every 50 cm, stronger every meter. */
 export function Grid({ meter }: { meter: Scale }) {

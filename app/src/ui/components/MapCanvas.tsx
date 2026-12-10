@@ -8,11 +8,13 @@ import { useMapCamera } from '../hooks/useMapCamera';
 import { useMapChunks } from '../hooks/useMapChunks';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors } from '../theme';
-import { Bumps, Chunk, Grid, Halo, Home, Particles, Robot, Trail, type DrawnPose } from './mapScene';
+import {
+  Bumps, Chunk, Frontiers, Grid, Halo, Home, Particles, Robot, Route, Target, Trail, type DrawnPose,
+} from './mapScene';
 
 const POSE_GLIDE = { duration: 250, easing: Easing.linear }; // one snapshot interval
 
-export type MapLayers = Readonly<{ grid: boolean; path: boolean; bumps: boolean; particles: boolean }>;
+export type MapLayers = Readonly<Record<'grid' | 'path' | 'bumps' | 'frontiers' | 'particles', boolean>>;
 export type MapHandle = { fit: () => void };
 
 type Props = {
@@ -21,14 +23,19 @@ type Props = {
   following: boolean;
   /** Must be stable. The user moved the map by hand, which ends following. */
   onPan: () => void;
+  /** Both must be stable. A spot in the room, in meters from home. */
+  onTap: (x: number, y: number) => void;
+  onLongPress: (x: number, y: number) => void;
+  /** A spot to mark while asking whether to go there. */
+  asking: readonly [x: number, y: number] | null;
   ref?: Ref<MapHandle>;
 };
 
-/** The live map: drag to pan, pinch to zoom. */
-export function MapCanvas({ layers, following, onPan, ref }: Props) {
+/** The live map: drag to pan, pinch to zoom, tap or hold a spot. */
+export function MapCanvas({ layers, following, onPan, onTap, onLongPress, asking, ref }: Props) {
   const { size, onLayout } = useCanvasSize();
   const robot = useDrawnPose();
-  const { transform, meter, gesture, fit } = useMapCamera({ ...size, robot, following, onPan });
+  const { transform, meter, gesture, fit } = useMapCamera({ ...size, robot, following, onPan, onTap, onLongPress });
   useImperativeHandle(ref, () => ({ fit }), [fit]);
 
   return (
@@ -40,7 +47,7 @@ export function MapCanvas({ layers, following, onPan, ref }: Props) {
         style={styles.map}
         onLayout={onLayout}
       >
-        <Scene layers={layers} transform={transform} meter={meter} robot={robot} />
+        <Scene layers={layers} asking={asking} transform={transform} meter={meter} robot={robot} />
       </View>
     </GestureDetector>
   );
@@ -73,18 +80,23 @@ function useGlide({ x, y, theta, spread }: DrawnPose) {
 
 type SceneProps = {
   layers: MapLayers;
+  asking: Props['asking'];
   transform: SharedValue<Transforms3d>;
   meter: SharedValue<number>;
   robot: DrawnPose;
 };
 
 /** The only part of the map that renders at the pace of the robot's readings. */
-function Scene({ layers, transform, meter, robot }: SceneProps) {
+function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
   useGlide(robot);
   const { side, chunks } = useMapChunks();
   const path = useRuntimeSnapshot(snapshot => snapshot.mapPath);
   const bumps = useRuntimeSnapshot(snapshot => snapshot.mapCollisions);
   const particles = useRuntimeSnapshot(snapshot => (layers.particles ? snapshot.mapParticles : null));
+  const frontiers = useRuntimeSnapshot(snapshot => snapshot.frontiers);
+  const route = useRuntimeSnapshot(snapshot => snapshot.plannedRoute);
+  const goingTo = useRuntimeSnapshot(snapshot => snapshot.goToTarget);
+  const target = asking ?? goingTo;
   const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
 
   return (
@@ -94,9 +106,12 @@ function Scene({ layers, transform, meter, robot }: SceneProps) {
         {Array.from(chunks.values(), chunk => <Chunk key={chunk.key} chunk={chunk} side={side} />)}
         {/* Over the chunks, which are opaque and would hide it wherever there is a map. */}
         {layers.grid && <Grid meter={meter} />}
+        {layers.frontiers && <Frontiers points={frontiers} meter={meter} />}
         {layers.path && <Trail points={path} meter={meter} />}
+        {route.length > 1 && <Route points={route} meter={meter} />}
         {layers.bumps && <Bumps bumps={bumps} meter={meter} />}
         <Home meter={meter} />
+        {target && <Target at={target} meter={meter} asking={asking !== null} />}
         {particles && <Particles particles={particles} meter={meter} />}
         <Halo pose={robot} meter={meter} lost={lost} />
         <Robot pose={robot} meter={meter} />

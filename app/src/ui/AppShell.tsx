@@ -19,7 +19,7 @@ const BOTTOM_INSET = 48;
  */
 export function AppShell() {
   const ready = useRuntimeSnapshot(snapshot => snapshot.connection.kind === 'ready');
-  const busy = useRuntimeSnapshot(snapshot => snapshot.mode === 'patrol' || snapshot.recording);
+  const busy = useRuntimeSnapshot(snapshot => snapshot.mode !== 'manual' || snapshot.recording);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const close = useCallback(() => setSheet(null), []);
   if (sheet === 'map' && !ready) setSheet(null); // the map ends with the connection

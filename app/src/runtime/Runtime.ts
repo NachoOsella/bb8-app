@@ -686,11 +686,17 @@ export class Runtime {
     const events: unknown[] = [...(result.events ?? [])];
     let lifted = false;
     let reanchor = false;
+    let failureText: string | undefined;
     for (const event of result.events ?? []) {
       switch (event.kind) {
         case 'BehaviorChanged':
           this.log({ k: 'behavior', name: event.to === 'WallFollow' && result.wallFollowSide
             ? `WallFollow:${result.wallFollowSide}` : event.to === 'Manual' ? 'manual' : event.to }, nowMs);
+          if (event.to === 'Manual' && event.reason === 'failed') {
+            failureText = event.from === 'GoTo' ? 'Could not reach target'
+              : event.from === 'ReturnHome' ? 'Could not return home'
+              : event.from === 'Relocalize' ? 'Could not relocalize' : 'Autonomy stopped';
+          }
           break;
         case 'SoftCollision': {
           events.push(...this.liveMap.onCollision(nowMs, { fromWallFollow: side !== undefined, side, softCollision: true }));
@@ -712,9 +718,12 @@ export class Runtime {
       this.autonomy = undefined;
       this.brainLoop.stop();
     }
-    if (mode !== this.snapshot.mode || lifted) this.update({
+    const notice = lifted ? { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs }
+      : failureText ? { text: failureText, atMs: nowMs } : undefined;
+    if (mode !== this.snapshot.mode || notice) this.update({
       mode, ...this.navigationOverlay(),
-      ...(lifted && { lifted: true, autonomyNotice: { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs } }),
+      ...(lifted && { lifted: true }),
+      ...(notice && { autonomyNotice: notice }),
     });
     if (reanchor) this.reanchor('returnHome', nowMs);
   }

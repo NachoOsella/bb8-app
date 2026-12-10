@@ -19,8 +19,9 @@ export class BaselineMapper {
   private nowMs = 0;
   private lastOdometryAt = 0;
 
-  constructor(readonly params: MapParams = MAP_PARAMS) {
-    this.grid = new ChunkedGrid(0, params.res, params.lMin, params.lMax);
+  /** A loaded room map (doc 07 §10) is shared copy-on-write; this session starts at home on it. */
+  constructor(readonly params: MapParams = MAP_PARAMS, initialGrid?: ChunkedGrid) {
+    this.grid = initialGrid?.cloneForOwner(0) ?? new ChunkedGrid(0, params.res, params.lMin, params.lMax);
   }
 
   get pose(): Readonly<Pose> {

@@ -1,7 +1,9 @@
 import { err, ok, type Result } from '../shared/result';
 import {
   BYTE_MASK, CID_GET_POWER_STATE, CID_GET_VERSIONS, CID_PING, CID_ROLL,
+  CID_CONFIGURE_COLLISION, CID_CONFIGURE_LOCATOR, CID_ENABLE_POWER_NOTIFICATIONS, CID_SET_DATA_STREAMING,
   CID_SET_BACK_LED, CID_SET_HEADING, CID_SET_INACTIVITY_TIMEOUT, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
+  LOCATOR_CONFIG_DATA_LENGTH, MAX_INT16, MAX_UINT32, MIN_INT16, STREAM_CONFIG_DATA_LENGTH,
   INACTIVITY_TIMEOUT_SECONDS, MAX_HEADING_DEG, MAX_UINT16, ROLL_FORWARD, ROLL_MODE_CALIBRATE,
   ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE,
 } from './constants';
@@ -43,6 +45,57 @@ export function buildGetPowerState(seq: number): CommandResult {
 export function buildSetInactivityTimeout(seq: number, seconds: number): CommandResult {
   if (!inRange(seconds, INACTIVITY_TIMEOUT_SECONDS, MAX_UINT16)) return invalid('seconds', seconds);
   return coreCommand(seq, CID_SET_INACTIVITY_TIMEOUT, [seconds >>> 8, seconds & BYTE_MASK]);
+}
+
+export type StreamingConfig = { n: number; m: number; mask: number; pcnt: number; mask2: number };
+export type CollisionConfig = { meth: number; xt: number; xspd: number; yt: number; yspd: number; dead: number };
+export type LocatorConfig = { flags: number; x: number; y: number; yawTare: number };
+
+export function buildEnablePowerNotifications(seq: number, enabled: boolean): CommandResult {
+  return coreCommand(seq, CID_ENABLE_POWER_NOTIFICATIONS, [Number(enabled)]);
+}
+
+export function buildSetDataStreaming(seq: number, { n, m, mask, pcnt, mask2 }: StreamingConfig): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(n, 1, MAX_UINT16)) return invalid('n', n);
+  if (!inRange(m, 1, MAX_UINT16)) return invalid('m', m);
+  if (!inRange(mask, 0, MAX_UINT32)) return invalid('mask', mask);
+  if (!inRange(pcnt, 0, BYTE_MASK)) return invalid('pcnt', pcnt);
+  if (!inRange(mask2, 0, MAX_UINT32)) return invalid('mask2', mask2);
+
+  const data = new Uint8Array(STREAM_CONFIG_DATA_LENGTH);
+  const view = new DataView(data.buffer);
+  view.setUint16(0, n);
+  view.setUint16(2, m);
+  view.setUint32(4, mask);
+  view.setUint8(8, pcnt);
+  view.setUint32(9, mask2);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_SET_DATA_STREAMING, seq, data }));
+}
+
+export function buildConfigureCollision(seq: number, { meth, xt, xspd, yt, yspd, dead }: CollisionConfig): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(meth, 0, 1)) return invalid('meth', meth);
+  for (const [field, value] of Object.entries({ xt, xspd, yt, yspd, dead })) {
+    if (!inRange(value, 0, BYTE_MASK)) return invalid(field, value);
+  }
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_CONFIGURE_COLLISION, seq, data: [meth, xt, xspd, yt, yspd, dead] }));
+}
+
+export function buildConfigureLocator(seq: number, { flags, x, y, yawTare }: LocatorConfig): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(flags, 0, BYTE_MASK)) return invalid('flags', flags);
+  if (!inRange(x, MIN_INT16, MAX_INT16)) return invalid('x', x);
+  if (!inRange(y, MIN_INT16, MAX_INT16)) return invalid('y', y);
+  if (!inRange(yawTare, MIN_INT16, MAX_INT16)) return invalid('yawTare', yawTare);
+
+  const data = new Uint8Array(LOCATOR_CONFIG_DATA_LENGTH);
+  const view = new DataView(data.buffer);
+  view.setUint8(0, flags);
+  view.setInt16(1, x);
+  view.setInt16(3, y);
+  view.setInt16(5, yawTare);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_CONFIGURE_LOCATOR, seq, data }));
 }
 
 export function buildSetMainLed(seq: number, { r, g, b }: Rgb): CommandResult {

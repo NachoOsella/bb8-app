@@ -29,6 +29,10 @@ export const DID_SPHERO = 0x02; // doc 04 §4.2 [S1]
 export const CID_PING = 0x01; // doc 04 §4.1 [S1]
 export const CID_GET_VERSIONS = 0x02; // doc 04 §4.1 [S1]
 export const CID_GET_POWER_STATE = 0x20; // doc 04 §4.1 [S1]
+export const CID_ENABLE_POWER_NOTIFICATIONS = 0x21; // doc 04 §4.1 [S1]
+export const CID_SET_DATA_STREAMING = 0x11; // doc 04 §6.1 [S1]
+export const CID_CONFIGURE_COLLISION = 0x12; // doc 04 §8.2 [S3]
+export const CID_CONFIGURE_LOCATOR = 0x13; // doc 04 §7.1 [S1, S2]
 export const CID_SET_INACTIVITY_TIMEOUT = 0x25; // doc 04 §4.1 [S1]
 export const CID_SET_HEADING = 0x01; // doc 04 §4.2 [S1]
 export const CID_SET_MAIN_LED = 0x20; // doc 04 §4.2 [S1], D5
@@ -39,6 +43,9 @@ export const ROLL_MODE_GO = 0x01; // doc 04 §4.2 [S1]
 export const ROLL_MODE_CALIBRATE = 0x02; // doc 04 §4.2 [S1]
 export const ROLL_FORWARD = 0x00; // doc 04 §4.2 [S1]
 export const ROLL_REVERSE = 0x01; // doc 04 §4.2 [S1]
+export const ASYNC_POWER = 0x01; // doc 04 §9 [S1]
+export const ASYNC_STREAMING = 0x03; // doc 04 §6.4 [S1]
+export const ASYNC_COLLISION = 0x07; // doc 04 §8.3 [S1, S3]
 export const ASYNC_WILL_SLEEP = 0x05; // doc 04 §9 [S1]
 export const ASYNC_DID_SLEEP = 0x14; // doc 04 §9 [S1]
 export const INACTIVITY_TIMEOUT_SECONDS = 60; // doc 04 §4.1 [S8], ADR-016
@@ -66,3 +73,34 @@ export const MRSP = {
   MAIN_APPLICATION_CORRUPTED: 0x34,
   MESSAGE_TIMEOUT: 0x35,
 } as const;
+
+// doc 04 §6.2 [S1], descending bit order
+export const STREAM_MASK = {
+  pitch: 0x00040000, roll: 0x00020000, yaw: 0x00010000,
+  ax: 0x00008000, ay: 0x00004000, az: 0x00002000,
+  gx: 0x00001000, gy: 0x00000800, gz: 0x00000400,
+  backEmfLeft: 0x00000040, backEmfRight: 0x00000020,
+} as const;
+
+// doc 04 §6.3 [S1, S2], descending bit order
+export const STREAM_MASK2 = {
+  qx: 0x80000000, qy: 0x40000000, qz: 0x20000000, qw: 0x10000000,
+  locatorX: 0x08000000, locatorY: 0x04000000, accelOne: 0x02000000,
+  vx: 0x01000000, vy: 0x00800000, speed: 0x00400000,
+} as const;
+
+export const DEFAULT_STREAM_MASK = STREAM_MASK.yaw | STREAM_MASK.ax | STREAM_MASK.ay | STREAM_MASK.az; // doc 04 §6.5
+export const DEFAULT_STREAM_MASK2 = STREAM_MASK2.locatorX | STREAM_MASK2.locatorY | STREAM_MASK2.vx | STREAM_MASK2.vy; // doc 04 §6.5
+export const DEFAULT_STREAMING = { n: 40, m: 1, mask: DEFAULT_STREAM_MASK, pcnt: 0, mask2: DEFAULT_STREAM_MASK2 } as const; // doc 04 §6.5
+export const DEFAULT_COLLISION = { meth: 1, xt: 90, xspd: 130, yt: 90, yspd: 130, dead: 30 } as const; // doc 04 §8.2 [S3]
+export const DEFAULT_LOCATOR = { flags: 0, x: 0, y: 0, yawTare: 0 } as const; // doc 04 §7.2
+export const POWER_CRITICAL = 0x04; // doc 04 §4.1, §9
+export const ACCEL_SCALE = 4096; // doc 04 §6.2, §8.3
+export const GYRO_SCALE = 0.1; // doc 04 §6.2
+export const QUATERNION_SCALE = 10000; // doc 04 §6.3
+export const COLLISION_DATA_LENGTH = 16; // doc 04 §8.3
+export const STREAM_CONFIG_DATA_LENGTH = 13; // doc 04 §6.1
+export const LOCATOR_CONFIG_DATA_LENGTH = 7; // doc 04 §7.1
+export const MIN_INT16 = -0x8000; // doc 04 §7.1, signed i16 field bounds
+export const MAX_INT16 = 0x7fff; // doc 04 §7.1, signed i16 field bounds
+export const MAX_UINT32 = 0xffffffff; // doc 04 §6.1, unsigned u32 field bounds

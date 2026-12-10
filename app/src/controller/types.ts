@@ -32,6 +32,7 @@ export type DiagnosticEvent = { receivedAtMs: number } & (
   | { kind: 'invalid-async'; id: number; cause: ProtocolError }
   | { kind: 'command-error'; error: ControllerError }
   // The robot refused or did not answer a motion-safety step; it may keep rolling if the app dies.
+  | { kind: 'drive-tuning'; step: 'setRotationRate'; error: ControllerError }
   | { kind: 'motion-safety'; step: 'stopOnDisconnect' | 'getPersistentOptions' | 'enableMotionTimeout' | 'setMotionTimeout';
       error: ControllerError }
 );

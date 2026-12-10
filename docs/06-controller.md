@@ -72,6 +72,7 @@ Responsibilities:
    - **With response** (everything else; `SOP2 = FF`): remain pending by `SEQ` until a response arrives. Multiple commands may be pending; the queue does not block while waiting for ACKs.
 4. **Matching:** a response with `SEQ = s` resolves the pending command with that `SEQ`. Unknown response `SEQ` → diagnostic.
 5. **Timeout:** 1 s for each command with a response. On expiry, resolve with `timeout` error.
+   **Write timeout:** a GATT write that has not settled after 1 s (`WRITE_TIMEOUT_MS`) resolves as a transport `timeout`, and the controller then closes the link (`disconnected: timeout`). A stalled write would otherwise hold `stop` behind it forever; dropping the link lets the firmware's stop on disconnect and motion timeout take over (doc 04 §4.2).
 6. **Priorities:** `stop` jumps to the front and is sent as soon as the current write finishes. `roll` commands are **coalesced** (only the latest).
 7. **Keepalive:** while the last `roll` has `speed > 0`, resend it every **500 ms**, even if it has not changed (doc 04 §4.2: `spherov2` does this every 0.8 s). Without this, if the firmware has a motion timeout, the robot stops by itself and autonomy falsely detects a stall.
 8. **MRSP errors:** `MRSP ≠ 00` resolves with a typed error (doc 04 §3.4).
@@ -128,6 +129,18 @@ If the user calibrates in manual mode and then starts mapping, the mapping sessi
 - On `willSleep` (async `05`) during an active session: send `ping` (as `spherov2` does). When the robot is still and the app is open, also send a `ping` every 30 s.
 - Every command with SOP2 bit 1 set (`FF` or `FE`) resets the inactivity timer.
 
+## Motion safety at startup
+
+After the inactivity timeout, the controller asks the firmware to stop the robot by itself if the app goes quiet (doc 04 §10 step 4b, D6). Each step is best effort: a failure emits a `motion-safety` diagnostic and connect still succeeds.
+
+1. Temporary options: set bit 0, stop on disconnect.
+2. Read the persistent options. Only when bit 4 (motion timeout enabled) is clear, write them back with bit 4 set. The other bits are kept.
+3. Set the motion timeout to 1500 ms, three times the `roll` keepalive. This is sent even if step 2 failed, since it does nothing while bit 4 is clear.
+
+Bit 4 stays set on the robot after this app is gone, so another controller that sends a single `roll` will see BB-8 stop after the timeout. Doc 04 §4.2 says how to undo it.
+
+None of this is confirmed on BB-8 yet: run `docs/manual-tests/motion-safety.md`.
+
 ## Typed errors
 
 ```ts
@@ -152,5 +165,6 @@ The queue and movement checks cover:
 1. **`stop` priority:** with commands queued and one awaiting a response, `stop` is sent first.
 2. **Timeout:** a command with no robot response resolves with an error and does not block later commands.
 3. **Dead man and keepalive:** with speed > 0 and no joystick events for 500 ms → `stop`; with heartbeat events and no changes → resend `roll` every 500 ms.
+4. **Stalled write:** startup sends the motion-safety commands, and a GATT write that never settles drops the link after 1 s instead of holding `stop` behind it.
 
 A regression test also checks that `didSleep` drops queued writes and cancels keepalive. Signed streaming and collision decoding are covered in `protocol/`. Test live streaming and packet diagnostics on the phone.

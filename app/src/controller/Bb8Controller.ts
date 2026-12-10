@@ -3,6 +3,9 @@ import {
   DEFAULT_COLLISION, DEFAULT_LOCATOR, DEFAULT_STREAMING, INACTIVITY_TIMEOUT_SECONDS,
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
+  MOTION_TIMEOUT_MS, PERSISTENT_OPTION_MOTION_TIMEOUT, TEMPORARY_OPTION_STOP_ON_DISCONNECT,
+  buildGetPersistentOptions, buildSetMotionTimeout, buildSetPersistentOptions, buildSetTemporaryOptions,
+  parseOptionFlags,
   buildGetPowerState, buildGetVersions, buildPing, buildSetBackLed, buildSetHeading,
   buildConfigureCollision, buildConfigureLocator, buildEnablePowerNotifications,
   buildSetDataStreaming, buildSetInactivityTimeout, buildSetMainLed,
@@ -12,7 +15,7 @@ import {
 import { norm360, wrapDeg } from '../shared/angles';
 import { err, ok, type Result } from '../shared/result';
 import type { BleTransport, DisconnectReason, TransportError } from '../transport/BleTransport';
-import { CommandQueue } from './CommandQueue';
+import { CommandQueue, writeWithin } from './CommandQueue';
 import { transitionConnection, type ConnectionEvent } from './connectionMachine';
 import {
   systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type DiagnosticEvent,
@@ -37,6 +40,7 @@ const HEX_BYTES = Array.from({ length: BYTE_MASK + 1 }, (_, byte) => byte.toStri
 type Outcome<T> = Result<T, ControllerError>;
 type HandshakeStep = Extract<ControllerError, { kind: 'handshake' }>['step'];
 type StartupStep = Extract<ControllerError, { kind: 'startup' }>['step'];
+type MotionSafetyStep = Extract<DiagnosticEvent, { kind: 'motion-safety' }>['step'];
 
 type Session = {
   queue: CommandQueue;
@@ -131,7 +135,10 @@ export class Bb8Controller {
       this.reportError(error);
       this.stopAndReport();
     }, () => this.scheduler.now() < this.deadManDeadline,
-    (bytes, atMs) => this.tracePacket('tx', bytes, atMs));
+    (bytes, atMs) => this.tracePacket('tx', bytes, atMs),
+    () => {
+      if (this.session === session) void this.close('timeout', false);
+    });
     const session: Session = { queue, fields: fieldsForMasks(DEFAULT_STREAMING.mask, DEFAULT_STREAMING.mask2) };
     this.session = session;
     this.lastHeading = 0;
@@ -176,6 +183,7 @@ export class Bb8Controller {
     for (const [step, build] of setup) {
       const result = await this.retryStartup(session, step, () => queue.enqueue(build));
       if (!result.ok) return this.failConnection(session, result.error);
+      if (step === 'setInactivityTimeout') await this.configureMotionSafety(session);
     }
 
     if (!this.isCurrent(session)) return this.notReady();
@@ -186,11 +194,40 @@ export class Bb8Controller {
     return ok(undefined);
   }
 
+  /**
+   * Lets the robot stop by itself when the app hangs or the link drops (doc 04 §10 step 4b, D6).
+   * Best effort: the robot may refuse a step, which is logged and does not fail the connection.
+   */
+  private async configureMotionSafety(session: Session): Promise<void> {
+    const { queue } = session;
+    const step = async <T>(name: MotionSafetyStep, result: Promise<Outcome<T>>): Promise<Outcome<T>> => {
+      const outcome = await result;
+      if (!outcome.ok && this.isCurrent(session)) {
+        this.diagnose({ kind: 'motion-safety', step: name, error: outcome.error, receivedAtMs: this.scheduler.now() });
+      }
+      return outcome;
+    };
+
+    await step('stopOnDisconnect', queue.enqueue(seq => buildSetTemporaryOptions(seq, TEMPORARY_OPTION_STOP_ON_DISCONNECT)));
+    if (!this.isCurrent(session)) return;
+    const options = await step('getPersistentOptions',
+      queue.enqueue(buildGetPersistentOptions).then(packet => this.parse(packet, parseOptionFlags)));
+    if (!this.isCurrent(session)) return;
+    if (options.ok && (options.value & PERSISTENT_OPTION_MOTION_TIMEOUT) === 0) {
+      // Writes the robot's config block, so only when the bit is clear: once per robot, not per connection.
+      const flags = (options.value | PERSISTENT_OPTION_MOTION_TIMEOUT) >>> 0;
+      await step('enableMotionTimeout', queue.enqueue(seq => buildSetPersistentOptions(seq, flags)));
+      if (!this.isCurrent(session)) return;
+    }
+    // Sent even when the bit could not be read or set: harmless if motion timeouts are off.
+    await step('setMotionTimeout', queue.enqueue(seq => buildSetMotionTimeout(seq, MOTION_TIMEOUT_MS)));
+  }
+
   private async handshake(session: Session): Promise<Outcome<void>> {
     const handshakeWrite = async (step: HandshakeStep, characteristic: string, data: Uint8Array) => {
       if (!this.isCurrent(session)) return this.notReady();
       this.tracePacket('tx', data, this.scheduler.now());
-      const result = await this.transport.write(BLE_SERVICE, characteristic, data, { withResponse: true });
+      const result = await writeWithin(this.transport, this.scheduler, BLE_SERVICE, characteristic, data, { withResponse: true });
       return result.ok ? result : this.handshakeError(step, result.error);
     };
 

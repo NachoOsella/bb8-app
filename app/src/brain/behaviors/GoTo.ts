@@ -29,7 +29,7 @@ export class GoTo implements Behavior {
     this.initialRoute = options.initialRoute;
     this.follower = new PathFollower({
       ...PLANNING_PARAMS,
-      arrivalRadiusM: options.arrivalRadiusM ?? PLANNING_PARAMS.arrivalRadiusM,
+      arrivalStopRadiusM: options.arrivalRadiusM ?? PLANNING_PARAMS.arrivalStopRadiusM,
     });
   }
 

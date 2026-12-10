@@ -122,7 +122,7 @@ export class CostMap {
         for (let i = x; i < endX; i++) {
           const index = i - x + (j - y) * CHUNK_SIZE;
           const code = codes[index];
-          if ((code === Code.Unknown || code === Code.SoftUnknown) && Math.abs(grid.get(i, j)) > unknownMaxAbsL) {
+          if ((code === Code.Unknown || code === Code.SoftUnknown) && grid.get(i, j) < -unknownMaxAbsL) {
             codes[index] = code === Code.Unknown ? Code.Free : Code.Soft;
             nonUnknown = true;
           }

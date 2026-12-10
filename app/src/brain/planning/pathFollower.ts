@@ -39,7 +39,7 @@ export class PathFollower {
       this.cursor++;
       this.turning = true;
     }
-    const arrived = final !== undefined && this.cursor === last && distance(pose, final) < this.params.arrivalRadiusM;
+    const arrived = final !== undefined && this.cursor === last && distance(pose, final) < this.params.arrivalStopRadiusM;
     if (!final || arrived || !Number.isFinite(maxSpeed) || maxSpeed < 1) {
       this.pause();
       return { command: { kind: 'stop' }, arrived, stuck: false };
@@ -58,8 +58,11 @@ export class PathFollower {
       return { command: { kind: 'rotate', headingDeg }, arrived: false, stuck: false };
     }
 
-    const approach = this.cursor === last ? 1 : Math.max(0.4, Math.min(1, distance(pose, target) / this.params.lookaheadM));
-    const speed = Math.min(Math.floor(maxSpeed), Math.max(1, Math.round(maxSpeed * approach * Math.cos(error))));
+    const d = distance(pose, target);
+    const approachSpeed = this.cursor === last
+      ? Math.min(maxSpeed, Math.max(0.4 * this.params.vApproach, maxSpeed * d / this.params.arrivalSlowdownM))
+      : maxSpeed * Math.max(0.4, Math.min(1, d / this.params.lookaheadM));
+    const speed = Math.min(Math.floor(maxSpeed), Math.max(1, Math.round(approachSpeed * Math.cos(error))));
     return { command: { kind: 'roll', speed, headingDeg }, arrived: false, stuck: this.isStuck(pose, nowMs) };
   }
 

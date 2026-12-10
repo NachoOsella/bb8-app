@@ -118,7 +118,7 @@ export class AutonomyController {
     };
 
     if (behavior.name === 'Explore' && touching) {
-      return this.beginWallFollow(behavior, motionContext, events, softContact);
+      return this.beginWallFollow(behavior, motionContext, events);
     }
     if (ctx.lost && behavior.name !== 'Relocalize' && behavior.name !== 'WallFollow') {
       this.suspended = behavior;
@@ -129,7 +129,7 @@ export class AutonomyController {
     const result = behavior.step(motionContext);
     events.push(...(result.events ?? []));
     if (behavior.name === 'Explore' && result.events?.some(event => event.kind === 'SoftCollision')) {
-      return this.beginWallFollow(behavior, { ...motionContext, collision: true }, events, true);
+      return this.beginWallFollow(behavior, { ...motionContext, collision: true }, events);
     }
     if (result.status !== 'running') {
       if (behavior.name === 'Explore' && result.status === 'succeeded') {
@@ -151,8 +151,8 @@ export class AutonomyController {
     this.changeBehavior(behavior, 'intent');
   }
 
-  private beginWallFollow(explore: Explore, ctx: BehaviorContext, events: BrainEvent[], softContact: boolean): BehaviorResult {
-    if (softContact) events.push(...explore.recordSoftContact(ctx.nowMs));
+  private beginWallFollow(explore: Explore, ctx: BehaviorContext, events: BrainEvent[]): BehaviorResult {
+    events.push(...explore.recordContact(ctx.nowMs));
     const side = chooseWallFollowSide(ctx.pose, ctx.impactDirRad, explore.frontiers);
     this.suspended = explore;
     const wallFollow = new WallFollow(side, ctx);

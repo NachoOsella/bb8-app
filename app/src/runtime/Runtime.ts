@@ -63,6 +63,8 @@ export type RuntimeSnapshot = Readonly<{
   headingDeg: number;
   /** The heading the top of the joystick stands for. Holds still while a finger drives. */
   frameDeg: number;
+  /** Heading 0 was set by aiming on this connection, so 'room' steering means something. */
+  aligned: boolean;
   tailLight: boolean;
   aiming: boolean;
   aimHeadingDeg: number;
@@ -109,6 +111,7 @@ export class Runtime {
     steering: 'robot',
     headingDeg: 0,
     frameDeg: 0,
+    aligned: false,
     tailLight: true,
     aiming: false,
     aimHeadingDeg: 0,
@@ -165,6 +168,7 @@ export class Runtime {
         }
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
+          aligned: false, steering: 'robot',
           latestSample: null, lastCollision: null, collisionCount: 0,
           ...NO_MAP,
         });
@@ -434,7 +438,11 @@ export class Runtime {
     if (this.disposed || this.controller.state !== connection) return;
     this.aimBusy = false;
     this.savedAimLed = null;
-    this.update({ aiming: false, aimHeadingDeg: 0 });
+    this.update({
+      aiming: false, aimHeadingDeg: 0,
+      // Whoever aims wants to drive from where they stand.
+      ...(confirm && result.ok && { aligned: true, steering: 'room' as const }),
+    });
     this.publishHeading();
     if (!result.ok) this.report(result.error);
   }

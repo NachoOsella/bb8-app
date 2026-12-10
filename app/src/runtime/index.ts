@@ -1,20 +1,32 @@
 import type { BleTransport } from '../transport/BleTransport';
-import { Runtime } from './Runtime';
+import { Runtime, type RuntimeOptions } from './Runtime';
+import { createSessionStorage } from './sessionStorage';
 
-export { Runtime, type RuntimeSnapshot } from './Runtime';
+export { Runtime, type RuntimeOptions, type RuntimeSnapshot } from './Runtime';
+export type { SessionStorage } from './sessionStorage';
+export type { DiagnosticsSnapshot } from './telemetry';
+export type { SessionSummary } from '../recorder/schema';
 export type { DeviceInfo } from '../transport/BleTransport';
-export type { ConnectionState, ControllerError, PowerState, Rgb } from '../controller';
+export type {
+  CollisionEvent, ConnectionState, ControllerError, PacketTrace, PowerEvent, PowerState, Rgb, SampleEvent, SensorSample,
+} from '../controller';
 
-export function createRuntime(transport?: BleTransport): Runtime {
-  if (transport) return new Runtime(transport);
+export function createRuntime(transport?: BleTransport, options: RuntimeOptions = {}): Runtime {
+  if (transport) return new Runtime(transport, undefined, options);
 
   // Load native modules only for the phone build, not for injected transports in Bun tools.
   const { NativeBleTransport }: typeof import('../transport/NativeBleTransport') = require('../transport/NativeBleTransport');
-  const { AppState }: typeof import('react-native') = require('react-native');
+  const { AppState, Platform }: typeof import('react-native') = require('react-native');
+  const appConfig: { expo: { version: string } } = require('../../app.json');
+  const phone = Platform.OS === 'android' ? { model: Platform.constants.Model, android: Platform.constants.Release } : undefined;
   return new Runtime(new NativeBleTransport(), onBackground => {
     const listener = AppState.addEventListener('change', state => {
       if (state === 'background') onBackground();
     });
     return () => listener.remove();
+  }, {
+    sessionStorage: options.sessionStorage ?? createSessionStorage(),
+    appVersion: options.appVersion ?? appConfig.expo.version,
+    phone: options.phone ?? phone,
   });
 }

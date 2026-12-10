@@ -1,10 +1,27 @@
-import { Bb8Controller, type ConnectionState, type ControllerError, type PowerState, type Rgb } from '../controller';
-import { NAME_PREFIX } from '../protocol';
+import { PatrolBehavior, PATROL_MAX_DURATION_MS } from '../brain/behaviors/patrol';
+import {
+  Bb8Controller, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
+  type Rgb, type SensorSample,
+} from '../controller';
+import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
+import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
+import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
+import type { SessionStorage } from './sessionStorage';
+import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
 
 const SCAN_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_SPEED = 130;
+const TELEMETRY_INTERVAL_MS = 250;
+const PATROL_INTERVAL_MS = 100;
+const PATROL_SAMPLE_TIMEOUT_MS = 500;
+
+export type RuntimeOptions = {
+  sessionStorage?: SessionStorage;
+  appVersion?: string;
+  phone?: { model: string | null; android: string | null };
+};
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
 
 export type RuntimeSnapshot = Readonly<{
@@ -19,10 +36,23 @@ export type RuntimeSnapshot = Readonly<{
   aiming: boolean;
   aimHeadingDeg: number;
   lastError: ControllerError | null;
-}>;
+  mode: 'manual' | 'patrol';
+  sessions: readonly SessionSummary[];
+  sessionError: string | null;
+  latestSample: SensorSample | null;
+  lastCollision: CollisionEvent | null;
+  collisionCount: number;
+  diagnostics: DiagnosticsSnapshot;
+} & RecordingSnapshot>;
 
 export class Runtime {
   private readonly controller: Bb8Controller;
+  private readonly telemetry = new Telemetry();
+  private readonly recording: RuntimeRecording;
+  private telemetryTimer?: ReturnType<typeof setTimeout>;
+  private patrol?: { behavior: PatrolBehavior; timer: ReturnType<typeof setInterval>; startedAtMs: number; collision: boolean };
+  private seed = 0;
+  private sessionListRequest = 0;
   private readonly listeners = new Set<() => void>();
   private readonly removeTransportListener: () => void;
   private readonly lifetimeCleanup?: () => void;
@@ -46,16 +76,33 @@ export class Runtime {
     aiming: false,
     aimHeadingDeg: 0,
     lastError: null,
+    mode: 'manual',
+    recording: false,
+    recordingName: null,
+    recordingStartedAtMs: null,
+    recordingEvents: 0,
+    sessions: [],
+    sessionError: null,
+    latestSample: null,
+    lastCollision: null,
+    collisionCount: 0,
+    diagnostics: this.telemetry.diagnostics(),
   };
 
   constructor(
     private readonly transport: BleTransport,
     bindBackground?: (onBackground: () => void) => () => void,
+    private readonly options: RuntimeOptions = {},
   ) {
+    this.recording = new RuntimeRecording(options.sessionStorage, cause => {
+      this.reportSessionError(cause);
+      void this.finishRecording('error');
+    });
     this.controller = new Bb8Controller(transport);
     this.controller.onStateChange(connection => {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
+        this.seed = Date.now() >>> 0;
         this.update({
           connection,
           connectedDevice: this.snapshot.devices.find(device => device.id === id)
@@ -65,11 +112,51 @@ export class Runtime {
       } else {
         this.aimBusy = false;
         this.savedAimLed = null;
-        this.update({ connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0 });
+        this.cancelPatrol('disconnect');
+        this.telemetry.clearSensors();
+        this.update({
+          connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
+          latestSample: null, lastCollision: null, collisionCount: 0,
+        });
+        if (this.recording.busy) void this.finishRecording('disconnect');
       }
     });
     this.controller.onDiagnostic(event => {
-      if (event.kind === 'command-error') this.report(event.error);
+      const { kind, receivedAtMs, ...detail } = event;
+      this.log({ k: 'diag', what: kind, detail }, receivedAtMs);
+      this.telemetry.errorCount++;
+      this.scheduleTelemetry();
+      if (event.kind === 'command-error') {
+        if (this.cancelPatrol('error')) void this.sendStop('brain');
+        this.report(event.error, false);
+      }
+    });
+    this.controller.onPacketTrace(trace => {
+      this.telemetry.addPacket(trace);
+      this.log({ k: trace.dir, hex: trace.hex, rttMs: trace.rttMs }, trace.atMs);
+      this.scheduleTelemetry();
+    });
+    this.controller.onSample(({ sample, receivedAtMs }) => {
+      this.telemetry.latestSample = sample;
+      this.telemetry.lastSampleAtMs = receivedAtMs;
+      this.log({
+        k: 'sample', x: sample.locatorX ?? null, y: sample.locatorY ?? null, vx: sample.vx ?? null, vy: sample.vy ?? null,
+        yaw: sample.yaw ?? null, ax: sample.ax ?? null, ay: sample.ay ?? null, az: sample.az ?? null,
+      }, receivedAtMs);
+      this.scheduleTelemetry();
+    });
+    this.controller.onCollision(event => {
+      const { axes, receivedAtMs, ...data } = event;
+      this.telemetry.lastCollision = event;
+      this.telemetry.collisionCount++;
+      if (this.patrol) this.patrol.collision = true;
+      this.log({ k: 'collision', axis: axes, ...data }, receivedAtMs);
+      this.scheduleTelemetry();
+    });
+    this.controller.onPower(({ state, voltage, receivedAtMs }) => {
+      this.log({ k: 'power', state, voltage }, receivedAtMs);
+      if (state === POWER_CRITICAL && this.cancelPatrol('critical-battery')) void this.sendStop('brain');
+      this.update({ battery: this.controller.powerState ?? null });
     });
     this.removeTransportListener = transport.onStateChange(state => {
       if (state.kind === 'idle' && this.snapshot.scanning) {
@@ -171,13 +258,18 @@ export class Runtime {
 
   async disconnect(): Promise<void> {
     this.connectRequest = undefined;
+    this.log({ k: 'intent', kind: 'disconnect' });
+    this.cancelPatrol('disconnect');
     await this.controller.disconnect();
+    if (this.recording.busy) await this.finishRecording('disconnect');
   }
 
   setJoystick(x: number, y: number): void {
-    if (!this.disposed && !this.aimBusy && !this.snapshot.aiming) {
-      this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
-    }
+    if (this.disposed || this.aimBusy || this.snapshot.aiming) return;
+    this.log({ k: 'intent', kind: 'joystick', x, y });
+    if (this.cancelPatrol('joystick')) void this.sendStop('brain');
+    const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed);
+    if (command) this.log({ k: 'cmd', source: 'joystick', ...command });
   }
 
   releaseJoystick(): Promise<void> {
@@ -186,6 +278,13 @@ export class Runtime {
 
   async emergencyStop(): Promise<void> {
     if (this.disposed || this.controller.state.kind !== 'ready') return;
+    this.log({ k: 'intent', kind: 'stop' });
+    this.cancelPatrol('stop');
+    await this.sendStop('joystick');
+  }
+
+  private async sendStop(source: 'joystick' | 'brain'): Promise<void> {
+    this.log({ k: 'cmd', kind: 'stop', source });
     const result = await this.controller.stop();
     if (!result.ok && result.error.kind !== 'not-ready') this.report(result.error);
   }
@@ -195,6 +294,8 @@ export class Runtime {
     if (this.disposed || connection.kind !== 'ready' || this.aimBusy || this.snapshot.aiming) return;
     this.aimBusy = true;
     this.savedAimLed = this.snapshot.ledColor;
+    this.log({ k: 'intent', kind: 'beginAim' });
+    this.cancelPatrol('aim');
 
     const result = await this.controller.beginAim();
     if (this.disposed || this.controller.state !== connection) return;
@@ -214,6 +315,8 @@ export class Runtime {
   setAimHeading(headingDeg: number): void {
     if (this.disposed || this.aimBusy || !this.snapshot.aiming || !Number.isFinite(headingDeg)) return;
     const heading = norm360(Math.round(headingDeg));
+    this.log({ k: 'intent', kind: 'aimHeading', heading });
+    this.log({ k: 'cmd', kind: 'rotate', heading, source: 'joystick' });
     this.controller.aimHeading(heading);
     this.update({ aimHeadingDeg: heading });
   }
@@ -230,6 +333,7 @@ export class Runtime {
     if (this.disposed || this.aimBusy || !this.snapshot.aiming) return;
     const connection = this.controller.state;
     this.aimBusy = true;
+    this.log({ k: 'intent', kind: confirm ? 'confirmAim' : 'cancelAim' });
     const result = await this.controller.endAim(confirm, this.savedAimLed);
     if (this.disposed || this.controller.state !== connection) return;
     this.aimBusy = false;
@@ -243,6 +347,7 @@ export class Runtime {
     const request = ++this.ledRequest;
     const connection = this.controller.state;
     const color = { ...rgb };
+    this.log({ k: 'intent', kind: 'setMainLed', rgb: color });
     const result = await this.controller.setMainLed(color);
     if (this.controller.state !== connection || this.aimBusy || this.snapshot.aiming) return;
     if (!result.ok) {
@@ -261,12 +366,13 @@ export class Runtime {
   setMaxSpeed(speed: number): void {
     if (!Number.isFinite(speed)) return;
     const maxSpeed = Math.min(255, Math.max(0, Math.round(speed)));
+    this.log({ k: 'intent', kind: 'setMaxSpeed', maxSpeed });
     this.update({ maxSpeed });
     if (maxSpeed === 0) void this.emergencyStop();
   }
 
   clearError(): void {
-    this.update({ lastError: null });
+    this.update({ lastError: null, sessionError: null });
   }
 
   async dispose(): Promise<void> {
@@ -276,7 +382,183 @@ export class Runtime {
     this.lifetimeCleanup?.();
     this.removeTransportListener();
     this.listeners.clear();
+    this.cancelPatrol('disconnect');
+    if (this.telemetryTimer !== undefined) clearTimeout(this.telemetryTimer);
     await Promise.all([this.stopScan(), this.controller.dispose()]);
+    await this.finishRecording('disconnect');
+  }
+
+  startPatrol(): void {
+    if (this.disposed || this.patrol || this.aimBusy || this.snapshot.aiming ||
+        this.snapshot.connection.kind !== 'ready' || this.snapshot.maxSpeed === 0 ||
+        this.controller.powerState?.state === POWER_CRITICAL) return;
+
+    const heading = this.controller.headingDeg;
+    const startedAtMs = performance.now();
+    const behavior = new PatrolBehavior(this.seed, heading);
+    const timer = setInterval(this.stepPatrol, PATROL_INTERVAL_MS);
+    this.patrol = { behavior, timer, startedAtMs, collision: false };
+    this.log({ k: 'intent', kind: 'startPatrol', heading, seed: this.seed });
+    this.log({ k: 'behavior', name: 'patrol' });
+    void this.sendStop('brain');
+    this.update({ mode: 'patrol' });
+    this.stepPatrol();
+  }
+
+  async stopPatrol(): Promise<void> {
+    this.log({ k: 'intent', kind: 'stopPatrol' });
+    if (this.cancelPatrol('user')) await this.sendStop('brain');
+  }
+
+  private readonly stepPatrol = (): void => {
+    const patrol = this.patrol;
+    if (!patrol) return;
+    const nowMs = performance.now();
+    const lastSample = this.telemetry.lastSampleAtMs;
+    if (nowMs - Math.max(lastSample ?? -Infinity, patrol.startedAtMs) >= PATROL_SAMPLE_TIMEOUT_MS) {
+      if (this.cancelPatrol('sensor-timeout')) void this.sendStop('brain');
+      return;
+    }
+    // Do not start moving without a fresh streaming sample.
+    if (lastSample === null || nowMs - lastSample >= PATROL_SAMPLE_TIMEOUT_MS) return;
+    const batteryState = this.controller.powerState?.state ?? null;
+    const { command, status } = patrol.behavior.step({ nowMs, collision: patrol.collision, batteryState });
+    patrol.collision = false;
+    if (status === 'stopped') {
+      this.cancelPatrol(batteryState === POWER_CRITICAL ? 'critical-battery' : 'duration');
+      void this.sendStop('brain');
+    } else if (command.kind === 'roll') {
+      const speed = Math.min(command.speed, this.snapshot.maxSpeed);
+      this.log({ k: 'cmd', kind: 'roll', speed, heading: command.headingDeg, source: 'brain' }, nowMs);
+      this.controller.roll(speed, command.headingDeg);
+    } else if (command.kind === 'rotate') {
+      this.log({ k: 'cmd', kind: 'rotate', heading: command.headingDeg, source: 'brain' }, nowMs);
+      this.controller.rotateInPlace(command.headingDeg);
+    }
+  };
+
+  private cancelPatrol(reason: string): boolean {
+    if (!this.patrol) return false;
+    clearInterval(this.patrol.timer);
+    this.patrol = undefined;
+    this.log({ k: 'intent', kind: 'patrolEnded', reason });
+    this.log({ k: 'behavior', name: 'manual' });
+    this.update({ mode: 'manual' });
+    return true;
+  }
+
+  startRecording(label?: string): void {
+    if (this.disposed || this.snapshot.connection.kind !== 'ready' || this.recording.busy ||
+        !this.options.sessionStorage) return;
+    const wallMs = Date.now();
+    const battery = this.controller.powerState;
+    const { n, m, pcnt, mask, mask2 } = DEFAULT_STREAMING;
+    const maskHex = (value: number) => '0x' + value.toString(16).toUpperCase().padStart(8, '0');
+    const model = { modelId: null, modelVersion: null, weightsSha256: null };
+    try {
+      this.recording.start({
+        t: 0, k: 'header', format: 'bb8-session', version: 1,
+        app: { version: this.options.appVersion ?? 'unknown', commit: null },
+        device: {
+          name: this.snapshot.connectedDevice?.name ?? null,
+          firmware: this.controller.versions ?? null,
+          batteryStart: battery ? { state: battery.state, voltageRaw: battery.voltageRaw } : null,
+        },
+        phone: this.options.phone ?? { model: null, android: null },
+        room: null,
+        config: {
+          streaming: { N: n, M: m, pcnt, mask: maskHex(mask), mask2: maskHex(mask2) },
+          collision: DEFAULT_COLLISION,
+          brainParams: { patrolMaxDurationMs: PATROL_MAX_DURATION_MS },
+        },
+        ml: { mapCompleter: model, exploration: { ...model, policy: 'classic' } },
+        seed: this.seed,
+        label: label?.trim().slice(0, 120) || undefined,
+        startedAtMs: wallMs,
+      }, performance.now(), wallMs);
+      this.log({ k: 'behavior', name: this.snapshot.mode });
+      this.update({ ...this.recording.snapshot(), sessionError: null });
+    } catch (cause) {
+      this.reportSessionError(cause);
+    }
+  }
+
+  stopRecording(): Promise<void> {
+    return this.finishRecording('user');
+  }
+
+  private async finishRecording(reason: SessionStopReason): Promise<void> {
+    if (!this.recording.busy) return;
+    const closed = this.recording.stop(reason, performance.now());
+    this.update(this.recording.snapshot());
+    try {
+      await closed;
+      await this.refreshSessions();
+    } catch (cause) {
+      this.reportSessionError(cause);
+    }
+  }
+
+  addMark(label: string): void {
+    const value = label.trim();
+    if (value) this.log({ k: 'mark', label: value });
+  }
+
+  async refreshSessions(): Promise<void> {
+    const storage = this.options.sessionStorage;
+    if (!storage || this.disposed) return;
+    const request = ++this.sessionListRequest;
+    try {
+      const sessions = await storage.listSessions();
+      if (request === this.sessionListRequest) {
+        this.update({ sessions: sessions.filter(session => session.name !== this.recording.name) });
+      }
+    } catch (cause) {
+      if (request === this.sessionListRequest) this.reportSessionError(cause);
+    }
+  }
+
+  async shareSession(name: string): Promise<void> {
+    if (this.disposed || name === this.recording.name) return;
+    try {
+      await this.options.sessionStorage?.shareSession(name);
+    } catch (cause) {
+      this.reportSessionError(cause);
+    }
+  }
+
+  async deleteSession(name: string): Promise<void> {
+    if (this.disposed || name === this.recording.name) return;
+    try {
+      this.options.sessionStorage?.deleteSession(name);
+      await this.refreshSessions();
+    } catch (cause) {
+      this.reportSessionError(cause);
+    }
+  }
+
+  private log(event: SessionEvent, atMs?: number): void {
+    if (!this.recording.name) return;
+    this.recording.append(event, atMs ?? performance.now());
+    this.scheduleTelemetry();
+  }
+
+  private reportSessionError(cause: unknown): void {
+    this.update({ sessionError: cause instanceof Error ? cause.message : String(cause) });
+  }
+
+  private scheduleTelemetry(): void {
+    if (this.disposed || this.telemetryTimer !== undefined) return;
+    this.telemetryTimer = setTimeout(() => {
+      this.telemetryTimer = undefined;
+      this.update({
+        latestSample: this.telemetry.latestSample,
+        lastCollision: this.telemetry.lastCollision,
+        collisionCount: this.telemetry.collisionCount,
+        diagnostics: this.telemetry.diagnostics(),
+        recordingEvents: this.recording.snapshot().recordingEvents,
+      });
+    }, TELEMETRY_INTERVAL_MS);
   }
 
   private upsertDevice(device: DeviceInfo): void {
@@ -292,7 +574,12 @@ export class Runtime {
     this.update({ devices: next });
   }
 
-  private report(error: ControllerError): void {
+  private report(error: ControllerError, count = true): void {
+    if (count) {
+      this.telemetry.errorCount++;
+      this.log({ k: 'diag', what: 'command-error', detail: error });
+      this.scheduleTelemetry();
+    }
     if (JSON.stringify(error) !== JSON.stringify(this.snapshot.lastError)) this.update({ lastError: error });
   }
 

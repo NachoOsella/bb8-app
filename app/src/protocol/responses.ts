@@ -1,6 +1,6 @@
 import { err, ok, type Result } from '../shared/result';
 import type { ProtocolError } from './commands';
-import { POWER_STATE_DATA_LENGTH, VERSIONS_DATA_LENGTH, VOLTAGE_SCALE } from './constants';
+import { OPTION_FLAGS_DATA_LENGTH, POWER_STATE_DATA_LENGTH, VERSIONS_DATA_LENGTH, VOLTAGE_SCALE } from './constants';
 
 // doc 04 §4.1: eight firmware version bytes, kept as reported by the robot.
 export type VersionsInfo = {
@@ -38,4 +38,12 @@ export function parsePowerState(data: Uint8Array): Result<PowerState, ProtocolEr
     charges: view.getUint16(4),
     secondsSinceCharge: view.getUint16(6),
   });
+}
+
+// doc 04 §4.2 [S8]: option flags are a big-endian u32.
+export function parseOptionFlags(data: Uint8Array): Result<number, ProtocolError> {
+  if (data.length !== OPTION_FLAGS_DATA_LENGTH) {
+    return err({ kind: 'invalid-length', expected: OPTION_FLAGS_DATA_LENGTH, actual: data.length });
+  }
+  return ok(new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0));
 }

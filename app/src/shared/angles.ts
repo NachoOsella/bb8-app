@@ -1,7 +1,8 @@
 const degreesToRadians = Math.PI / 180;
 const fullTurnRadians = 2 * Math.PI;
 
-export const YAW_SIGN = -1 as const; // UNVERIFIED (Q15, doc 07 §2.1)
+/** IMU yaw turns counterclockwise, like theta and unlike Sphero headings (doc 07 §2.1, R9). */
+export const YAW_SIGN = 1 as const;
 
 export function norm360(degrees: number): number {
   const remainder = degrees % 360;

@@ -25,9 +25,10 @@ Therefore, estimate the **trajectory and map together** (ADR-007). The plan also
 ### 2.1 IMU yaw
 
 - `spherov2` documents the yaw range as −179…180 degrees. VERIFIED.
-- **Direction of rotation is unverified** (Q15 in doc 15). Use a `YAW_SIGN ∈ {+1, −1}` constant in the adapter:
+- **Yaw increases counterclockwise**, like θ and opposite to Sphero headings, so `YAW_SIGN = +1` (`shared/angles.ts`; R9 in doc 15):
   `θ_odo = π/2 + YAW_SIGN · (yaw − yaw₀) · π/180`, where `yaw₀` is the yaw read at *home*.
-- If yaw increases clockwise like Sphero heading, `YAW_SIGN = −1`. Confirm in Phase 2 with a 90° right turn (`roll(0, 90)`).
+- Evidence: in a real `BB-533B` session (2026-12-10, n = 240 moving samples), `yaw + heading` had a median of −3.0° (median absolute value 6.0°), and the locator course agreed with the heading (median 0.3°). A right turn lowers yaw.
+- The simulator generates yaw with the same constant.
 
 ## 3. Representation
 
@@ -306,7 +307,7 @@ If this is not met after a bounded period (for example, 4 weeks of work in Phase
 | False collisions (head, rugs) | Ghost obstacles | `Dead` time, likelihood with ε_b, suppress during animations; tactile detector is a later idea, not Phase 9 (doc 13) |
 | Pushing objects | Object moves | Clamp L to ±4; gradual forgetting |
 | Systematic slip | Biased scale | `scale` in particle state |
-| Wrong yaw sign | Mirrored map | Verify `YAW_SIGN` in Phase 2 (Q15) |
+| Wrong yaw sign | Mirrored θ | Resolved: `YAW_SIGN = +1` (R9), guarded by a test in `shared/angles.test.ts` |
 
 ## Further reading
 

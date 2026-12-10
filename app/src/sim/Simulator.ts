@@ -95,7 +95,7 @@ export class Simulator {
   }
 
   sample(): SensorSample {
-    // The provisional IMU yaw convention follows doc 07 §2.1.
+    // IMU yaw convention: doc 07 §2.1.
     const measuredYaw = norm360(Math.round((this.theta + this.yawBias - HOME.theta) * 180 / Math.PI / YAW_SIGN));
     return {
       yaw: measuredYaw > 180 ? measuredYaw - 360 : measuredYaw,

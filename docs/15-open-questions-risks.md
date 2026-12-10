@@ -20,7 +20,6 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q12 | How often do false collisions occur (rugs, uneven surfaces, head)? | doc 03, doc 18 | Review Patrol sessions; include measured false-collision rates in simulator randomization | 2, 9 |
 | Q13 | Can we tell when the robot is on its charging base (`get charger state`, D7)? | *home* ritual, doc 04 §4.1 | `BB-533B` returned `0x42` (not `00`/`01`/`02`) on 2026-12-09; re-test on and off charger base | 0, 7 |
 | Q14 | Exact path for `adb exec-out run-as` | doc 11 §1 | Phase 2 | 2 |
-| Q15 | Direction of IMU yaw rotation | doc 07 §2.1, simulator | 90° turn to the right | 2 |
 | Q16 | Does BB-8 have an active motion timeout? What value? (D6) | doc 04, doc 02 (safety) | Read options; stop resending `roll` and measure | 2 |
 | Q17 | Does the phone support Vulkan? | doc 09 (Skia package) | Check specs or test | 4 |
 | Q19 | **How long does the battery last?** | overall session design | Slow circular drive test | 0 |
@@ -63,3 +62,4 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | R6 | Is `@shopify/react-native-skia` still the current package? | No: it stopped at 2.14; current version is `react-native-skia` 3.x (requires Vulkan on Android) | npm, December 2026 (ADR-017) |
 | R7 | Which `expo-file-system` API to use in SDK 58? | Object-oriented (`Paths`, `File`, `FileHandle`) | `expo-file-system` 58.0.17 package (doc 11 §1) |
 | R8 | GATT write type for each characteristic (was Q18) | `…2bb2…` (TX power) is `write` (with response) only; `…2bbd…`, `…2bbf…`, `…2ba1…` support both `write` and `write-without-response`; `…2ba6…` is `notify` | Linux BLE probe on `BB-533B` (2026-12-09; `.agent/journal/2026-12-09-phase0-ble-probe.md`, doc 04 §2.2) |
+| R9 | Which way does IMU yaw turn (was Q15)? | **Counterclockwise**: `YAW_SIGN = +1` | Real `BB-533B` session `20261210-170019-manual.ndjson` (n = 240 moving samples): `yaw + heading` median −3.0° (median absolute value 6.0°); locator course minus heading median 0.3° (median absolute value 8.4°, which also confirms heading 0 = +Y, clockwise) |

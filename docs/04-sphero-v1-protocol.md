@@ -252,7 +252,7 @@ The Locator document recommends N between 20 and 50 and M = 1 (~8–20 packets/s
 |---|---|---|
 | `0x00040000` | Attitude pitch | degrees |
 | `0x00020000` | Attitude roll | degrees |
-| `0x00010000` | Attitude yaw | degrees, −179…180 [S1]; rotation direction unverified (Q15) |
+| `0x00010000` | Attitude yaw | degrees, −179…180 [S1]; increases **counterclockwise** seen from above, opposite to `roll` headings. VERIFIED on `BB-533B` (2026-12-10, doc 15 R9) |
 | `0x00008000` | Accelerometer X | ÷ 4096 → g |
 | `0x00004000` | Accelerometer Y | ÷ 4096 → g |
 | `0x00002000` | Accelerometer Z | ÷ 4096 → g |

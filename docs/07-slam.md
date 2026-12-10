@@ -134,8 +134,8 @@ When a `CollisionEvent` arrives (and is not marked `duringAnimation`, doc 10):
 3. **Contact point:** `c = pose.xy + (r_robot + δ) · ê`, with `δ ≈ 0.01 m`.
 4. **Free first, occupied second:**
    - Mark the robot's disc cells free (the robot was there).
-   - Add `l_occ · g(cell)` **only to cells in front of the tangent plane**: `(cell_center − pose.xy) · ê > r_robot − res/2`. `g` is an anisotropic Gaussian centered at `c`: `σ_∥ ≈ 0.03 m` along `ê`, `σ_⊥ ≈ 0.05 m` perpendicular to it.
-   - (The first version marked the impact and then partially erased it when marking free; it also contaminated the robot's own cell.)
+   - Add `l_occ · g(cell)` **only to cells in front of the tangent plane and outside the robot's own footprint disc**: `(cell_center − pose.xy) · ê > r_robot − res/2` and `‖cell_center − pose.xy‖ > r_robot`. `g` is an anisotropic Gaussian centered at `c`: `σ_∥ ≈ 0.03 m` along `ê`, `σ_⊥ ≈ 0.05 m` perpendicular to it.
+   - (The first version marked the impact and then partially erased it when marking free; it also contaminated the robot's own cell. Excluding the `r_robot` footprint ensures the collision Gaussian never contradicts the disc-free update on cells whose centers sit between `r_robot − res/2` and `r_robot`.)
 5. **Weight** (calculated before step 4, using the previous map):
 
 ```
@@ -192,6 +192,8 @@ type SlamOutput = {
   events: SlamEvent[];
 };
 ```
+
+**As built:** `ParticleFilter.step()` returns `SlamOutput` without copying map chunks on every tick (`map` is fetched separately). Callers export chunks on demand via `filter.exportMapSnapshot(cache, forceFullRefresh)` using an explicit `{ sourceParticleId, revisions }` cache; the filter forces `fullRefresh = true` whenever the selected particle changes or the cache cannot be incrementally reconciled, without mutating the caller's cache state.
 
 ### 7.1 Best-particle hysteresis
 
@@ -265,7 +267,7 @@ All in `brain/slam/params.ts` (tune with simulator and replay):
 
 ## 11. Computational cost
 
-Per tick (10 Hz) with N = 150: sampling (150 operations), new disc cells (~3–8 per particle, ≈ 1,000 accesses), occasional collisions (~50 cells per particle + search in `R_search`). On the order of **tens of thousands of simple operations per second**. Measure with replay on PC and phone (Phase 5).
+Per tick (10 Hz) with N = 150: sampling (150 operations), new disc cells (~3–8 per particle, ≈ 1,000 accesses), occasional collisions (~50 cells per particle + search in `R_search`). On the order of **tens of thousands of simple operations per second**. Measured in Bun on Linux (`bun tools/checkSim.ts --exit-check`): **~0.073 ms/tick** (`N = 150`) vs ~0.0007 ms/tick for the baseline. Phone latency remains to be measured.
 
 ## 12. Baseline and exit criterion
 
@@ -277,6 +279,8 @@ The **baseline** (Phase 3) is a single occupancy map built from raw odometry, us
 - in at least 3 real sessions, the map looks visibly more consistent (human review in the viewer).
 
 If this is not met after a bounded period (for example, 4 weeks of work in Phase 5), record an ADR, use the baseline with frequent re-anchoring, and continue to Phase 6. The filter can be revisited later.
+
+**Phase 5 status (2026-12-10, ADR-021):** Across the 60-run simulator exit suite (`bun tools/checkSim.ts --exit-check`, 60 s Patrol), the filter with §9 defaults scored **0.972 m** best-particle ATE (**0.353 m** posterior-mean ATE) vs **0.278 m** baseline (`−248.9%`) and lower occupancy precision/recall, and the 3 real-session reviews are still open. Per **ADR-021**, live mapping remains on `BaselineMapper` by default while `ParticleFilter` stays available in replay, benchmarks, and opt-in `RuntimeOptions.mapper = 'slam'` for re-evaluation after Phase 2 odometry calibration and Phase 6 `WallFollow`/`ReturnHome`.
 
 ## 13. How to test
 

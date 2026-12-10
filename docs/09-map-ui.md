@@ -60,13 +60,13 @@ Runtime publishes a snapshot every **250–500 ms**. The UI does not re-render e
 
 **Why copies with revisions** (correction after external review): the first version exposed `readChunk()` on the live grid and a `dirtyChunks` list. That (a) shared mutable state with the UI, incompatible with moving the brain to another thread (ADR-013); (b) lost changes if the UI skipped a snapshot; and (c) mixed chunks from two particles when the best particle changed. With monotonically increasing revisions per chunk, runtime remembers the last revision sent and always sends what is missing; with `fullRefresh`, the UI discards its cache.
 
-### Phase 4 runtime contract
+### Phase 4–5 runtime contract
 
-While connected, the baseline maps during manual driving and Patrol. `RuntimeSnapshot` exposes `pose`, `mapDelta`, `mapPath`, `mapCollisions`, and `lastReanchorAtMs`. Map telemetry is published on the existing 250 ms throttle. `mapDelta` holds the latest changed chunks, tagged with a monotonic `seq`; a tick with no chunk changes keeps the same delta. Pose and overlays can update independently of the grid.
+While connected, `LiveMap` maps during manual driving and Patrol. Per **ADR-021**, `RuntimeOptions.mapper` defaults to `'baseline'` (`BaselineMapper`) until Phase 5 passes its doc 07 §12 exit criterion; passing `mapper: 'slam'` opts into `ParticleFilter`. `RuntimeSnapshot` exposes `pose`, `mapDelta`, `mapPath`, `mapCollisions`, `lastReanchorAtMs`, `mapConfidence`, `mapSpread`, `mapParticles`, `slamLost`, and `lastLocalizationEvent`. In baseline mode, `mapConfidence`, `mapSpread`, `mapParticles`, and `lastLocalizationEvent` are `null` and `slamLost` is `false`. Map telemetry is published on the existing 250 ms throttle. `mapDelta` holds the latest changed chunks, tagged with a monotonic `seq`; a tick with no chunk changes keeps the same delta. Pose and overlays can update independently of the grid.
 
-On mount, call `runtime.getFullMapSnapshot()` to hydrate the cache. Rehydrate if an incremental sequence is skipped. Apply only revisions newer than the cached revision unless `fullRefresh` is set, in which case replace the cache. On disconnect the map is cleared and full snapshots are unavailable.
+On mount, call `runtime.getFullMapSnapshot()` to hydrate the cache. Rehydrate if an incremental sequence is skipped. Apply only revisions newer than the cached revision unless `fullRefresh` is set (for example, when SLAM switches `sourceParticleId`), in which case replace the cache. On disconnect the map is cleared and full snapshots are unavailable.
 
-`runtime.reanchorHome()` immediately resets pose to home and adds the origin to the path without changing occupancy or collision markers. `runtime.resetMap()` instead clears the grid, path history, and collision markers, and immediately publishes an empty full refresh. Both actions require a ready connection. Import map types and `CHUNK_SIZE` from `runtime/`, not `brain/`.
+`runtime.reanchorHome()` immediately resets pose to home (preserving occupancy maps in both baseline and SLAM modes) and adds the origin to the path without changing occupancy or collision markers. `runtime.resetMap()` instead clears the grid, path history, and collision markers, advances the SLAM seed, and immediately publishes an empty full refresh. Both actions require a ready connection. Import map types and `CHUNK_SIZE` from `runtime/`, not `brain/`.
 
 ## Drawing the map with Skia
 
@@ -91,7 +91,8 @@ This makes cost proportional to what changes, not map size.
 - **One transform.** Chunks, path, bumps, home, and robot are all drawn in meters with x right and y down, inside one `Group` that moves and scales. World y points up, so `mapScene.tsx` is the only place that negates it: chunk pixel row `15 - ly`, chunk top edge `-(cy + 1) * side`, points `(x, -y)`, robot rotation `-theta`. Line widths and markers divide by the camera scale to keep their size on screen.
 - **Image lifetime.** Each chunk is a component inside the `<Canvas>`, keyed by chunk, that makes its `SkImage` and disposes of it in an effect cleanup. Skia's renderer runs that cleanup after recording the scene without the image, whether the chunk got a new revision, left on `fullRefresh`, or the map closed.
 - **The grid is drawn over the chunks**, which are opaque, at low opacity.
-- **Render cost.** Only `Scene` and the position readout render at 4 Hz. The camera and the robot's glide between readings (250 ms) run on the UI thread.
+- **Render cost.** Only `Scene` and the position readout render at 4 Hz. The camera, the robot's glide, and the uncertainty halo radius (`robot radius + 2 × spread.posM`, fading in from 1.0–1.5 cm spread and capped at 50 cm, orange normally and red when `slamLost`) run on the UI thread via Reanimated.
+- **Particle cloud (Phase 5).** When `mapParticles` is non-null, `Particles` draws up to three weight-bucketed `<Points>` groups (`< 0.5×` average in `faint`, normal in `muted`, `> 1.5×` in `ink`) underneath the robot with zero native objects to dispose.
 
 ### Layers (bottom to top)
 
@@ -108,7 +109,7 @@ This makes cost proportional to what changes, not map size.
 
 ### Interaction
 
-In Phase 4: pan and pinch; **I'm at home**; **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, and Bumps switches; and **Clear**, confirmed in place rather than in a dialog that would cover STOP. The header shows X and Y in meters and the heading in degrees clockwise from the way BB-8 faced at home. Tap-to-go and the rest come later:
+In Phases 4–5: pan and pinch; **I'm at home**; **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, and (when SLAM particles are present) **Cloud** switches; and **Clear**, confirmed in place rather than in a dialog that would cover STOP. The header shows X and Y in meters and the heading in degrees clockwise from the way BB-8 faced at home; when SLAM is active it prefixes the percentage confidence (or red **Lost**) so truncation never hides localization status. `MapNotice` prioritizes re-anchor (`Position set to home`), then localization events (`Position uncertain — return home` / `Position recovered`), then jumps over 10 cm (`Position corrected`). Tap-to-go and the rest come later:
 
 - Pinch to zoom, drag to pan (with `react-native-gesture-handler` + Reanimated).
 - "Follow robot" button (center camera on pose).

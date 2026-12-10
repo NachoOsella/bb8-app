@@ -93,11 +93,11 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 5 — Particle SLAM (SIM)
 
-- [ ] `brain/slam/` (doc 07): vector model, corrected likelihoods, wall segments, resampling, events, hysteresis.
-- [ ] Doc 07 §13 metrics in the CLI, always compared against the baseline.
-- [ ] **Exit criterion** (doc 07 §12): if the filter does not outperform the baseline after ~4 weeks, record an ADR and continue with the baseline.
+- [x] `brain/slam/` (doc 07): vector model, corrected likelihoods, wall segments, resampling, events, hysteresis. *(Independently reviewed; 3 critical tests + footprint-overlap regression test added.)*
+- [x] Doc 07 §13 metrics in the CLI, always compared against the baseline (`tools/replay/`, `tools/checkSim.ts --exit-check`, Ceramic Map UI particle/halo/confidence layers, and HTML viewer comparison).
+- [x] **Exit criterion** (doc 07 §12): simulator exit suite (`0.972 m` best-particle / `0.353 m` mean-pose ATE vs `0.278 m` baseline across 60 Patrol runs) did not meet ≥ 25% ATE reduction and real sessions are not yet recorded; recorded **ADR-021** keeping `BaselineMapper` with home re-anchoring as the default live mapper while retaining `ParticleFilter` in replay and opt-in `RuntimeOptions.mapper = 'slam'` to re-evaluate after Phase 2 calibration and Phase 6 `WallFollow`/`ReturnHome`.
 
-**Acceptance:** doc 07 §12 criterion met, or an exit ADR is recorded.
+**Acceptance:** doc 07 §12 exit ADR (**ADR-021**) recorded; ready to continue to Phase 6 on the baseline and revisit SLAM adoption once real drift and wall-following data exist.
 
 ## Phase 6 — Autonomy (SIM + PHONE)
 

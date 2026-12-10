@@ -1,0 +1,57 @@
+name: Checks
+
+# Typecheck (app + tools), layer-boundary lint, critical tests and simulator scenarios
+# on every push and pull request. The APK build stays in android-apk.yml.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: app
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck
+        working-directory: app
+        run: bun run typecheck && bun run typecheck:tools
+
+      - name: Lint
+        working-directory: app
+        run: bun run lint
+
+      - name: Critical tests
+        working-directory: app
+        run: bun test
+
+      - name: Simulator scenarios
+        working-directory: app
+        run: bun run check:sim
+
+      - name: Session regression
+        working-directory: app
+        run: bun run check:replay

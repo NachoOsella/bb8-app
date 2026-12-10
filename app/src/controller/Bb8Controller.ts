@@ -633,13 +633,32 @@ export class Bb8Controller {
 
   private tracePacket(dir: PacketTrace['dir'], bytes: Uint8Array, atMs: number, rttMs?: number): void {
     if (this.packetListeners.size === 0) return;
-    let hex = '';
-    for (const byte of bytes) hex += (hex ? ' ' : '') + HEX_BYTES[byte]!;
-    const trace: PacketTrace = { dir, hex, atMs, rttMs };
+    // Hex is built only when someone reads it (Diagnostics open or a recording), not for every packet.
+    const trace: PacketTrace = new LazyPacketTrace(dir, bytes.slice(), atMs, rttMs);
     for (const cb of this.packetListeners) cb(trace);
   }
 
   private diagnose(event: DiagnosticEvent): void {
     for (const listener of this.diagnosticListeners) listener(event);
+  }
+}
+
+class LazyPacketTrace implements PacketTrace {
+  private text: string | undefined;
+
+  constructor(
+    readonly dir: PacketTrace['dir'],
+    private readonly bytes: Uint8Array,
+    readonly atMs: number,
+    readonly rttMs?: number,
+  ) {}
+
+  get hex(): string {
+    if (this.text === undefined) {
+      let hex = '';
+      for (const byte of this.bytes) hex += (hex ? ' ' : '') + HEX_BYTES[byte]!;
+      this.text = hex;
+    }
+    return this.text;
   }
 }

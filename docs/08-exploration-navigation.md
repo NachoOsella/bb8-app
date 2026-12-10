@@ -130,10 +130,14 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 - **Battery:** state 3 (low) → `ReturnHome`; if that fails → `Idle`. State 4 (critical) → immediate `stop`.
 - **Global speed limit** for autonomous modes. `RlExplore` chooses actions, not motor commands; existing classical behaviors execute them and retain their safety checks.
 - Keep `Explore` as the default and fallback. Enable `RlExplore` only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
-- **Robot lifted or overturned:** combine signals (none is sufficient alone):
-  - acceleration magnitude < 0.4 g (free fall) or sustained `|az| < 0.85 g` (tilted), with `az` already included in streaming;
-  - commanded speed > 0 and locator advancing, but near-zero horizontal acceleration (wheels spinning in the air);
+- **Robot lifted or overturned:** any one of these signals, each lasting longer than it does in normal driving:
+  - free fall: acceleration magnitude < 0.45 g for 250 ms;
+  - tipped or overturned: signed `az < 0.5 g` for 800 ms (upright reads +1 g, upside down −1 g);
+  - wheels spinning in the air: commanded speed > 0.10 m/s and the locator advancing, with horizontal acceleration < 0.05 g and `|az|` outside 0.85–1.15 g for 300 ms;
   - saturated gyroscope (async `0C`) as an additional signal, although it triggers only on very sharp turns.
+
+  Real driving is rough: on a flat floor, `BB-533B` (2026-12-10) read `|az| < 0.85 g` in 45% of samples, stayed below 0.5 g for up to 500 ms, and dipped below 0.45 g for a single sample. The earlier limits (0.85 g for 400 ms, one sample below 0.4 g) raised 24 false alarms in 70 s; these raise none. A slow, level lift by hand may go unnoticed: confirm on hardware.
+
   → `stop`, pause SLAM, and prompt the user to "Return to home" (button).
 - **Autonomy dead-man:** see doc 06 (keepalive) and doc 02 (loop watchdog). In single-threaded JS, an infinite loop in `brain.step()` also blocks the watchdog; the actual safety net is the robot **stopping by itself if it stops receiving `roll`** (if firmware has a motion timeout, configure it; see doc 04 §4.2 and Q16).
 

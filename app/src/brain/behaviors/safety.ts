@@ -10,10 +10,15 @@ const STALL_MS = 400;
 const SCRAPE_MS = 300;
 const COMMAND_GRACE_MS = 500;
 const SCRAPE_RATIO = 0.4;
-const FREE_FALL_G = 0.4;
+// Driving alone tilts the carriage below 0.5 g for up to 500 ms and dips a lone sample below 0.45 g
+// (BB-533B, 2026-12-10), so every lift signal must outlast that. Doc 08 §6.
+const FREE_FALL_G = 0.45;
+const FREE_FALL_MS = 250;
+const TIPPED_MAX_G = 0.5;
+const TIPPED_MS = 800;
 const UPRIGHT_MIN_G = 0.85;
 const UPRIGHT_MAX_G = 1.15;
-const TILT_MS = 400;
+const SPIN_MS = 300;
 const NEAR_ZERO_HORIZONTAL_G = 0.05;
 
 export function isScraping(ctx: BehaviorContext): boolean {
@@ -63,32 +68,41 @@ export class SoftCollisionDetector {
 }
 
 export class LiftedDetector {
-  private tiltedSince?: number;
+  private fallingSince?: number;
+  private tippedSince?: number;
+  private spinningSince?: number;
   private previousPose?: Waypoint;
 
   reset(): void {
-    this.tiltedSince = undefined;
+    this.fallingSince = this.tippedSince = this.spinningSince = undefined;
     this.previousPose = undefined;
   }
 
-  step(ctx: BehaviorContext): boolean {
+  step({ accel, pose, nowMs, commandedSpeedMps }: BehaviorContext): boolean {
     const previous = this.previousPose;
-    this.previousPose = { x: ctx.pose.x, y: ctx.pose.y };
-    const accel = ctx.accel;
+    this.previousPose = { x: pose.x, y: pose.y };
     if (!accel || ![accel.ax, accel.ay, accel.az].every(Number.isFinite) ||
         (accel.ax === 0 && accel.ay === 0 && accel.az === 0)) {
-      this.tiltedSince = undefined;
+      this.fallingSince = this.tippedSince = this.spinningSince = undefined;
       return false;
     }
     const horizontal = Math.hypot(accel.ax, accel.ay);
     const vertical = Math.abs(accel.az);
-    if (vertical < UPRIGHT_MIN_G) this.tiltedSince ??= ctx.nowMs;
-    else this.tiltedSince = undefined;
+    const advancing = previous !== undefined && (previous.x !== pose.x || previous.y !== pose.y);
+    const falling = Math.hypot(horizontal, vertical) < FREE_FALL_G;
+    // Signed: upright reads +1 g, upside down −1 g.
+    const tipped = accel.az < TIPPED_MAX_G;
+    const spinning = commandedSpeedMps > MIN_COMMAND_MPS && advancing && horizontal < NEAR_ZERO_HORIZONTAL_G &&
+      (vertical < UPRIGHT_MIN_G || vertical > UPRIGHT_MAX_G);
 
-    const advancing = previous !== undefined && (previous.x !== ctx.pose.x || previous.y !== ctx.pose.y);
-    return Math.hypot(horizontal, vertical) < FREE_FALL_G ||
-      (this.tiltedSince !== undefined && ctx.nowMs - this.tiltedSince >= TILT_MS) ||
-      (ctx.commandedSpeedMps > MIN_COMMAND_MPS && advancing && horizontal < NEAR_ZERO_HORIZONTAL_G &&
-        (vertical < UPRIGHT_MIN_G || vertical > UPRIGHT_MAX_G));
+    this.fallingSince = falling ? this.fallingSince ?? nowMs : undefined;
+    this.tippedSince = tipped ? this.tippedSince ?? nowMs : undefined;
+    this.spinningSince = spinning ? this.spinningSince ?? nowMs : undefined;
+    return lasted(this.fallingSince, nowMs, FREE_FALL_MS) || lasted(this.tippedSince, nowMs, TIPPED_MS) ||
+      lasted(this.spinningSince, nowMs, SPIN_MS);
   }
+}
+
+function lasted(since: number | undefined, nowMs: number, ms: number): boolean {
+  return since !== undefined && nowMs - since >= ms;
 }

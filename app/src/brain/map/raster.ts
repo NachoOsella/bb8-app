@@ -41,7 +41,9 @@ export function markHitAheadOfTangent(grid: ChunkedGrid, pose: Pose, impactDirRa
   for (const [i, j] of discCells(center.x, center.y, radius, res)) {
     const x = (i + 0.5) * res;
     const y = (j + 0.5) * res;
-    if ((x - pose.x) * ex + (y - pose.y) * ey <= rRobot - res / 2) continue;
+    const dx = x - pose.x;
+    const dy = y - pose.y;
+    if (dx * ex + dy * ey <= rRobot - res / 2 || dx ** 2 + dy ** 2 <= rRobot * rRobot) continue;
     const along = ((x - center.x) * ex + (y - center.y) * ey) / sigmaParallel;
     const cross = (-(x - center.x) * ey + (y - center.y) * ex) / sigmaPerp;
     grid.add(i, j, lOcc * Math.exp(-0.5 * (along ** 2 + cross ** 2)));

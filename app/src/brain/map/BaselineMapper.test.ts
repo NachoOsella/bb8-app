@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { ChunkedGrid, type ChunkKey } from './ChunkedGrid';
 import { BaselineMapper } from './BaselineMapper';
+import { discCells } from './raster';
 
 test('cloned grids isolate writes and revisions on both sides of zero', () => {
   const a = new ChunkedGrid(1);
@@ -18,6 +19,21 @@ test('cloned grids isolate writes and revisions on both sides of zero', () => {
   a.add(-1, -16, 1);
   expect(b.get(-1, -16)).toBe(-1);
   expect(before.chunks[1]?.data[15]).toBe(16);
+});
+
+test('collision leaves every cell in the robot footprint free', () => {
+  const mapper = new BaselineMapper();
+  // Place the front footprint cells between the tangent cutoff and the edge of the disc.
+  mapper.step({
+    nowMs: 100,
+    odometry: { dx: 0, dy: 0.051, dTheta: 0 },
+    collisions: [{}],
+  });
+  const { x, y } = mapper.pose;
+  const { rRobot, res } = mapper.params;
+  const footprint = discCells(x, y, rRobot, res);
+  expect(footprint.length).toBeGreaterThan(0);
+  for (const [i, j] of footprint) expect(mapper.grid.get(i, j)).toBeLessThan(0);
 });
 
 test('raw-odometry baseline replays the same pose and chunk bytes', () => {

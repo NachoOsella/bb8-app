@@ -8,7 +8,7 @@ Testing with the robot is slow and there is no known "ground truth." The project
 
 ## 1. Session format (NDJSON, version 1)
 
-One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One line = one JSON object. Every line has `t` (ms since session start, phone clock) and `k` (type).
+One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One line = one JSON object. Every line has `t` (ms since recording start, monotonic phone clock) and `k` (type). The header may include the wall-clock `startedAtMs` and a user `label`. Room and unavailable metadata can be null in manual sessions.
 
 ### Header (first line)
 
@@ -44,7 +44,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `reanchor` | `source` (`button`/`returnHome`) | UI / runtime |
 | `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation) | runtime |
 | `ml` | `modelId`, `modelVersion`, `weightsSha256`, `featureVersion`, `actionSetVersion`, selected `policy`/`action` | brain / runtime (Phase 9) |
-| `footer` | `reason` (`user`, `disconnect`, `error`) | runtime |
+| `footer` | `reason` (`user`, `disconnect`, `error`), optional `eventCount` (excludes header/footer) | runtime |
 
 **Rule:** `rx` and `tx` are the source of truth. `sample` and `collision` are conveniences: they can always be regenerated from `rx` using the current `protocol/`. If the parser changes, replay uses `rx`.
 
@@ -61,7 +61,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 ### Writing on the phone
 
 - Use the object-oriented `expo-file-system` API (current since Expo SDK 54; do not use `expo-file-system/legacy`): `new File(Paths.document, 'recordings', name)`.
-- `File.write()` **replaces** the entire file, so it cannot append lines. Use a **`FileHandle`** opened with `file.open()` for the full session: the recorder accumulates lines in memory and writes each block to the end with `writeBytes` about every 1 s (the handle advances its `offset`). At the end, write the `footer` and close the handle.
+- `File.write()` replaces the entire file. The runtime opens a `FileHandle` on a new file using `file.open(FileMode.WriteOnly)`. It flushes about once a second through the injected writer. In SDK 58, `writeBytes` is asynchronous, so the recorder serializes writes to keep the handle's advancing offset in order. At stop, it awaits the final block containing the `footer` before closing the handle.
 - If the app dies, at most the last second is lost; the file has no `footer`, which replay accepts.
 
 ### Retrieving sessions from the phone

@@ -23,7 +23,7 @@ type BehaviorResult = {
 | Behavior | What it does | Terminates when | Phase |
 |---|---|---|---|
 | `Manual` | Passes the joystick through as-is (SLAM keeps running if active) | User changes mode | 1 |
-| `Patrol` | Tribute to the original app and **session collector**: moves slowly, collides, reverses, turns a random angle. No planning. | User stops it or `T_patrol` minutes pass | **2** |
+| `Patrol` | Tribute to the original app and **session collector**: moves slowly, collides, reverses, turns a random angle. No planning. | User intervenes, streaming stops, battery becomes critical, or 5 minutes pass | **2** |
 | `Explore` | Classical baseline: chooses a frontier and heads toward it; on collision, switches to `WallFollow` | No reachable frontiers remain | 6 |
 | `RlExplore` | Selects high-level exploration intents using a validated map-completion model and policy; dispatches to the existing classical behaviors | No reachable frontiers, low/critical battery, safety event, invalid model, or policy fallback | 9 |
 | `WallFollow` | Follows the touched obstacle with intermittent contacts (§3) | See §3 | 6 |
@@ -32,7 +32,7 @@ type BehaviorResult = {
 | `Relocalize` | On `Lost`: goes toward the nearest known obstacle and touches it | `Relocalized` or timeout | 6 |
 | `Dance(id)` | Plays an animation (doc 10) | Animation ends | later |
 
-`Patrol` moved up to Phase 2 because it is only a few lines, provides early satisfaction, and generates real sessions with collisions and drift for simulator and SLAM calibration without hours of manual driving.
+Patrol collects collision and drift sessions for simulator and SLAM calibration. At 10 Hz, it drives at speed 65 until a collision, backs off for 350 ms at speed 55, and turns in place for 300 ms by a seeded 100–200°. The loop checks deadlines on its next tick. The runtime requires a fresh streaming sample before moving and stops Patrol if samples stop arriving for 500 ms.
 
 ### Mode state machine (autonomy)
 

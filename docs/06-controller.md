@@ -4,7 +4,7 @@
 
 ## Public API
 
-The interface below includes later phases. Phase 1A implements connection, `roll`, `stop`, `driveJoystick`, main LED, power state, and diagnostics. The controller and runtime also expose manual aim for the Phase 1B UI. Raw motors, streaming, and collision handling are not implemented yet.
+The interface below includes later phases. Phase 1A implements connection, `roll`, `stop`, `driveJoystick`, main LED, and power state. The controller and runtime also expose manual aim, packet diagnostics, and Phase 2 streaming, power, and collision events. Raw motors are not implemented.
 
 ```ts
 export interface Bb8Controller {
@@ -57,8 +57,8 @@ idle ──connect──▶ connecting ──ok──▶ handshaking ──ok─
 ready ──disconnect / remote / willSleep without session──▶ disconnected
 ```
 
-- `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3). Phase 1A does not request a larger MTU (doc 05). On `didSleep` (async `14`), close the session as a remote disconnect and discard queued commands without sending `stop`.
-- `configuring`: Phase 1A reads versions and power state, then sets the inactivity timeout to 60 s. Later phases add the remaining steps in doc 04 §10. If a step fails, retry once, then abort and report which step failed.
+- `handshaking`: anti-DOS, TX power, subscription, wake, wait, and `ping` (doc 04 §2.3). The controller keeps the default ATT MTU and connection priority (doc 05). On `didSleep` (async `14`), close the session as a remote disconnect and discard queued commands without sending `stop`.
+- `configuring`: Read versions and power state, set the inactivity timeout to 60 s, then configure locator, collisions, power notifications, and streaming with one sample per packet. If a step fails, retry once, then abort and report which step failed. On a normal disconnect, attempt the streaming-off write before STOP without waiting for its robot reply.
 - Implement it as a pure function `transition(state, event) → state`. No dedicated tests: validate it with the manual connection test (critical-test policy, doc 12).
 
 ## `CommandQueue`
@@ -130,14 +130,14 @@ type ControllerError =
 
 ## Phase 1A runtime
 
-The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 130 (on the robot's 0–255 scale). Use `beginAim()`, `setAimHeading()`, `confirmAim()`, and `cancelAim()` for calibration. The runtime ignores joystick input while aiming but still accepts Stop. Battery is read during startup; it is not polled in Phase 1A. The LED color is null until the robot acknowledges a color command.
+The UI reads `RuntimeSnapshot` using `getSnapshot()` and `subscribe()`. It sends joystick coordinates and the 150–200 ms heartbeats through `setJoystick(x, y)`, and calls `releaseJoystick()` on release or gesture cancellation. The snapshot starts at a maximum speed of 130 (on the robot's 0–255 scale). Use `beginAim()`, `setAimHeading()`, `confirmAim()`, and `cancelAim()` for calibration. The runtime ignores joystick input while aiming but still accepts Stop. Battery is read during startup. Phase 2 notifications update its state without rereading voltage. The LED color is null until the robot acknowledges a color command.
 
 ## Critical tests (with `FakeTransport` and fake clocks)
 
-Only these three (doc 12 policy):
+The queue and movement checks cover:
 
 1. **`stop` priority:** with commands queued and one awaiting a response, `stop` is sent first.
 2. **Timeout:** a command with no robot response resolves with an error and does not block later commands.
 3. **Dead man and keepalive:** with speed > 0 and no joystick events for 500 ms → `stop`; with heartbeat events and no changes → resend `roll` every 500 ms.
 
-The rest (handshake, fragmentation, streaming, `willSleep`) is validated with the Phase 1 and 2 manual tests and session replay. Streaming and collision decoding are already covered in `protocol/`.
+A regression test also checks that `didSleep` drops queued writes and cancels keepalive. Signed streaming and collision decoding are covered in `protocol/`. Test live streaming and packet diagnostics on the phone.

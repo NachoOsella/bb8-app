@@ -296,7 +296,7 @@ MASK2 = locator X | locator Y | velocity X | velocity Y
 
 → 8 int16 values = 16 bytes of DATA per packet, ~10 packets/s.
 
-**Over-the-air size:** 5-byte header + 16 DATA bytes + 1 CHK = **22 bytes**, same as a collision message. With the default MTU (20-byte payload), each packet arrives split across two notifications. Therefore, request a larger MTU after connecting (doc 05). If that is not possible, removing `accel X/Y` from streaming until they are used leaves the packet at 18 bytes.
+**Over-the-air size:** 5-byte header + 16 DATA bytes + 1 CHK = **22 bytes**, same as a collision message. With the default MTU (20-byte payload), each packet arrives split across two notifications. On Android, keep the default ATT MTU and connection priority and let the collector reassemble these notifications (doc 05).
 
 ---
 

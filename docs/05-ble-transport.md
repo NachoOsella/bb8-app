@@ -86,7 +86,7 @@ Record the result as an update to ADR-005.
 
 - Each characteristic requires a GATT write type (with or without response). Use the verified properties in doc 04 §2.2; using the wrong one causes writes to fail on Android (notably TX power `…2bb2…` supports `write` with response only).
 - Use GATT writes with response for every command packet. On Android, `react-native-ble-manager` 13.0.3 can resolve a write-without-response promise before its native write runs. Mixing write types also changes the type on the same native characteristic. Phase 1A avoids that path; `SOP2 = FE` still omits the separate robot reply.
-- **MTU:** Phase 1A uses the default ATT MTU and connection priority. Android testing reported GATT errors and disconnects on `BB-533B`; Phase 1A packets fit in the default 20-byte payload, so it does not request link changes after wake. Revisit `requestMTU(64)` and high connection priority in Phase 2. The collector can reassemble the 22-byte streaming and collision packets even when the MTU stays at its default (doc 04 §6.5).
+- **MTU:** Phase 1A uses the default ATT MTU and connection priority. Android testing reported GATT errors and disconnects on `BB-533B`; Phase 1A packets fit in the default 20-byte payload, so it does not request link changes after wake. Phase 2 also keeps the default MTU and connection priority. The collector reassembles the 22-byte streaming and collision packets (doc 04 §6.5).
 - Write fragmentation uses the negotiated payload size (MTU − 3), not a fixed 20 bytes. The adapter passes the fragment length as the library's `maxByteSize` so the library does not split the fragment again. The controller keeps the default MTU when negotiation fails.
 
 ## Android permissions

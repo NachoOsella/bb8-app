@@ -100,7 +100,7 @@ Bun workers run the TypeScript simulator/SLAM and the same `brain/ml` inference 
 | `brain/map/predicted` | `shared`; receives prediction arrays as parameters | confirmed SLAM map mutation, platform APIs, model loading |
 | `tools/ml` (offline, outside `app/`) | Python/PyTorch training/export; Bun workers may call TypeScript `sim`, `brain/slam`, `brain/ml`, and `shared` | app runtime, transport, controller, Android/native packaging |
 | `expression` | `shared`, injected audio API | `brain` (receives events, does not import it), `controller` (emits requests) |
-| `recorder` | `shared`, injected `expo-file-system` | `brain`, `ui` |
+| `recorder` | `shared`; takes an injected writer interface | `brain`, `ui`, native file modules |
 | `runtime` | everything except `ui`, `sim`, and `transport/testing` | `ui` |
 | `ui` | `runtime`, `shared`, UI libraries | `protocol`, `transport`, direct `brain` imports |
 

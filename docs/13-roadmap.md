@@ -66,13 +66,13 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 2 — Sensors, recording, Patrol, and measurements (SIM + PHONE)
 
-- [ ] Streaming (doc 04 §6.5), collisions, battery notifications. Revisit a larger MTU and high connection priority on Android.
+- [ ] Streaming (doc 04 §6.5), collisions, and battery notifications using the default ATT MTU.
 - [ ] `recorder/` using the new `expo-file-system` API (doc 11) and Sessions screen with sharing.
 - [ ] `Patrol` behavior (doc 08) as a session collector.
 - [ ] Resolve D1, D3, Q5 (collision sign), Q15 (yaw sign), Q16 (motion timeout).
 - [ ] Measurements from doc 03.
 
-**Acceptance:** at least 5 sessions exported to the PC (1 m square, front and side collisions, one 90° turn, 2 Patrol sessions); doc 03 has real measurements.
+**Acceptance:** at least 5 sessions exported to the PC (1 m square, front and side collisions, one 90° turn, 2 Patrol sessions); doc 03 has real measurements. See the [manual test](manual-tests/phase-2.md).
 
 ## Phase 3 — Simulator, replay, viewer, and simple map (SIM)
 

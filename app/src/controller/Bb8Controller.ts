@@ -1,5 +1,5 @@
 import {
-  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, BLE_SERVICE, BYTE_MASK, CMD_SAFE_INTERVAL_MS,
+  ANTI_DOS_BYTES, ANTI_DOS_CHARACTERISTIC, BLE_SERVICE, BYTE_MASK,
   DEFAULT_COLLISION, DEFAULT_LOCATOR, DEFAULT_STREAMING, INACTIVITY_TIMEOUT_SECONDS,
   PacketCollector, RESPONSE_CHARACTERISTIC, ROBOT_SERVICE, TX_POWER, TX_POWER_CHARACTERISTIC,
   WAKE, WAKE_CHARACTERISTIC, WAKE_DELAY_MS,
@@ -26,6 +26,10 @@ const JOYSTICK_DEAD_ZONE = 0.1; // doc 06
 const JOYSTICK_MIN_SPEED = 34;
 const JOYSTICK_CURVE_EXPONENT = 1.35;
 const DEAD_MAN_MS = 500; // doc 06
+// Smaller changes than these are finger tremor. Anything more goes straight to the queue, which keeps
+// only the latest roll and spaces the writes: dropping it here would lose where the finger came to rest.
+const JOYSTICK_HEADING_STEP = 2;
+const JOYSTICK_SPEED_STEP = 2;
 const LED_OFF: Rgb = { r: 0, g: 0, b: 0 };
 const STREAMING_OFF = { ...DEFAULT_STREAMING, mask: 0, mask2: 0 };
 const HEX_BYTES = Array.from({ length: BYTE_MASK + 1 }, (_, byte) => byte.toString(16).padStart(2, '0').toUpperCase());
@@ -56,7 +60,6 @@ export class Bb8Controller {
   private disposed = false;
   private lastHeading = 0;
   private lastJoystickSpeed = 0;
-  private lastJoystickSentAt = -Infinity;
   private deadManDeadline = Infinity;
   private deadManTimer?: TimerHandle;
   private battery?: PowerState;
@@ -334,7 +337,10 @@ export class Bb8Controller {
     queue.roll(value, this.lastHeading);
   }
 
-  /** `frameDeg` is the heading that pushing the stick straight up means. */
+  /**
+   * `frameDeg` is the heading that pushing the stick straight up means. Returns what BB-8 is now
+   * commanded to do: `hold` is the roll already sent.
+   */
   driveJoystick(x: number, y: number, maxSpeed: number, frameDeg = 0) {
     const queue = this.readyQueue();
     if (!queue) return;
@@ -348,7 +354,7 @@ export class Bb8Controller {
     if (speed === 0) {
       if (!queue.moving) return;
       this.stopAndReport();
-      return { kind: 'stop' } as const;
+      return { kind: 'stop', speed: 0 } as const;
     }
 
     const now = this.scheduler.now();
@@ -361,11 +367,11 @@ export class Bb8Controller {
     if (this.lastJoystickSpeed !== 0) {
       const headingChange = Math.abs(wrapDeg(heading - this.lastHeading));
       const speedChange = Math.abs(speed - this.lastJoystickSpeed);
-      if (headingChange <= 3 && speedChange <= 5) return;
-      if (now - this.lastJoystickSentAt < CMD_SAFE_INTERVAL_MS && headingChange < 12 && speedChange < 20) return;
+      if (headingChange <= JOYSTICK_HEADING_STEP && speedChange <= JOYSTICK_SPEED_STEP) {
+        return { kind: 'hold', speed: this.lastJoystickSpeed } as const;
+      }
     }
 
-    this.lastJoystickSentAt = now;
     this.lastJoystickSpeed = speed;
     this.lastHeading = heading;
     queue.roll(speed, heading);

@@ -21,6 +21,7 @@ import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
 const SCAN_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_SPEED = 130;
 const TELEMETRY_INTERVAL_MS = 250;
+const JOYSTICK_LOG_INTERVAL_MS = 100;
 const TAIL_LIGHT = 255;
 
 export type RuntimeOptions = {
@@ -132,6 +133,7 @@ export class Runtime {
   private aimBusy = false;
   private savedAimLed: Rgb | null = null;
   private driveFrame: number | null = null;
+  private joystickLoggedAtMs = -Infinity;
   private roomFrame = 0;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
@@ -414,14 +416,21 @@ export class Runtime {
 
   setJoystick(x: number, y: number): void {
     if (this.disposed || this.aimBusy || this.snapshot.aiming) return;
-    this.log({ k: 'intent', kind: 'joystick', x, y, frame: this.frameDeg() });
+    const nowMs = this.scheduler.now();
+    // A finger reports about 120 times a second; the commands it leads to are all logged.
+    if (this.driveFrame === null || nowMs - this.joystickLoggedAtMs >= JOYSTICK_LOG_INTERVAL_MS) {
+      this.joystickLoggedAtMs = nowMs;
+      this.log({ k: 'intent', kind: 'joystick', x, y, frame: this.frameDeg() }, nowMs);
+    }
     if (this.cancelBrain('joystick')) void this.sendStop('brain');
     // One frame per touch: re-reading BB-8's heading while it turns to obey would spin it forever.
     this.driveFrame ??= this.frameDeg();
     const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed, this.driveFrame);
     if (command) {
-      this.liveMap.setCommandedSpeed(command.kind === 'roll' ? command.speed : 0, this.scheduler.now());
-      this.log({ k: 'cmd', source: 'joystick', ...command });
+      this.liveMap.setCommandedSpeed(command.speed, nowMs);
+      if (command.kind === 'roll') {
+        this.log({ k: 'cmd', source: 'joystick', kind: 'roll', speed: command.speed, heading: command.heading }, nowMs);
+      } else if (command.kind === 'stop') this.log({ k: 'cmd', source: 'joystick', kind: 'stop' }, nowMs);
     }
     this.publishHeading();
   }

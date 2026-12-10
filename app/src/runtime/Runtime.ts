@@ -13,6 +13,7 @@ import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 import { mmPerSecToMPerSec } from './adapters';
 import { BrainLoop } from './brainLoop';
+import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
@@ -88,6 +89,8 @@ export type RuntimeSnapshot = Readonly<{
   scanning: boolean;
   devices: readonly DeviceInfo[];
   connection: ConnectionState;
+  /** Retrying the last robot after an unexpected drop (ADR-024). */
+  reconnecting: boolean;
   connectedDevice: DeviceInfo | null;
   battery: PowerState | null;
   ledColor: Rgb | null;
@@ -131,6 +134,9 @@ export class Runtime {
   private scanRequest?: symbol;
   private stoppingScan?: Promise<void>;
   private connectRequest?: symbol;
+  private readonly reconnector: Reconnector;
+  /** The robot whose map outlived an unexpected drop; reconnecting to it keeps the map (ADR-024). */
+  private keptMapDeviceId?: string;
   private disposed = false;
   private ledRequest = 0;
   private ledApplied = 0;
@@ -144,6 +150,7 @@ export class Runtime {
     scanning: false,
     devices: [],
     connection: { kind: 'idle' },
+    reconnecting: false,
     connectedDevice: null,
     battery: null,
     ledColor: null,
@@ -182,6 +189,8 @@ export class Runtime {
       void this.finishRecording('error');
     });
     this.scheduler = options.scheduler ?? systemScheduler;
+    this.reconnector = new Reconnector(this.scheduler, deviceId => void this.tryConnect(deviceId),
+      reconnecting => this.update({ reconnecting }));
     this.controller = new Bb8Controller(transport, this.scheduler);
     this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, (reason, cause) => {
       if (this.cancelBrain(reason)) void this.sendStop('brain');
@@ -193,14 +202,25 @@ export class Runtime {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
         const nowMs = this.scheduler.now();
-        this.seed = Date.now() >>> 0;
-        this.liveMap.reset(this.seed);
+        this.reconnector.cancel();
+        // A kept map is shown again, but the pose is unknown until BB-8 is back at home.
+        const keptMap = this.keptMapDeviceId === id;
+        this.keptMapDeviceId = undefined;
+        if (keptMap) {
+          this.liveMap.resumeAfterReconnect();
+          this.log({ k: 'diag', what: 'map-kept', detail: { deviceId: id } }, nowMs);
+        } else {
+          this.seed = Date.now() >>> 0;
+          this.liveMap.reset(this.seed);
+        }
         const battery = this.controller.powerState ?? null;
         this.telemetry.startSession(nowMs, battery);
         this.update({
           connection,
           ...this.liveMapState(),
-          lastReanchorAtMs: null,
+          ...(keptMap
+            ? { lifted: true, autonomyNotice: { text: 'Reconnected \u2014 place at home', atMs: nowMs } }
+            : { lastReanchorAtMs: null }),
           connectedDevice: this.snapshot.devices.find(device => device.id === id)
             ?? { id, name: null, rssi: null },
           battery,
@@ -215,9 +235,22 @@ export class Runtime {
         this.savedAimLed = null;
         this.cancelBrain('disconnect');
         this.telemetry.clearSensors();
-        if (this.snapshot.connection.kind === 'ready') {
+        const previous = this.snapshot.connection;
+        const unexpected = connection.kind === 'disconnected' &&
+          (connection.reason === 'remote' || connection.reason === 'timeout' || connection.reason === 'error');
+        if (previous.kind === 'ready') {
           this.liveMap.setCommandedSpeed(0);
-          this.liveMap.reset(this.seed);
+          if (unexpected) this.keptMapDeviceId = previous.deviceId;
+          else this.forgetMap();
+        }
+        if (connection.kind === 'disconnected') {
+          // A drop from ready starts the retries; a failed retry schedules the next one.
+          const deviceId = previous.kind === 'ready' ? previous.deviceId : this.keptMapDeviceId;
+          if (unexpected && deviceId && (previous.kind === 'ready' || this.reconnector.active)) {
+            this.reconnector.schedule(deviceId);
+          } else if (!unexpected) {
+            this.reconnector.cancel();
+          }
         }
         this.update({
           connection, connectedDevice: null, battery: null, ledColor: null, aiming: false, aimHeadingDeg: 0,
@@ -287,6 +320,7 @@ export class Runtime {
         this.update({ scanning: false });
       } else if (state.kind === 'disconnected' && state.reason === 'bluetooth-off') {
         this.scanRequest = undefined;
+        this.reconnector.cancel();
         this.update({
           bluetoothReady: false, scanning: false,
           lastError: BLUETOOTH_OFF,
@@ -347,6 +381,7 @@ export class Runtime {
     if (this.disposed || this.scanRequest || this.connectRequest ||
         (connection !== 'idle' && connection !== 'disconnected')) return;
 
+    this.reconnector.cancel();
     const request = Symbol();
     this.scanRequest = request;
     this.update({ lastError: null });
@@ -386,6 +421,12 @@ export class Runtime {
   }
 
   async connect(deviceId: string): Promise<void> {
+    // The user chose: no more automatic tries.
+    this.reconnector.cancel();
+    return this.tryConnect(deviceId);
+  }
+
+  private async tryConnect(deviceId: string): Promise<void> {
     const connection = this.snapshot.connection.kind;
     if (this.disposed || this.connectRequest || (connection !== 'idle' && connection !== 'disconnected')) return;
 
@@ -416,6 +457,8 @@ export class Runtime {
 
   async disconnect(): Promise<void> {
     this.connectRequest = undefined;
+    this.reconnector.cancel();
+    this.forgetMap();
     this.log({ k: 'intent', kind: 'disconnect' });
     this.cancelBrain('disconnect');
     await this.controller.disconnect();
@@ -595,6 +638,7 @@ export class Runtime {
     if (this.disposed) return;
     this.disposed = true;
     this.connectRequest = undefined;
+    this.reconnector.cancel();
     this.lifetimeCleanup?.();
     this.removeTransportListener();
     this.listeners.clear();
@@ -940,6 +984,12 @@ export class Runtime {
         ...(this.snapshot.connection.kind === 'ready' ? this.liveMapState() : NO_MAP),
       });
     }, TELEMETRY_INTERVAL_MS);
+  }
+
+  /** Drops a map kept for reconnecting; the next connection starts a fresh one. */
+  private forgetMap(): void {
+    this.keptMapDeviceId = undefined;
+    this.liveMap.reset(this.seed);
   }
 
   private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice'> {

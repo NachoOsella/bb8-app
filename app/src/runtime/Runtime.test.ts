@@ -76,3 +76,53 @@ test('autonomy sends STOP at 500 ms without a fresh streaming sample', async () 
     await disposing;
   }
 });
+
+test('an unexpected drop reconnects on its own and keeps the map, but autonomy waits for "at home"', async () => {
+  const clock = new FakeClock();
+  const transport = new SimTransport(new Simulator({
+    name: 'empty', bounds: [[-2, -2], [2, -2], [2, 2], [-2, 2]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 1));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock });
+  const goRolls = () => transport.commands
+    .filter(command => command.did === DID_SPHERO && command.cid === CID_ROLL && command.data[3] === ROLL_MODE_GO).length;
+
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1400);
+    await connecting;
+    for (let i = 0; i < 10; i++) {
+      runtime.setJoystick(0, 1);
+      transport.step(150);
+      await clock.advance(150);
+    }
+    runtime.releaseJoystick();
+    await clock.advance(200);
+    const path = runtime.getSnapshot().mapPath.length;
+    expect(path).toBeGreaterThan(2);
+
+    transport.dropLink();
+    await clock.advance(999);
+    expect(runtime.getSnapshot().connection.kind).toBe('disconnected');
+    const rollsAtDrop = goRolls();
+    await clock.advance(1 + 1400);
+    const reconnected = runtime.getSnapshot();
+    expect(reconnected.connection.kind).toBe('ready');
+    expect(reconnected.mapPath.length).toBe(path);
+    expect(reconnected.lifted).toBe(true);
+
+    runtime.startExplore();
+    await clock.advance(100);
+    expect(runtime.getSnapshot().mode).toBe('manual');
+    expect(goRolls()).toBe(rollsAtDrop);
+
+    runtime.reanchorHome();
+    expect(runtime.getSnapshot().lifted).toBe(false);
+    runtime.startExplore();
+    expect(runtime.getSnapshot().mode).toBe('explore');
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});

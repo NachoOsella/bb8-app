@@ -218,3 +218,18 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Aim by marking on the dial where the blue light is, without turning BB-8:* faster, but less precise and unlike the Sphero apps. Reconsider if aiming is still awkward.
 - **Consequences:** Driving is predictable from the first touch, and relative to the driver after one aim. If the driver walks around BB-8, they must aim again. Gyro drift turns the frame over long sessions (Q20); aiming again fixes it. Needs a [phone test](manual-tests/hud-steering.md).
 - **Affected docs:** 06, 09, `docs/manual-tests/hud-steering.md`.
+
+## ADR-024 — Reconnect on its own after an unexpected drop, and keep the map
+
+- **Status:** Proposed (2026-12-10). Amends the "Unexpected disconnection" row of doc 05 §Lifecycle.
+- **Context:** Any disconnect reset the live map, and the user had to reconnect by hand. A BLE link that drops for a moment (range, interference, the firmware sleeping) threw away a whole mapping session.
+- **Decision:**
+  - After a drop the app did not ask for (`remote`, `timeout` or `error` from `ready`), the runtime retries the same robot after 1, 3 and 8 s, then stops and shows Connect as before. The user's Disconnect, a manual connect or scan, Bluetooth turning off, or the app going to the background cancel the retries.
+  - The map, path and collisions survive the drop. Reconnecting to the same robot shows them again, but startup resets BB-8's heading and locator, so the pose is unknown: the map is paused and autonomy is blocked (as after a lift) until the user taps **I'm at home** with BB-8 at home. Connecting to another robot, or disconnecting on purpose, starts a fresh map.
+  - A reconnect never resumes motion or autonomy.
+- **Rejected alternatives:**
+  - *Keep the pose across the drop:* the locator is reset at startup and BB-8 may have rolled on after the link dropped.
+  - *Retry forever:* a robot that went to sleep keeps the app busy and the battery drained; three tries cover brief drops.
+  - *Reconnect when the app returns to the foreground:* doc 05 keeps that manual, to avoid surprise connections.
+- **Consequences:** A brief drop costs the user one tap on **I'm at home**, not the map. If BB-8 is not put back at home before that tap, the kept map and the new odometry disagree; **Reset map** recovers. Needs a [phone test](manual-tests/reconnect.md).
+- **Affected docs:** 05, `docs/manual-tests/reconnect.md`.

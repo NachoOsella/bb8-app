@@ -217,6 +217,20 @@ export class LiveMap {
     this.seq++;
   }
 
+  /**
+   * Keeps the map across a reconnect (ADR-024). Startup resets the robot's heading and locator, so
+   * odometry starts over and the map waits, paused, for a re-anchor at home. The next delta carries
+   * every chunk, for a UI that dropped its copy.
+   */
+  resumeAfterReconnect(): void {
+    this.paused = true;
+    this.initialYawDeg = undefined;
+    this.lastYawDeg = 0;
+    this.lastBaselineOdometry = undefined;
+    this.setCommandedSpeed(0);
+    this.pendingFullRefresh = true;
+  }
+
   flushDelta(): LiveMapDelta | null {
     const cache: MapExportCache = { sourceParticleId: this.lastSentSourceId, revisions: this.lastSentRevisions };
     const snapshot = this.exportMapSnapshot(cache, this.pendingFullRefresh);

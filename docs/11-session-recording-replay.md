@@ -37,7 +37,7 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `collision` | `ax`, `ay`, `az`, `axis`, `magX`, `magY`, `speed`, `robotTs` | controller |
 | `cmd` | `kind`, `speed`, `heading`, `source` (`joystick`/`brain`/`animation`) | runtime |
 | `intent` | `kind`, … (`goTo`, `explore`, `stop`) | UI |
-| `brain` | `pose`, `spread`, `mode`, `events` (subsampled to 2 Hz) | runtime |
+| `brain` | `pose`, `spread`, `mode`, `events` (2 Hz for samples; immediate on collision or re-anchor. Baseline spread is 0.) | runtime |
 | `power` | `state`, `voltage` | controller |
 | `diag` | `what`, `detail` | any layer |
 | `mark` | `label` (user's manual marks, e.g. "hit the chair") | UI |

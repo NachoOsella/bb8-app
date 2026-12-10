@@ -59,6 +59,10 @@ Phase 0:
 - [ ] **Actual battery runtime** while rolling slowly in circles (minutes). → ______ *(Initial BLE probe on `BB-533B` on 2026-12-09 reported versions `01 1E 01 04 45 48 00 06`, `state = 4 (Critical)`, voltage `3.70 V`, 95 charge cycles — charge fully before measuring runtime.)*
 - [x] GATT properties of each characteristic (doc 04 §2.2) — verified on `BB-533B` (2026-12-09); notably TX power (`…2bb2…`) supports `write` (with response) only.
 
+Phase 4 (phone GPU):
+
+- [x] Test phone: **POCO X8 Pro** (Android, supports Vulkan → selected `react-native-skia` 3.14.0 Vulkan backend per doc 09).
+
 Phase 2:
 
 - [ ] Sphere diameter and total height.

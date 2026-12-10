@@ -15,9 +15,11 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 | **Diagnostics** | Live sensor readings, last bump, average reply time, error count, recent packets (hex) with Hold | 1–2 |
 | **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection | ongoing |
 
-Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**, Sessions or Diagnostics, reached from links in the header of both screens. A sheet survives connecting and losing the connection, and Close or Android's Back closes it. With no robot it fills the screen, so recordings can be shared with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading the sensors. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. Reconsider a library when the Map arrives.
+Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**: Sessions or Diagnostics, reached from links in the header of both screens, or Map, reached from the key row on Drive. A sheet survives connecting and losing the connection, and Close or Android's Back closes it. With no robot it fills the screen, so recordings can be shared with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading the sensors. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. The Map sheet exists only while connected: it closes when the connection ends, and keeps the screen awake while open.
 
-While patrolling or recording, the light-color panel gives its place to the live panel (bumps and position; elapsed time, event count, and the Bump, Corner, and Slip marks) and the screen stays awake. Aim, Patrol, and Record are push keys above the discs; a running one is latched dark and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
+While patrolling or recording, the light-color panel gives its place to the live panel (bumps and position; elapsed time, event count, and the Bump, Corner, and Slip marks) and the screen stays awake. Aim, Patrol, Record, and Map are push keys above the discs; a running one is latched dark and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
+
+**Several fingers at once.** React Native on Android sends every finger to the view the *first* finger touched (`JSTouchDispatcher`), so a `Pressable` or `onTouchStart` never hears a second finger while the first holds the joystick. Anything that must work while driving therefore has its own gesture-handler gesture: the joystick and aim dial (`fingerTracker`), STOP and the marks (`Contact`, on touch), and the map's buttons (`useTap`). Set `cancelsJSResponder: false` on all of them. TalkBack sends no touches, so each also needs an accessibility action or an `onPress`.
 
 ## UI snapshot
 
@@ -58,6 +60,14 @@ Runtime publishes a snapshot every **250–500 ms**. The UI does not re-render e
 
 **Why copies with revisions** (correction after external review): the first version exposed `readChunk()` on the live grid and a `dirtyChunks` list. That (a) shared mutable state with the UI, incompatible with moving the brain to another thread (ADR-013); (b) lost changes if the UI skipped a snapshot; and (c) mixed chunks from two particles when the best particle changed. With monotonically increasing revisions per chunk, runtime remembers the last revision sent and always sends what is missing; with `fullRefresh`, the UI discards its cache.
 
+### Phase 4 runtime contract
+
+While connected, the baseline maps during manual driving and Patrol. `RuntimeSnapshot` exposes `pose`, `mapDelta`, `mapPath`, `mapCollisions`, and `lastReanchorAtMs`. Map telemetry is published on the existing 250 ms throttle. `mapDelta` holds the latest changed chunks, tagged with a monotonic `seq`; a tick with no chunk changes keeps the same delta. Pose and overlays can update independently of the grid.
+
+On mount, call `runtime.getFullMapSnapshot()` to hydrate the cache. Rehydrate if an incremental sequence is skipped. Apply only revisions newer than the cached revision unless `fullRefresh` is set, in which case replace the cache. On disconnect the map is cleared and full snapshots are unavailable.
+
+`runtime.reanchorHome()` immediately resets pose to home and adds the origin to the path without changing occupancy or collision markers. `runtime.resetMap()` instead clears the grid, path history, and collision markers, and immediately publishes an empty full refresh. Both actions require a ready connection. Import map types and `CHUNK_SIZE` from `runtime/`, not `brain/`.
+
 ## Drawing the map with Skia
 
 Installed only in **Phase 4** (ADR-017). Package depends on the phone:
@@ -69,12 +79,19 @@ Check this at the start of Phase 4 and record it in doc 03.
 
 ### Strategy: one image per chunk
 
-- Convert each 16 × 16 cell chunk to a **16 × 16 pixel RGBA image** (`Skia.Image.MakeImage(info, data, bytesPerRow)`).
+- Convert each 16 × 16 cell chunk to a **16 × 16 pixel RGBA image** (`Skia.Image.MakeRaster(info, data, bytesPerRow)`).
 - Color by log-odds: unknown = medium gray; free = light; occupied = dark (continuous scale by `sigmoid(L)`).
 - Cache images by `key` + `revision`, regenerating only chunks arriving in the snapshot (or all of them on `fullRefresh`).
 - Draw them scaled with **nearest-neighbor** filtering (crisp pixels) inside a `Group` with the camera transform (zoom and pan).
 
 This makes cost proportional to what changes, not map size.
+
+**As built** (`ui/components/MapCanvas.tsx`, `mapScene.tsx`, `ui/hooks/useMapCamera.ts`, `useMapChunks.ts`):
+
+- **One transform.** Chunks, path, bumps, home, and robot are all drawn in meters with x right and y down, inside one `Group` that moves and scales. World y points up, so `mapScene.tsx` is the only place that negates it: chunk pixel row `15 - ly`, chunk top edge `-(cy + 1) * side`, points `(x, -y)`, robot rotation `-theta`. Line widths and markers divide by the camera scale to keep their size on screen.
+- **Image lifetime.** Each chunk is a component inside the `<Canvas>`, keyed by chunk, that makes its `SkImage` and disposes of it in an effect cleanup. Skia's renderer runs that cleanup after recording the scene without the image, whether the chunk got a new revision, left on `fullRefresh`, or the map closed.
+- **The grid is drawn over the chunks**, which are opaque, at low opacity.
+- **Render cost.** Only `Scene` and the position readout render at 4 Hz. The camera and the robot's glide between readings (250 ms) run on the UI thread.
 
 ### Layers (bottom to top)
 
@@ -90,6 +107,8 @@ This makes cost proportional to what changes, not map size.
 10. *Home* marker.
 
 ### Interaction
+
+In Phase 4: pan and pinch; **I'm at home**; **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, and Bumps switches; and **Clear**, confirmed in place rather than in a dialog that would cover STOP. The header shows X and Y in meters and the heading in degrees clockwise from the way BB-8 faced at home. Tap-to-go and the rest come later:
 
 - Pinch to zoom, drag to pan (with `react-native-gesture-handler` + Reanimated).
 - "Follow robot" button (center camera on pose).
@@ -124,7 +143,7 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 
 ## Visual direction: Ceramic
 
-The app looks and behaves like a piece of hardware made for this droid: a **light ceramic housing**, in the spirit of Braun and Teenage Engineering. The user chose this direction over two dark alternatives on 2026-12-09. Apply it to every new screen. It is built only from React Native Views, borders, and shadows (no Skia, SVG, gradients, or blur; ADR-017) and uses no Star Wars/Lucasfilm logos, fonts, or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
+The app looks and behaves like a piece of hardware made for this droid: a **light ceramic housing**, in the spirit of Braun and Teenage Engineering. The user chose this direction over two dark alternatives on 2026-12-09. Apply it to every new screen. It is built only from React Native Views, borders, and shadows (no SVG, gradients, or blur; Skia draws the map and nothing else, ADR-017) and uses no Star Wars/Lucasfilm logos, fonts, or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
 
 - **Color does a job.** The housing is warm off-white (`#E8E5DC`) and nearly everything printed on it is ink (`#1D1C19`). Orange (`#E4570B`) marks the robot and the action that reaches it: the selected station, Connect, the ring on the joystick. Red (`#C4161C`) is reserved for **STOP**, errors, and a critical battery. The robot's own light color may appear at full strength on its color control. No neon, glow, or dark cockpit; the one lit thing drawn is the blue dot on the aim dial, because BB-8's back light really is on then.
 - **Physical controls.** Discs, a slide switch, a color rail, a recessed joystick well. Shadows only where a part is really raised or sunk. Panels meet at a seam (a shadow line over a lit edge), not in cards.

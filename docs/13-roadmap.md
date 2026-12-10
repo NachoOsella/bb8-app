@@ -85,11 +85,11 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 4 — Live map on the phone (SIM + PHONE)
 
-- [ ] Check if the phone supports Vulkan → choose `react-native-skia` 3.x or `@shopify/react-native-skia` 2.x (doc 09).
-- [ ] `MapCanvas` (doc 09): images by chunk with revisions, layers, zoom, follow robot.
-- [ ] "I'm at home" button (re-anchor).
+- [x] Check if the phone supports Vulkan → POCO X8 Pro supports Vulkan; installed `react-native-skia` 3.14.0 + `react-native-gesture-handler` 3.3.0 + `react-native-reanimated` 4.7.1 + `react-native-worklets` 0.13.0 (doc 09, doc 03).
+- [x] `MapCanvas` (doc 09): images by chunk with revisions, layers, zoom, follow robot. *(Implemented; pending Android native rebuild & phone test.)*
+- [x] "I'm at home" button (re-anchor). *(Implemented; pending phone test.)*
 
-**Acceptance:** the baseline map is drawn live while driving or patrolling, without blocking the joystick.
+**Acceptance:** the baseline map is drawn live while driving or patrolling, without blocking the joystick ([manual test](manual-tests/phase-4-map.md)).
 
 ## Phase 5 — Particle SLAM (SIM)
 

@@ -13,9 +13,9 @@ Design is in [`docs/09-map-ui.md`](../../../docs/09-map-ui.md), and the viewer i
 ## In the app (Phase 4)
 
 1. **Package depends on the phone:** Vulkan → `react-native-skia` 3.x; no Vulkan → `@shopify/react-native-skia` 2.x. Verify and record this in doc 03 before installing.
-2. The UI reads only `UiSnapshot`. Chunks arrive as **copies with `revision`**; on `fullRefresh`, discard the entire cache (the source particle changed).
-3. One 16 × 16 px RGBA image per chunk, cached by `key` + `revision`; nearest-neighbor filtering inside a `Group` with the camera transform.
-4. No React component per cell. Redraw at snapshot frequency; camera gestures use Reanimated.
+2. The UI reads only `RuntimeSnapshot`. Chunks arrive as **copies with `revision`**; on `fullRefresh`, discard the entire cache (the source particle changed).
+3. One 16 × 16 px RGBA image per chunk, cached by `key` + `revision` and disposed of when replaced (doc 09, "As built"); nearest-neighbor filtering inside a `Group` with the camera transform.
+4. No React component per cell. Redraw at snapshot frequency; camera gestures use Reanimated. Buttons that must work while a finger drives use `useTap` or `Contact`, not `Pressable` (doc 09, "Several fingers at once").
 5. Tap → screen-to-world using the inverse camera transform → `intent goTo`. "I'm at home" button → `intent reanchor`.
 6. Animate pose between snapshots (~300 ms); warn if the jump is > 10 cm.
 

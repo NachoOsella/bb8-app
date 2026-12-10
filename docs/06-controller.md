@@ -135,7 +135,9 @@ After the inactivity timeout, the controller asks the firmware to stop the robot
 
 1. Temporary options: set bit 0, stop on disconnect.
 2. Read the persistent options. Only when bit 4 (motion timeout enabled) is clear, write them back with bit 4 set. The other bits are kept.
-3. Set the motion timeout to 1500 ms, three times the `roll` keepalive.
+3. Set the motion timeout to 1500 ms, three times the `roll` keepalive. This is sent even if step 2 failed, since it does nothing while bit 4 is clear.
+
+Bit 4 stays set on the robot after this app is gone, so another controller that sends a single `roll` will see BB-8 stop after the timeout. Doc 04 §4.2 says how to undo it.
 
 None of this is confirmed on BB-8 yet: run `docs/manual-tests/motion-safety.md`.
 

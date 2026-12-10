@@ -14,7 +14,7 @@
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | 1 | Connect and open Diagnostics. | No `motion-safety` diagnostic. The TX log shows Sphero commands `37`, `36`, then `34` with data `05 DC`; `35` appears only on the first connect after a reset. | [ ] |
-| 2 | Hold the joystick forward on Slow, then remove the app from Android's recent apps while the robot rolls. | BB-8 stops by itself within about 1.5 s. Note the distance it rolls after the app dies. | [ ] |
+| 2 | Hold the joystick forward on Slow, then remove the app from Android's recent apps while the robot rolls. | BB-8 stops by itself within about 1.5 s. Note the distance it rolls after the app dies. Android usually drops the BLE link too, so this step cannot tell stop on disconnect from the motion timeout. | [ ] |
 | 3 | Reconnect. Drive forward, then turn off Bluetooth from Android's quick settings while the robot rolls. | BB-8 stops within about 1.5 s (stop on disconnect, or the motion timeout). | [ ] |
 | 4 | Reconnect and drive normally for 30 s, holding a steady push for 10 s. | The robot never stops by itself while the joystick is held (the 500 ms keepalive keeps it moving). | [ ] |
 | 5 | Turn BB-8 off and on, connect again, and repeat step 1. | `35` is not sent again if the persistent option survived the restart. | [ ] |

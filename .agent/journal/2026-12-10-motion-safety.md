@@ -13,6 +13,7 @@ A code review found two ways BB-8 could keep rolling with no one in control: the
 ## Verification
 
 - Typecheck, lint, tests (packet bytes for the four commands; one controller test for the startup commands and the stalled write).
+- Independent review by a subagent that did not see the implementation: no blockers. Its fixes (bit 4 UNVERIFIED, the 2000 ms default, how to undo bit 4) are in.
 
 ## Not verified
 

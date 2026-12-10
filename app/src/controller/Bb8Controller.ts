@@ -212,13 +212,14 @@ export class Bb8Controller {
     if (!this.isCurrent(session)) return;
     const options = await step('getPersistentOptions',
       queue.enqueue(buildGetPersistentOptions).then(packet => this.parse(packet, parseOptionFlags)));
-    if (!options.ok || !this.isCurrent(session)) return;
-    if ((options.value & PERSISTENT_OPTION_MOTION_TIMEOUT) === 0) {
+    if (!this.isCurrent(session)) return;
+    if (options.ok && (options.value & PERSISTENT_OPTION_MOTION_TIMEOUT) === 0) {
       // Writes the robot's config block, so only when the bit is clear: once per robot, not per connection.
       const flags = (options.value | PERSISTENT_OPTION_MOTION_TIMEOUT) >>> 0;
-      const enabled = await step('enableMotionTimeout', queue.enqueue(seq => buildSetPersistentOptions(seq, flags)));
-      if (!enabled.ok || !this.isCurrent(session)) return;
+      await step('enableMotionTimeout', queue.enqueue(seq => buildSetPersistentOptions(seq, flags)));
+      if (!this.isCurrent(session)) return;
     }
+    // Sent even when the bit could not be read or set: harmless if motion timeouts are off.
     await step('setMotionTimeout', queue.enqueue(seq => buildSetMotionTimeout(seq, MOTION_TIMEOUT_MS)));
   }
 

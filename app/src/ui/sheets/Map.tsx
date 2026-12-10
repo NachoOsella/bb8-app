@@ -10,21 +10,26 @@ import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { useTap } from '../hooks/useTap';
 import { colors, space, touchTarget } from '../theme';
 
-const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps']] as const;
+const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['particles', 'Cloud']] as const;
 
-/** Where BB-8 is. Heading is clockwise from the way it faced at home, as on the aim dial. */
+/** How sure the map is of where BB-8 is, then where that is, in meters. Heading is clockwise from the way it faced at home, as on the aim dial. */
 export function MapSubtitle() {
+  const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
+  const confidence = useRuntimeSnapshot(({ mapConfidence }) => measure(mapConfidence && mapConfidence * 100));
   const x = useRuntimeSnapshot(({ pose }) => measure(pose?.x, 2));
   const y = useRuntimeSnapshot(({ pose }) => measure(pose?.y, 2));
   const heading = useRuntimeSnapshot(({ pose }) => measure(pose && norm360(Math.round(thetaRadToHeading(pose.theta)))));
   return (
     <Text
-      accessibilityLabel={`BB-8 is at X ${x}, Y ${y} meters, heading ${heading} degrees`}
+      accessibilityLabel={`${lost ? 'Position lost, last estimate' : `Position ${confidence} percent sure,`} X ${
+        x}, Y ${y} meters, heading ${heading} degrees`}
       maxFontSizeMultiplier={1.3}
       numberOfLines={1}
       style={styles.pose}
     >
-      X {x} m{'   '}Y {y} m{'   '}{heading}°
+      {/* First, so that running out of room never hides it. */}
+      <Text style={lost ? styles.lost : styles.sure}>{lost ? 'Lost' : `${confidence}%`}</Text>
+      {'   '}X {x}{'   '}Y {y}{'   '}{heading}°
     </Text>
   );
 }
@@ -33,7 +38,7 @@ export function MapBody() {
   const runtime = useRuntime();
   const map = useRef<MapHandle>(null);
   const [following, setFollowing] = useState(true);
-  const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true });
+  const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true, particles: true });
   const [clearing, setClearing] = useState(false);
   const stopFollowing = useCallback(() => setFollowing(false), []);
 
@@ -53,8 +58,9 @@ export function MapBody() {
               onPress={() => setLayers(current => ({ ...current, [layer]: !current[layer] }))}
             />
           ))}
-          <View pointerEvents="none" style={styles.gap} />
-          <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setClearing(true)} />
+          <View style={styles.apart}>
+            <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setClearing(true)} />
+          </View>
         </View>
       </View>
       {clearing ? (
@@ -116,12 +122,14 @@ function Chip({ label, accessibilityLabel, on, onPress }: ChipProps) {
 
 const styles = StyleSheet.create({
   pose: { color: colors.muted, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
+  sure: { color: colors.ink, fontWeight: '500' },
+  lost: { color: colors.red, fontWeight: '500' },
   body: { flex: 1 },
   map: { flex: 1 },
-  chips: { position: 'absolute', top: 0, left: 8, right: 8, flexDirection: 'row' },
-  gap: { flex: 1 },
-  chip: { minHeight: touchTarget, minWidth: touchTarget, paddingHorizontal: 4, justifyContent: 'center' },
-  chipFace: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 15, alignItems: 'center', backgroundColor: colors.plate },
+  chips: { position: 'absolute', top: 0, left: 8, right: 8, flexDirection: 'row', flexWrap: 'wrap' },
+  apart: { marginLeft: 'auto' },
+  chip: { minHeight: touchTarget, minWidth: touchTarget, paddingHorizontal: 2, justifyContent: 'center' },
+  chipFace: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 15, alignItems: 'center', backgroundColor: colors.plate },
   chipOff: { backgroundColor: colors.recess },
   chipText: { color: colors.ink, fontSize: 14, lineHeight: 20, fontWeight: '500' },
   chipTextOff: { textDecorationLine: 'line-through' },

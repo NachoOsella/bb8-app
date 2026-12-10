@@ -19,6 +19,9 @@ import { colors } from '../theme';
 
 const ROBOT_RADIUS_M = 0.035;
 const ROBOT_MIN_DP = 7;
+const HALO_FROM_M = 0.01; // spread at which the halo starts to show; it is fully there at HALO_SHOWN_M
+const HALO_SHOWN_M = 0.015;
+const HALO_MAX_M = 0.5;
 const GRID_HALF_M = 25;
 const JUMP_M = 0.5; // further than BB-8 rolls between two points, so the line breaks
 
@@ -131,14 +134,72 @@ export function Home({ meter }: { meter: Scale }) {
   );
 }
 
-/** The robot's pose as drawn: it glides between readings. */
-export type DrawnPose = { x: SharedValue<number>; y: SharedValue<number>; theta: SharedValue<number> };
+type Dot = { x: number; y: number };
+
+/**
+ * SLAM's guesses of where BB-8 is, as [x, y, weight, …]. Three tones: a guess much more likely
+ * than the average is darker and larger, a much less likely one fainter and smaller.
+ */
+export const Particles = memo(function Particles({ particles, meter }: { particles: Float32Array; meter: Scale }) {
+  const thin = useDerivedValue(() => 2.5 / meter.value);
+  const wide = useDerivedValue(() => 3.5 / meter.value);
+  const [unlikely, typical, likely] = useMemo(() => {
+    let total = 0;
+    for (let i = 2; i < particles.length; i += 3) total += particles[i] ?? 0;
+    const average = total / (particles.length / 3);
+    const tones: [Dot[], Dot[], Dot[]] = [[], [], []];
+    for (let i = 0; i + 2 < particles.length; i += 3) {
+      const weight = particles[i + 2] ?? 0;
+      const tone = weight < average * 0.5 ? 0 : weight <= average * 1.5 ? 1 : 2;
+      tones[tone].push({ x: particles[i] ?? 0, y: -(particles[i + 1] ?? 0) });
+    }
+    return tones;
+  }, [particles]);
+  return (
+    <>
+      {unlikely.length > 0 && (
+        <Points points={unlikely} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.faint} />
+      )}
+      {typical.length > 0 && (
+        <Points points={typical} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.muted} />
+      )}
+      {likely.length > 0 && (
+        <Points points={likely} style="stroke" strokeCap="round" strokeWidth={wide} color={colors.ink} />
+      )}
+    </>
+  );
+});
+
+/** The robot's pose as drawn, and how far off it may be in meters. They glide between readings. */
+export type DrawnPose = Record<'x' | 'y' | 'theta' | 'spread', SharedValue<number>>;
+
+function robotRadius(meter: number): number {
+  'worklet';
+  return Math.max(ROBOT_RADIUS_M, ROBOT_MIN_DP / meter);
+}
+
+/** BB-8 is most likely inside: two spreads past the marker's edge, so it is never hidden under it. */
+export function Halo({ pose, meter, lost }: { pose: DrawnPose; meter: Scale; lost: boolean }) {
+  const transform = useDerivedValue(() => [{ translateX: pose.x.value }, { translateY: -pose.y.value }]);
+  const radius = useDerivedValue(() => robotRadius(meter.value) + 2 * Math.min(HALO_MAX_M, pose.spread.value));
+  const opacity = useDerivedValue(() => (
+    Math.min(1, Math.max(0, (pose.spread.value - HALO_FROM_M) / (HALO_SHOWN_M - HALO_FROM_M)))
+  ));
+  const line = useDerivedValue(() => 1 / meter.value);
+  const color = lost ? colors.red : colors.orange;
+  return (
+    <Group transform={transform} opacity={opacity}>
+      <Circle cx={0} cy={0} r={radius} color={color} opacity={0.14} />
+      <Circle cx={0} cy={0} r={radius} style="stroke" strokeWidth={line} color={color} opacity={0.8} />
+    </Group>
+  );
+}
 
 /** At its real size, but never too small to find. Scene y points down, so angles turn the other way. */
 export function Robot({ pose, meter }: { pose: DrawnPose; meter: Scale }) {
   const transform = useDerivedValue(() => [
     { translateX: pose.x.value }, { translateY: -pose.y.value }, { rotate: -pose.theta.value },
-    { scale: Math.max(ROBOT_RADIUS_M, ROBOT_MIN_DP / meter.value) },
+    { scale: robotRadius(meter.value) },
   ]);
   return (
     <Group transform={transform}>

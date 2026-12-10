@@ -147,7 +147,7 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 
 ## The joystick dial
 
-BB-8 seen from above, in the middle of the dial: drag it the way it should go. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
+BB-8 seen from above, in the middle of the dial: put a finger anywhere on the dial and drag the way it should go. Where the finger lands is the center; landing moves nothing. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
 
 - **The front is always marked:** the cream arc, arrow, and FRONT, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
 - **Steer from BB-8** (default): the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release the whole dial turns back to front-up, like a ship's compass. The small white square marks the way it faced on connecting.

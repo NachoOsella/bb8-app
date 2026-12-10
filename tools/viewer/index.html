@@ -1,0 +1,1295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BB-8 map viewer</title>
+<link rel="icon" href="data:,">
+<style>
+/* Ceramic: docs/09-map-ui.md, tokens from app/src/ui/theme.ts. --truth is this page's own color. */
+:root {
+  color-scheme: light;
+  --shell: #E8E5DC; --plate: #F8F6F1; --recess: #CFCBBF; --seam: #C6C2B5;
+  --ink: #1D1C19; --muted: #635F55; --ink-pressed: #3D3A33; --bone: #F1EEE6;
+  --orange: #E4570B; --orange-pressed: #C94A06; --red: #C4161C; --green: #2C5A33; --danger: #A8121A;
+  --truth: #1F5C94;
+  --raised: 0 1px 3px rgba(0, 0, 0, 0.28);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; height: 100vh; overflow: hidden;
+  display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr) 328px;
+  grid-template-areas: "top top" "bed rail" "deck deck";
+  background: var(--shell); color: var(--ink);
+  font: 400 14px/20px system-ui, Roboto, "Noto Sans", sans-serif; font-variant-numeric: tabular-nums;
+}
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+h1, h2, p, ul, ol, table { margin: 0; padding: 0; font-weight: 500; }
+h1 { font-size: 20px; line-height: 28px; letter-spacing: -0.2px; white-space: nowrap; }
+h2 { font-size: 14px; line-height: 20px; }
+p { font-weight: 400; }
+ul, ol { list-style: none; font-weight: 400; }
+code { font: 13px/20px ui-monospace, "DejaVu Sans Mono", monospace; }
+
+.key {
+  min-height: 36px; padding: 0 16px; border-radius: 18px; font-weight: 500; white-space: nowrap;
+  background: var(--plate); box-shadow: var(--raised);
+}
+.key:hover { background: #FFFFFF; }
+.key:active { background: var(--recess); box-shadow: none; }
+.key[aria-pressed="true"] { background: var(--ink); color: var(--bone); box-shadow: none; }
+.key:disabled { background: none; box-shadow: none; color: var(--muted); cursor: default; }
+.quiet { min-height: 36px; padding: 0 4px; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+.quiet:hover { color: var(--ink); }
+
+/* Top strip */
+#top {
+  grid-area: top; display: flex; align-items: center; gap: 16px; min-height: 60px; padding: 10px 24px;
+  border-bottom: 1px solid var(--seam); box-shadow: 0 1px 0 var(--plate); z-index: 1;
+}
+#files { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; padding-left: 8px; }
+#files li { display: flex; align-items: center; min-width: 0; }
+#files .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#files button { width: 28px; height: 28px; border-radius: 14px; color: var(--muted); font-size: 17px; line-height: 1; }
+#files button:hover { background: var(--recess); color: var(--ink); }
+
+/* Plotting bed */
+#bed { grid-area: bed; position: relative; overflow: hidden; background: var(--plate); }
+#plot { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+#plot.dragging { cursor: grabbing; }
+#bed::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.2); }
+#zoom { position: absolute; top: 16px; right: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#zoom .wide { grid-column: span 2; }
+#zoom .sign { font-size: 18px; }
+#notes { position: absolute; z-index: 1; top: 16px; left: 16px; max-width: min(560px, calc(100% - 180px)); display: grid; gap: 8px; justify-items: start; }
+#notes li { display: flex; gap: 12px; padding: 8px 14px; background: var(--plate); border: 1px solid var(--seam); border-radius: 14px; }
+#notes li.error { border-color: var(--danger); }
+#notes button { align-self: start; text-decoration: underline; font-weight: 500; }
+#empty { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; background: var(--shell); }
+#empty > div { max-width: 460px; display: grid; gap: 20px; justify-items: start; }
+#empty strong { font-size: 32px; line-height: 38px; font-weight: 500; letter-spacing: -0.6px; }
+#empty dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; }
+#empty dt { font-weight: 500; }
+#empty dd { margin: 0; color: var(--muted); }
+#open-first { min-height: 48px; padding: 0 24px; border-radius: 24px; font-size: 16px; background: var(--orange); box-shadow: none; }
+#open-first:hover { background: var(--orange); }
+#open-first:active { background: var(--orange-pressed); }
+body.dropping::after {
+  content: "Drop to open"; position: fixed; inset: 10px; z-index: 5; display: grid; place-content: center;
+  font-size: 32px; font-weight: 500; letter-spacing: -0.6px;
+  background: var(--shell); opacity: 0.96; border: 3px solid var(--orange); border-radius: 20px;
+}
+
+/* Rail */
+#rail { grid-area: rail; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--seam) transparent; border-left: 1px solid var(--seam); }
+#rail section { flex: none; padding: 12px 24px; border-bottom: 1px solid var(--seam); box-shadow: 0 1px 0 var(--plate); }
+#rail section:last-child { border: 0; box-shadow: none; }
+#rail h2 { margin-bottom: 4px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 2px 0; text-align: right; font-weight: 400; white-space: nowrap; }
+th { color: var(--muted); }
+th:first-child { text-align: left; }
+.pairs { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+.pairs div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; min-width: 0; }
+.pairs .wide { grid-column: 1 / -1; }
+.pairs dt { color: var(--muted); white-space: nowrap; }
+.pairs dd { margin: 0; text-align: right; white-space: nowrap; }
+.pairs .wide dd { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+#robot table { table-layout: fixed; }
+#robot th:first-child { width: 26%; }
+#hint { color: var(--muted); }
+#layers ul { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+#layers label { display: flex; align-items: center; gap: 8px; min-height: 27px; cursor: pointer; }
+#layers svg { flex: none; width: 22px; height: 14px; }
+#layers kbd { margin-left: auto; font: inherit; font-size: 12px; color: var(--muted); }
+#layers input { position: absolute; opacity: 0; pointer-events: none; }
+#layers input:not(:checked) ~ * { opacity: 0.38; }
+#layers input:not(:checked) ~ span { opacity: 1; color: var(--muted); text-decoration: line-through; }
+#layers input:disabled ~ * { opacity: 0.3; }
+#layers input:disabled ~ span { opacity: 1; color: var(--muted); text-decoration: none; }
+#layers label:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; border-radius: 4px; }
+#layers label:has(:disabled) { cursor: default; }
+#rail #events { flex: 1 0 170px; min-height: 0; display: flex; flex-direction: column; padding-bottom: 0; }
+#log { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--seam) transparent; margin: 0 -24px; padding-bottom: 8px; }
+#log button { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 3px 24px; text-align: left; }
+#log button:hover { background: var(--plate); }
+#log time { width: 48px; text-align: right; color: var(--muted); }
+#log i { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 4px; }
+#log .new i { background: var(--red); }
+#log .known i { background: var(--green); }
+#log .mark i { background: var(--ink); border-radius: 0; }
+#log .mode { color: var(--muted); }
+#log .now { background: var(--plate); box-shadow: inset 4px 0 0 var(--orange); }
+#log li.later { opacity: 0.55; }
+
+/* Transport deck */
+#deck {
+  grid-area: deck; display: flex; align-items: center; gap: 24px; padding: 12px 24px;
+  border-top: 1px solid var(--seam); box-shadow: inset 0 1px 0 var(--plate);
+}
+#transport { display: flex; align-items: center; gap: 10px; }
+#transport .key { width: 40px; min-height: 40px; padding: 0; border-radius: 20px; display: grid; place-items: center; }
+#transport svg { display: block; fill: var(--ink); }
+#transport #play { width: 60px; height: 60px; border-radius: 30px; background: var(--orange); box-shadow: none; }
+#transport #play:active { background: var(--orange-pressed); }
+#transport button:disabled { background: var(--recess) !important; }
+#transport button:disabled svg { fill: var(--muted); }
+#clock { min-width: 104px; }
+#clock b { display: block; font-size: 26px; line-height: 32px; font-weight: 500; letter-spacing: -0.4px; }
+#clock span { color: var(--muted); }
+#timeline { flex: 1; min-width: 0; height: 64px; position: relative; cursor: pointer; touch-action: none; border-radius: 4px; }
+#timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#speed { border: 0; margin: 0; padding: 4px; display: flex; border-radius: 22px; background: var(--recess); box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.15); }
+#speed legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#speed input { position: absolute; opacity: 0; pointer-events: none; }
+#speed span { display: grid; place-items: center; min-width: 44px; height: 36px; border-radius: 18px; cursor: pointer; }
+#speed input:checked + span { background: var(--plate); box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28); font-weight: 500; }
+#speed input:focus-visible + span { outline: 2px solid var(--ink); }
+
+@media (max-width: 1100px) {
+  #deck { flex-wrap: wrap; gap: 8px 24px; }
+  #timeline { order: 1; flex: 1 0 100%; }
+  #speed { margin-left: auto; }
+}
+@media (max-width: 760px) {
+  body { height: auto; min-height: 100vh; overflow: auto; grid-template: auto 60vh auto auto / minmax(0, 1fr); grid-template-areas: "top" "bed" "deck" "rail"; }
+  #top { flex-wrap: wrap; }
+  #files { order: 1; flex-basis: 100%; padding: 0; }
+  #rail { border: 0; border-top: 1px solid var(--seam); }
+}
+</style>
+</head>
+<body>
+<header id="top">
+  <h1>BB-8 map viewer</h1>
+  <ul id="files" aria-label="Open files"></ul>
+  <button class="quiet" id="reload" hidden title="Read the open files again, after a new replay">Reload</button>
+  <button class="quiet" id="clear" hidden>Close all</button>
+  <button class="key" id="open">Open files…</button>
+  <input id="picker" type="file" accept=".ndjson,.json" multiple hidden>
+</header>
+
+<main id="bed">
+  <canvas id="plot" aria-label="Map, seen from above. X points right and Y points up."></canvas>
+  <div id="zoom">
+    <button class="key sign" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <button class="key sign" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button class="key wide" id="fit" title="Show everything (0)">Fit</button>
+    <button class="key wide" id="follow" aria-pressed="false" title="Keep the robot centered (F)">Follow</button>
+  </div>
+  <ul id="notes" aria-live="polite"></ul>
+  <div id="empty">
+    <div>
+      <strong>Drop a replay here</strong>
+      <dl>
+        <dt>frames.ndjson</dt><dd>the map and the robot’s path, from <code>bun run replay</code></dd>
+        <dt>truth.json</dt><dd>the real room, from the simulator</dd>
+        <dt>metrics.json</dt><dd>the replay’s scores</dd>
+        <dt>a recording</dt><dd>an <code>.ndjson</code> session from the phone, path only</dd>
+      </dl>
+      <button class="key" id="open-first">Open files…</button>
+    </div>
+  </div>
+</main>
+
+<aside id="rail">
+  <section id="robot">
+    <table>
+      <thead><tr><th>Robot</th><th>x, m</th><th>y, m</th><th>heading</th></tr></thead>
+      <tbody id="poses"></tbody>
+    </table>
+    <dl class="pairs">
+      <div class="wide"><dt>Mode</dt><dd id="mode">–</dd></div>
+      <div class="wide"><dt>Collisions</dt><dd id="collisions">–</dd></div>
+    </dl>
+  </section>
+  <section id="layers"><h2>Layers</h2><ul></ul></section>
+  <section>
+    <h2>Cell</h2>
+    <p id="hint">Click the map to read a cell.</p>
+    <dl class="pairs" id="cell" hidden></dl>
+  </section>
+  <section id="scores" hidden><h2>Scores</h2><div id="score-sets"></div></section>
+  <section id="events"><h2>Events</h2><ol id="log"></ol></section>
+  <section id="about" hidden><h2>Recording</h2><dl class="pairs"></dl></section>
+</aside>
+
+<footer id="deck">
+  <div id="transport">
+    <button class="key" id="prev" aria-label="Previous frame" title="Previous frame (←)"><svg width="14" height="14"><path d="M1 1h2v12H1zM13 1v12L4 7z"/></svg></button>
+    <button class="key" id="play" aria-label="Play" title="Play or pause (Space)"><svg width="20" height="20"><path id="play-icon" d=""/></svg></button>
+    <button class="key" id="next" aria-label="Next frame" title="Next frame (→)"><svg width="14" height="14"><path d="M11 1h2v12h-2zM1 1v12l9-6z"/></svg></button>
+  </div>
+  <div id="clock"><b id="now">–</b><span id="length"></span></div>
+  <div id="timeline" role="slider" tabindex="0" aria-label="Time" aria-valuemin="0"><canvas></canvas></div>
+  <fieldset id="speed"><legend>Playback speed</legend></fieldset>
+</footer>
+
+<script>
+'use strict';
+// Draws what replay and the simulator wrote; computes no map, pose, or score (doc 11 §4).
+// World frame: meters, x right, y up, home at the origin. Canvas y points down, so only Y() and
+// the tile painter flip it.
+
+const $ = id => document.getElementById(id);
+const css = getComputedStyle(document.documentElement);
+const color = Object.fromEntries(
+  ['shell', 'plate', 'recess', 'seam', 'ink', 'muted', 'bone', 'orange', 'red', 'green', 'truth']
+    .map(name => [name, css.getPropertyValue('--' + name).trim()]));
+const ROBOT_RADIUS = 0.035; // m, doc 03
+const FONT = getComputedStyle(document.body).fontFamily;
+
+// ---------- Reading files ----------
+
+const files = {}; // kind -> { name, data, read() }
+const KINDS = ['frames', 'session', 'truth', 'metrics'];
+
+/** Parses an NDJSON file. Skips broken lines: an app that died mid-write leaves one at the end. */
+function parseLines(text) {
+  const rows = [];
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try { rows.push(JSON.parse(line)); } catch { skipped++; }
+  }
+  return { rows, skipped };
+}
+
+function parseFile(text) {
+  let first;
+  const end = text.indexOf('\n');
+  try { first = JSON.parse(end < 0 ? text : text.slice(0, end)); } catch { /* pretty-printed JSON */ }
+
+  if (first?.k === 'meta' || first?.k === 'header') {
+    if (first.version !== 1) throw new Error(`version ${first.version} is newer than this viewer`);
+    const { rows, skipped } = parseLines(text);
+    if (first.k === 'header') return { kind: 'session', data: rows, skipped };
+    const frames = rows.filter(row => row?.k === 'frame');
+    if (!frames.length) throw new Error('it has no frames');
+    return { kind: 'frames', data: { meta: first, frames }, skipped };
+  }
+  let json = first;
+  if (!json) { try { json = JSON.parse(text); } catch { /* reported below */ } }
+  if (json?.version === 1 && json.grid && json.trajectory) return { kind: 'truth', data: json, skipped: 0 };
+  if (json?.baseline) return { kind: 'metrics', data: json, skipped: 0 };
+  throw new Error('it is not a replay, recording, truth, or metrics file');
+}
+
+/** Each source is { name, read() }, where read() resolves to a File. Reloading keeps time and view. */
+async function openAll(sources, reloading = false) {
+  clearNotes();
+  let opened = false;
+  for (const source of sources) {
+    try {
+      const { kind, data, skipped } = parseFile(await (await source.read()).text());
+      files[kind] = { ...source, data };
+      opened = true;
+      if (skipped) note(`${source.name}: skipped ${plural(skipped, 'unreadable line')}.`);
+    } catch (cause) {
+      const stale = cause instanceof DOMException;
+      note(stale ? `${source.name} changed on disk and the browser blocked reading it again. Open it again.`
+        : `Could not open ${source.name}: ${cause.message}.`, { error: true });
+    }
+  }
+  if (opened) rebuild(reloading);
+}
+
+const fromFile = file => ({ name: file.name, read: async () => file });
+
+async function pick() {
+  // File handles let Reload see a file that changed on disk; a plain File may not.
+  if (window.showOpenFilePicker) {
+    try {
+      const handles = await showOpenFilePicker({ multiple: true });
+      return openAll(handles.map(handle => ({ name: handle.name, read: () => handle.getFile() })));
+    } catch (cause) {
+      if (cause.name === 'AbortError') return;
+    }
+  }
+  $('picker').click();
+}
+
+async function dropped(transfer) {
+  // Collect synchronously: the transfer empties after this event.
+  const items = [...transfer.items].filter(item => item.kind === 'file')
+    .map(item => ({ file: item.getAsFile(), handle: item.getAsFileSystemHandle?.().catch(() => null) }));
+  const sources = [];
+  for (const { file, handle: pending } of items) {
+    const handle = await pending;
+    if (handle?.kind === 'file') sources.push({ name: handle.name, read: () => handle.getFile() });
+    else if (file) sources.push(fromFile(file));
+  }
+  return openAll(sources);
+}
+
+function note(text, { error = false, command } = {}) {
+  const row = document.createElement('li');
+  row.className = error ? 'error' : '';
+  const close = document.createElement('button');
+  close.textContent = 'Dismiss';
+  close.onclick = () => row.remove();
+  const message = textElement('span', text);
+  if (command) message.append(' ', textElement('code', command));
+  row.append(message, close);
+  $('notes').append(row);
+}
+const clearNotes = () => $('notes').replaceChildren();
+
+// ---------- The run being viewed ----------
+
+// One shape for both sources: { mapped, res, size, palette, frames, times, hits, marks, log, checkpoints }.
+// A frame is { t, pose, rawPose, mode, refresh, chunks, particles, jump }.
+let run = null;
+let now = 0; // ms of replay time
+let index = 0; // last frame at or before now
+let playing = false;
+let speed = 1;
+
+/** Fallback for a meta line without a palette. Must match app/src/shared/mapPalette.ts. */
+function defaultPalette() {
+  const free = [244, 241, 234], unknown = [194, 189, 177], occupied = [29, 28, 25];
+  const sigmoid = v => 1 / (1 + Math.exp(-v));
+  const fullSpan = sigmoid(2.0) - 0.5;
+  const rgba = Array.from({ length: 255 }, (_, n) => {
+    const l = (n - 127) / 16;
+    if (Math.abs(l) <= 0.15) return [...unknown, 255];
+    const blend = Math.min(1, (sigmoid(Math.abs(l)) - 0.5) / fullSpan);
+    const target = l > 0 ? occupied : free;
+    return [...unknown.map((c, i) => Math.round(c + (target[i] - c) * blend)), 255];
+  });
+  return { minQ: -127, rgba };
+}
+
+const EVENT_NAMES = { NewObstacle: ['New obstacle', 'new'], KnownObstacleHit: ['Known obstacle', 'known'], Reanchored: ['Re-anchored at home', 'mark'] };
+
+function runFromFrames({ meta, frames }) {
+  const built = emptyRun({
+    mapped: true, res: meta.res ?? 0.05, size: meta.chunkSize ?? 16, palette: meta.palette ?? defaultPalette(),
+  });
+  let mode;
+  for (const row of frames) {
+    const at = built.frames.length;
+    const events = row.events ?? [];
+    const spot = row.pose ?? row.rawPose;
+    built.frames.push({
+      t: row.t, pose: row.pose, rawPose: row.rawPose, mode: row.mode, refresh: row.fullRefresh, particles: row.particles,
+      jump: events.some(event => event.kind === 'Reanchored'),
+      chunks: (row.chunks ?? []).map(({ cx, cy, rev, q }) => ({ cx, cy, rev, q: Int8Array.from(q) })),
+    });
+    for (const { x, y, known } of row.collisions ?? []) built.hits.push({ at, x, y, known });
+    for (const { kind, t } of events) {
+      const [text, tone] = EVENT_NAMES[kind] ?? [kind.replace(/(?<=[a-z])[A-Z]/g, letter => ' ' + letter.toLowerCase()), 'mark'];
+      built.log.push({ at, t, text, tone });
+    }
+    for (const { t, label } of row.marks ?? []) {
+      built.marks.push({ at, x: spot.x, y: spot.y, label });
+      built.log.push({ at, t, text: label, tone: 'mark' });
+    }
+    if (row.mode !== mode) built.log.push({ at, t: row.t, text: modeName(row.mode), tone: 'mode' });
+    mode = row.mode;
+  }
+  return finishRun(built);
+}
+
+/** A recording without a replay: where the locator said the robot was, and nothing about walls. */
+function runFromSession(rows) {
+  const built = emptyRun({ mapped: false, res: 0.05, size: 16, palette: defaultPalette() });
+  const { frames, hits, marks, log } = built;
+  let mode = 'manual', pose = null, origin, yaw0;
+  frames.push({ t: 0, pose, rawPose: null, mode, chunks: [] });
+  for (const row of rows) {
+    const at = frames.length - 1;
+    const spot = frames[at].rawPose ?? { x: 0, y: 0 };
+    switch (row.k) {
+      case 'sample': {
+        if (typeof row.x !== 'number' || typeof row.y !== 'number') break;
+        origin ??= row;
+        yaw0 ??= row.yaw;
+        // Units and signs as tools/replay/run.ts: cm from the first sample, yaw clockwise (YAW_SIGN).
+        const theta = typeof row.yaw === 'number' ? Math.PI / 2 - (row.yaw - yaw0) * Math.PI / 180
+          : frames[at].rawPose?.theta ?? Math.PI / 2;
+        frames.push({ t: row.t, pose, rawPose: { x: (row.x - origin.x) / 100, y: (row.y - origin.y) / 100, theta }, mode, chunks: [] });
+        break;
+      }
+      case 'brain': pose = row.pose ?? pose; mode = row.mode ?? mode; break;
+      case 'behavior':
+        frames[at].mode = mode = row.name;
+        log.push({ at, t: row.t, text: modeName(mode), tone: 'mode' });
+        break;
+      case 'collision':
+        hits.push({ at, x: spot.x, y: spot.y, known: null });
+        log.push({ at, t: row.t, text: `Collision at speed ${row.speed}`, tone: 'new' });
+        break;
+      case 'mark':
+        marks.push({ at, x: spot.x, y: spot.y, label: row.label });
+        log.push({ at, t: row.t, text: row.label, tone: 'mark' });
+        break;
+      case 'reanchor': log.push({ at, t: row.t, text: 'Re-anchored at home', tone: 'mark' }); break;
+    }
+  }
+  if (frames.length > 1) frames[0].rawPose = frames[1].rawPose;
+  const end = rows.at(-1).t;
+  if (end > frames.at(-1).t) frames.push({ ...frames.at(-1), t: end, mode });
+  return finishRun(built);
+}
+
+const emptyRun = base => ({ ...base, frames: [], times: [], hits: [], marks: [], log: [], checkpoints: [] });
+
+const CHECKPOINT = 100; // frames
+
+function finishRun(built) {
+  built.times = built.frames.map(frame => frame.t);
+  const chunks = new Map();
+  built.frames.forEach((frame, n) => {
+    applyChunks(chunks, frame);
+    // Chunks are never modified, so a checkpoint only copies references.
+    if (n % CHECKPOINT === 0) built.checkpoints.push(new Map(chunks));
+  });
+  return built;
+}
+
+function applyChunks(chunks, frame) {
+  if (frame.refresh) chunks.clear();
+  for (const chunk of frame.chunks) {
+    const key = chunk.cx + ',' + chunk.cy;
+    const current = chunks.get(key);
+    if (!current || chunk.rev >= current.rev) chunks.set(key, chunk);
+  }
+}
+
+let shown = { run: null, at: -1, chunks: new Map() };
+
+/**
+ * The map at the current frame. Every path to a frame replays the same changes in the same order:
+ * forward from where we are, or forward from the checkpoint before it when going back or far ahead.
+ */
+function currentChunks() {
+  const checkpoint = Math.floor(index / CHECKPOINT);
+  if (shown.run !== run || shown.at > index || shown.at < checkpoint * CHECKPOINT) {
+    shown = { run, at: checkpoint * CHECKPOINT, chunks: new Map(run.checkpoints[checkpoint]) };
+  }
+  while (shown.at < index) applyChunks(shown.chunks, run.frames[++shown.at]);
+  return shown.chunks;
+}
+
+function rebuild(reloading) {
+  const { frames, session } = files;
+  const before = now;
+  run = frames ? runFromFrames(frames.data) : session ? runFromSession(session.data) : null;
+  tiles.clear();
+  if (!reloading) {
+    setPlaying(false);
+    selected = null;
+  }
+  if (!frames && session) {
+    note(`This recording shows the locator path only. To see the map, run`, { command: `bun run replay -- ${session.name} --out out` });
+  }
+  const world = files.truth?.data.world, room = frames?.data.meta.roomId;
+  if (world && room && world !== room) note(`truth.json is for ${world}, but the replay is for ${room}.`, { error: true });
+
+  seek(reloading ? before : 0);
+  if (!reloading) { view.auto = true; setFollow(false); }
+  if (view.auto) fit();
+  showFiles();
+  showLayers();
+  showLog();
+  showScores();
+  showAbout();
+  showState();
+}
+
+// ---------- Time ----------
+
+const start = () => run?.times[0] ?? 0;
+const end = () => run?.times.at(-1) ?? 0;
+
+function frameAt(t) {
+  let low = 0, high = run.times.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (run.times[middle] <= t) low = middle; else high = middle - 1;
+  }
+  return low;
+}
+
+function seek(t) {
+  now = Math.min(end(), Math.max(start(), t));
+  index = run ? frameAt(now) : 0;
+  showState();
+}
+
+function step(count) {
+  if (!run) return;
+  setPlaying(false);
+  seek(run.times[Math.min(run.times.length - 1, Math.max(0, index + count))]);
+}
+
+let lastTick;
+function setPlaying(on) {
+  on = on && !!run;
+  if (on && now >= end()) seek(start());
+  if (on && !playing) { lastTick = undefined; requestAnimationFrame(tick); }
+  playing = on;
+  $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+  $('play-icon').setAttribute('d', on ? 'M4 2h4v16H4zM12 2h4v16h-4z' : 'M5 2v16l13-8z');
+}
+
+function tick(time) {
+  if (!playing) return;
+  const elapsed = Math.min(100, time - (lastTick ?? time)); // a hidden tab must not jump ahead
+  lastTick = time;
+  seek(now + elapsed * speed);
+  if (now >= end()) setPlaying(false); else requestAnimationFrame(tick);
+}
+
+// ---------- View ----------
+
+const plot = $('plot');
+const pen = plot.getContext('2d');
+const view = { x: 0, y: 0, scale: 200, auto: true, follow: false }; // center in m, CSS px per m
+let dpr = 1;
+
+const X = x => plot.width / 2 + (x - view.x) * view.scale * dpr;
+const Y = y => plot.height / 2 - (y - view.y) * view.scale * dpr;
+/** World point under a mouse event. */
+const under = event => ({
+  x: view.x + (event.offsetX - plot.clientWidth / 2) / view.scale,
+  y: view.y - (event.offsetY - plot.clientHeight / 2) / view.scale,
+});
+
+function fit() {
+  view.auto = true;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const add = p => {
+    if (!p) return;
+    x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+  };
+  add({ x: 0, y: 0 });
+  run?.frames.forEach(frame => { add(frame.pose); add(frame.rawPose); });
+  run?.hits.forEach(add);
+  files.truth?.data.bounds.forEach(([x, y]) => add({ x, y }));
+  files.truth?.data.trajectory.forEach(add);
+  const margin = 0.2;
+  const inset = 48; // px, for the ruler labels
+  view.x = (x0 + x1) / 2;
+  view.y = (y0 + y1) / 2;
+  view.scale = clampScale(Math.min(
+    (plot.clientWidth - 2 * inset) / (x1 - x0 + 2 * margin), (plot.clientHeight - 2 * inset) / (y1 - y0 + 2 * margin), 800));
+  draw();
+}
+
+const clampScale = scale => Math.min(4000, Math.max(10, scale));
+
+/** Zooms, keeping the world point at this offset from the center (CSS px) where it is. */
+function zoom(factor, dx = 0, dy = 0) {
+  const scale = clampScale(view.scale * factor);
+  if (!view.follow) {
+    view.x += dx / view.scale - dx / scale;
+    view.y -= dy / view.scale - dy / scale;
+  }
+  view.scale = scale;
+  view.auto = false;
+  draw();
+}
+
+function setFollow(on) {
+  view.follow = on;
+  if (on) view.auto = false;
+  $('follow').setAttribute('aria-pressed', on);
+  draw();
+}
+
+// ---------- Drawing ----------
+
+const LAYERS = [
+  { id: 'grid', name: 'Grid', icon: '<path d="M0 4.5h22M0 10.5h22M5.5 0v14M16.5 0v14" stroke="#8F8A7C"/>' },
+  { id: 'map', name: 'Map', icon: '<path d="M0 0h22v14H0z" fill="#C2BDB1"/><path d="M0 4h14v10H0z" fill="#F4F1EA"/><path d="M0 0h16v4H0z" fill="#1D1C19"/>', has: () => run?.mapped },
+  { id: 'truth', name: 'Truth', icon: `<path d="M1 1h20v12H1z" fill="${color.truth}" fill-opacity=".22" stroke="${color.truth}" stroke-width="1.5"/>`, has: () => files.truth },
+  { id: 'path', name: 'Estimate', icon: `<path d="M1 11 8 4l6 5 7-6" fill="none" stroke="${color.orange}" stroke-width="2"/>`, has: () => run?.frames.some(frame => frame.pose) },
+  { id: 'raw', name: 'Locator', icon: `<path d="M1 11 8 4l6 5 7-6" fill="none" stroke="${color.ink}" stroke-opacity=".4" stroke-width="5"/>`, has: () => run },
+  { id: 'hits', name: 'Collisions', icon: `<circle cx="6" cy="7" r="4.5" fill="${color.red}"/><circle cx="17" cy="7" r="4.5" fill="${color.green}"/>`, has: () => run?.hits.length },
+  { id: 'particles', name: 'Particles', icon: '<path d="M4 3h2v2H4zM10 7h2v2h-2zM15 3h2v2h-2zM6 10h2v2H6zM13 11h2v2h-2zM9 2h2v2H9z" fill="#1D1C19"/>', has: () => run?.frames.some(frame => frame.particles?.length) },
+  { id: 'marks', name: 'Marks', icon: `<path d="M7 13.5V1h9l-2.5 3L16 7H8.5" fill="${color.ink}" stroke="${color.ink}" stroke-width="1.5"/>`, has: () => run?.marks.length },
+  { id: 'robot', name: 'Robot', icon: `<circle cx="11" cy="7" r="5" fill="${color.plate}" stroke="${color.orange}" stroke-width="3"/>`, has: () => run },
+];
+const on = Object.fromEntries(LAYERS.map(layer => [layer.id, true]));
+
+let pending = false;
+function draw() {
+  if (pending) return;
+  pending = true;
+  requestAnimationFrame(() => { pending = false; paint(); });
+}
+
+function paint() {
+  const { width, height } = plot;
+  const mapped = run?.mapped && on.map;
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.globalAlpha = 1;
+  pen.imageSmoothingEnabled = false;
+  // Space no chunk covers is unknown, the same color a chunk uses for it.
+  pen.fillStyle = mapped ? rgb(run.palette.rgba[-run.palette.minQ]) : color.plate;
+  pen.fillRect(0, 0, width, height);
+
+  const frame = run?.frames[index];
+  const robot = frame && (frame.pose ?? frame.rawPose);
+  if (view.follow && robot) { view.x = robot.x; view.y = robot.y; }
+
+  if (mapped) drawMap();
+  if (on.truth && files.truth) drawTruthRoom(files.truth.data);
+  if (on.grid) drawGrid();
+  if (run) {
+    if (on.raw) drawPath(upTo(index, 'rawPose'), color.ink, 4, 0.3);
+    if (on.truth && files.truth) drawTruthPath(files.truth.data);
+    if (on.path) drawPath(upTo(index, 'pose'), color.orange, 2, 1);
+    if (on.particles && frame.particles) drawParticles(frame.particles);
+    drawHome();
+    if (on.hits) drawHits();
+    if (on.robot && robot) drawRobot(robot);
+    if (on.marks) drawMarks();
+  }
+  if (selected) drawSelection();
+  if (on.grid) drawScale();
+}
+
+const rgb = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
+
+const tiles = new Map(); // chunk key -> { chunk, canvas }, repainted when the chunk changes
+
+function tile(key, chunk) {
+  const cached = tiles.get(key);
+  if (cached?.chunk === chunk) return cached.canvas;
+  const { size, palette } = run;
+  const canvas = cached?.canvas ?? Object.assign(document.createElement('canvas'), { width: size, height: size });
+  const image = new ImageData(size, size);
+  for (let n = 0; n < chunk.q.length; n++) {
+    const lx = n % size;
+    const ly = Math.floor(n / size);
+    // Row ly counts up in +y and image rows count down, as tools/replay/png.ts.
+    image.data.set(palette.rgba[chunk.q[n] - palette.minQ] ?? palette.rgba[-palette.minQ], ((size - 1 - ly) * size + lx) * 4);
+  }
+  canvas.getContext('2d').putImageData(image, 0, 0);
+  tiles.set(key, { chunk, canvas });
+  return canvas;
+}
+
+function drawMap() {
+  const side = run.size * run.res;
+  for (const [key, chunk] of currentChunks()) {
+    // Whole device pixels, so neighboring chunks meet without a gap.
+    const left = Math.round(X(chunk.cx * side)), right = Math.round(X((chunk.cx + 1) * side));
+    const top = Math.round(Y((chunk.cy + 1) * side)), bottom = Math.round(Y(chunk.cy * side));
+    if (right < 0 || bottom < 0 || left > plot.width || top > plot.height) continue;
+    pen.drawImage(tile(key, chunk), left, top, right - left, bottom - top);
+  }
+}
+
+function drawTruthRoom({ grid, bounds, obstacles }) {
+  const { res, minI, minJ, width, cells } = grid;
+  pen.fillStyle = color.truth;
+  pen.globalAlpha = 0.22;
+  for (let n = 0; n < cells.length; n++) {
+    if (cells[n] !== 1) continue;
+    const i = minI + n % width, j = minJ + Math.floor(n / width);
+    const left = Math.round(X(i * res)), top = Math.round(Y((j + 1) * res));
+    pen.fillRect(left, top, Math.round(X((i + 1) * res)) - left, Math.round(Y(j * res)) - top);
+  }
+  pen.globalAlpha = 1;
+  pen.strokeStyle = color.truth;
+  pen.lineWidth = 2 * dpr;
+  pen.lineJoin = 'miter';
+  pen.beginPath();
+  polygon(bounds);
+  for (const shape of obstacles) {
+    if (shape.type === 'circle') {
+      pen.moveTo(X(shape.x + shape.r), Y(shape.y));
+      pen.arc(X(shape.x), Y(shape.y), shape.r * view.scale * dpr, 0, 2 * Math.PI);
+    } else if (shape.type === 'rect') {
+      const { x, y, w, h } = shape;
+      polygon([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    } else polygon(shape.vertices);
+  }
+  pen.stroke();
+}
+
+function polygon(points) {
+  points.forEach(([x, y], n) => (n ? pen.lineTo(X(x), Y(y)) : pen.moveTo(X(x), Y(y))));
+  pen.closePath();
+}
+
+function drawTruthPath({ trajectory }) {
+  const past = trajectory.filter(point => point.t <= now);
+  drawPath(past, color.truth, 2, 1);
+  const last = past.at(-1);
+  if (!last) return;
+  pen.strokeStyle = color.truth;
+  pen.lineWidth = 2 * dpr;
+  pen.beginPath();
+  pen.arc(X(last.x), Y(last.y), robotSize(), 0, 2 * Math.PI);
+  pen.stroke();
+}
+
+function* upTo(last, key) {
+  for (let n = 0; n <= last; n++) {
+    const { [key]: pose, jump } = run.frames[n];
+    if (pose) yield key === 'pose' && jump ? { x: pose.x, y: pose.y, jump } : pose;
+  }
+}
+
+function drawPath(points, stroke, width, alpha) {
+  pen.strokeStyle = stroke;
+  pen.globalAlpha = alpha;
+  pen.lineWidth = width * dpr;
+  pen.lineJoin = pen.lineCap = 'round';
+  pen.beginPath();
+  let drawing = false;
+  for (const { x, y, jump } of points) {
+    if (drawing && !jump) pen.lineTo(X(x), Y(y)); else pen.moveTo(X(x), Y(y));
+    drawing = true;
+  }
+  pen.stroke();
+  pen.globalAlpha = 1;
+  pen.lineCap = 'butt';
+}
+
+function drawGrid() {
+  const spacing = 0.5 * view.scale < 10 ? 5 : 0.5; // m; every second line is stronger
+  const x0 = Math.ceil((view.x - plot.clientWidth / 2 / view.scale) / spacing);
+  const x1 = Math.floor((view.x + plot.clientWidth / 2 / view.scale) / spacing);
+  const y0 = Math.ceil((view.y - plot.clientHeight / 2 / view.scale) / spacing);
+  const y1 = Math.floor((view.y + plot.clientHeight / 2 / view.scale) / spacing);
+  const line = (n, vertical) => {
+    pen.globalAlpha = n % 2 ? 0.1 : 0.24;
+    const at = Math.round(vertical ? X(n * spacing) : Y(n * spacing));
+    pen.fillRect(vertical ? at : 0, vertical ? 0 : at, vertical ? dpr : plot.width, vertical ? plot.height : dpr);
+  };
+  pen.fillStyle = color.ink;
+  for (let n = x0; n <= x1; n++) line(n, true);
+  for (let n = y0; n <= y1; n++) line(n, false);
+
+  pen.globalAlpha = 0.8;
+  pen.font = `${12 * dpr}px ${FONT}`;
+  pen.textAlign = 'left';
+  pen.textBaseline = 'bottom';
+  for (let n = x0; n <= x1; n++) if (n % 2 === 0) pen.fillText(number(n * spacing, 0), X(n * spacing) + 4 * dpr, plot.height - 4 * dpr);
+  for (let n = y0; n <= y1; n++) if (n % 2 === 0 && Y(n * spacing) < plot.height - 24 * dpr) pen.fillText(number(n * spacing, 0), 6 * dpr, Y(n * spacing) - 2 * dpr);
+  pen.globalAlpha = 1;
+}
+
+function drawScale() {
+  let length = 10 ** Math.floor(Math.log10(160 / view.scale)); // m, the longest 1, 2, or 5 under 160 px
+  for (const multiple of [5, 2]) if (length * multiple * view.scale <= 160) { length *= multiple; break; }
+  const text = length < 1 ? `${Math.round(length * 100)} cm` : `${length} m`;
+  const left = 28 * dpr, bottom = plot.height - 34 * dpr, width = length * view.scale * dpr, height = 6 * dpr;
+  pen.fillStyle = color.plate;
+  pen.fillRect(left - 10 * dpr, bottom - 32 * dpr, width + 20 * dpr, 42 * dpr);
+  pen.fillStyle = color.ink;
+  pen.fillRect(left, bottom - height, width, 2 * dpr);
+  for (const part of [0, 0.5, 1]) pen.fillRect(Math.round(left + part * (width - 2 * dpr)), bottom - height, 2 * dpr, height + 2 * dpr);
+  pen.font = `500 ${13 * dpr}px ${FONT}`;
+  pen.textAlign = 'center';
+  pen.textBaseline = 'bottom';
+  pen.fillText(text, left + width / 2, bottom - height - 3 * dpr);
+}
+
+const robotSize = () => Math.max(5 * dpr, ROBOT_RADIUS * view.scale * dpr);
+
+function drawHome() {
+  if (!on.robot) return;
+  const x = Math.round(X(0)), y = Math.round(Y(0)), arm = 14 * dpr;
+  pen.fillStyle = color.ink;
+  pen.fillRect(x - arm, y - dpr / 2, 2 * arm, dpr);
+  pen.fillRect(x - dpr / 2, y - arm, dpr, 2 * arm);
+  pen.font = `${12 * dpr}px ${FONT}`;
+  pen.textAlign = 'left';
+  pen.textBaseline = 'top';
+  pen.fillText('Home', x + 8 * dpr, y + 5 * dpr);
+}
+
+function drawRobot({ x, y, theta }) {
+  const radius = robotSize();
+  const px = X(x), py = Y(y);
+  const dx = Math.cos(theta), dy = -Math.sin(theta);
+  const tip = radius + 16 * dpr, barb = 6 * dpr;
+  pen.strokeStyle = pen.fillStyle = color.ink;
+  pen.lineWidth = 2 * dpr;
+  pen.beginPath();
+  pen.moveTo(px, py);
+  pen.lineTo(px + dx * (tip - barb), py + dy * (tip - barb));
+  pen.stroke();
+  pen.beginPath();
+  pen.moveTo(px + dx * tip, py + dy * tip);
+  pen.lineTo(px + dx * (tip - barb * 1.4) - dy * barb * 0.8, py + dy * (tip - barb * 1.4) + dx * barb * 0.8);
+  pen.lineTo(px + dx * (tip - barb * 1.4) + dy * barb * 0.8, py + dy * (tip - barb * 1.4) - dx * barb * 0.8);
+  pen.fill();
+  // The ring sits inside the disc, so the drawn edge is the robot's real edge.
+  const ring = radius * 0.42;
+  disc(px, py, radius, color.ink);
+  disc(px, py, radius - dpr, color.plate);
+  pen.strokeStyle = color.orange;
+  pen.lineWidth = ring;
+  pen.beginPath();
+  pen.arc(px, py, radius - dpr - ring / 2, 0, 2 * Math.PI);
+  pen.stroke();
+}
+
+function disc(x, y, radius, fill) {
+  pen.fillStyle = fill;
+  pen.beginPath();
+  pen.arc(x, y, radius, 0, 2 * Math.PI);
+  pen.fill();
+}
+
+const PULSE_MS = 800;
+
+function drawHits() {
+  for (const { at, x, y, known } of run.hits) {
+    if (at > index) break;
+    const fill = known ? color.green : color.red;
+    disc(X(x), Y(y), 5.5 * dpr, color.plate);
+    disc(X(x), Y(y), 4 * dpr, fill);
+    // Grows with replay time, so a paused or scrubbed frame always looks the same.
+    const age = (run.times[index] - run.times[at]) / PULSE_MS;
+    if (age >= 1) continue;
+    pen.strokeStyle = fill;
+    pen.globalAlpha = 1 - age;
+    pen.lineWidth = 2.5 * dpr;
+    pen.beginPath();
+    pen.arc(X(x), Y(y), (10 + 16 * age) * dpr, 0, 2 * Math.PI);
+    pen.stroke();
+    pen.globalAlpha = 1;
+  }
+}
+
+function drawMarks() {
+  pen.font = `500 ${13 * dpr}px ${FONT}`;
+  pen.textAlign = 'left';
+  pen.textBaseline = 'middle';
+  for (const { at, x, y, label } of run.marks) {
+    if (at > index) break;
+    const px = Math.round(X(x)), py = Math.round(Y(y));
+    const width = pen.measureText(label).width + 12 * dpr;
+    pen.fillStyle = color.ink;
+    pen.fillRect(px - dpr, py - 34 * dpr, 2 * dpr, 34 * dpr);
+    pen.fillRect(px - dpr, py - 34 * dpr, width, 20 * dpr);
+    pen.fillStyle = color.bone;
+    pen.fillText(label, px + 5 * dpr, py - 24 * dpr);
+  }
+}
+
+function drawParticles(values) {
+  let heaviest = 0;
+  for (let n = 2; n < values.length; n += 3) heaviest = Math.max(heaviest, values[n]);
+  for (let n = 0; n + 2 < values.length; n += 3) {
+    const x = X(values[n]), y = Y(values[n + 1]);
+    pen.globalAlpha = 0.2 + 0.7 * (heaviest ? values[n + 2] / heaviest : 0);
+    for (const [side, fill] of [[5 * dpr, color.plate], [3 * dpr, color.ink]]) { // edged, to show on walls
+      pen.fillStyle = fill;
+      pen.fillRect(x - side / 2, y - side / 2, side, side);
+    }
+  }
+  pen.globalAlpha = 1;
+}
+
+// ---------- Cell readout ----------
+
+let selected = null; // the clicked point { x, y }, followed through time
+
+const resolution = () => run?.res ?? files.truth?.data.grid.res ?? 0.05;
+
+function cellAt({ x, y }) {
+  const res = resolution();
+  const i = Math.floor(x / res), j = Math.floor(y / res);
+  let q = null;
+  if (run?.mapped) {
+    const { size } = run;
+    const cx = Math.floor(i / size), cy = Math.floor(j / size);
+    q = currentChunks().get(cx + ',' + cy)?.q[i - cx * size + (j - cy * size) * size] ?? null;
+  }
+  let truth = null;
+  const grid = files.truth?.data.grid;
+  if (grid) {
+    const column = Math.floor(x / grid.res) - grid.minI, row = Math.floor(y / grid.res) - grid.minJ;
+    const inside = column >= 0 && column < grid.width && row >= 0 && row < grid.height;
+    truth = inside ? (grid.cells[row * grid.width + column] === 1 ? 'solid' : 'free') : 'outside the room';
+  }
+  return { i, j, q, truth };
+}
+
+function drawSelection() {
+  const res = resolution();
+  const { i, j } = cellAt(selected);
+  const left = Math.round(X(i * res)), top = Math.round(Y((j + 1) * res));
+  const width = Math.round(X((i + 1) * res)) - left, height = Math.round(Y(j * res)) - top;
+  pen.lineWidth = 2 * dpr;
+  pen.strokeStyle = color.plate;
+  pen.strokeRect(left - 3 * dpr, top - 3 * dpr, width + 6 * dpr, height + 6 * dpr);
+  pen.strokeStyle = color.ink;
+  pen.strokeRect(left - dpr, top - dpr, width + 2 * dpr, height + 2 * dpr);
+}
+
+function showCell() {
+  $('hint').hidden = !!selected;
+  $('cell').hidden = !selected;
+  if (!selected) return;
+  const { i, j, q, truth } = cellAt(selected);
+  const l = q === null ? null : q / 16;
+  fillPairs($('cell'), [
+    ['Point', `${number(selected.x, 3)}, ${number(selected.y, 3)} m`],
+    ['Cell', `${number(i, 0)}, ${number(j, 0)}`], ['q', q === null ? 'no data' : number(q, 0)],
+    ['L', number(l, 3)], ['p', l === null ? '–' : number(1 / (1 + Math.exp(-l)), 3)],
+    ...(truth ? [['Truth', truth]] : []),
+  ], ['Point', 'Truth']);
+}
+
+// ---------- Panels ----------
+
+/** A true minus sign, no "-0", and a dash for nothing. */
+function number(value, digits) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
+  const text = value.toFixed(digits);
+  return Number(text) === 0 ? text.replace('-', '') : text.replace('-', '−');
+}
+const modeName = mode => mode?.replace(':', ', ');
+const seconds = ms => `${number(ms / 1000, 1)} s`;
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+function textElement(tag, text, className = '') {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+/** Two pairs to a line, except the wide ones. */
+function fillPairs(list, pairs, wide = []) {
+  list.replaceChildren(...pairs.map(([name, value]) => {
+    const pair = document.createElement('div');
+    if (wide.includes(name)) pair.className = 'wide';
+    pair.append(textElement('dt', name), textElement('dd', value));
+    return pair;
+  }));
+}
+
+/** Everything that depends on the current time. */
+function showState() {
+  const frame = run?.frames[index];
+  const truth = files.truth?.data.trajectory;
+  const pose = p => p ? [number(p.x, 2), number(p.y, 2), `${number(Math.atan2(Math.sin(p.theta), Math.cos(p.theta)) * 180 / Math.PI, 0)}°`] : ['–', '–', '–'];
+  const rows = [['Locator', pose(frame?.rawPose)]];
+  if (frame?.pose || !run) rows.unshift(['Estimate', pose(frame?.pose)]);
+  if (truth) rows.push(['Truth', pose(run && truth.findLast(point => point.t <= now))]);
+  $('poses').replaceChildren(...rows.map(([name, values]) => {
+    const row = document.createElement('tr');
+    row.append(textElement('th', name), ...values.map(value => textElement('td', value)));
+    return row;
+  }));
+  $('mode').textContent = modeName(frame?.mode) ?? '–';
+
+  const hits = run?.hits.filter(hit => hit.at <= index) ?? [];
+  const known = hits.filter(hit => hit.known).length;
+  $('collisions').textContent = !run ? '–' : run.mapped ? `${hits.length - known} new, ${known} known` : String(hits.length);
+
+  $('now').textContent = run ? seconds(now) : '–';
+  $('length').textContent = run ? `of ${seconds(end())}` : '';
+  for (const id of ['prev', 'play', 'next']) $(id).disabled = !run;
+  const timeline = $('timeline');
+  timeline.setAttribute('aria-valuemin', start());
+  timeline.setAttribute('aria-valuemax', end());
+  timeline.setAttribute('aria-valuenow', Math.round(now));
+  timeline.setAttribute('aria-valuetext', seconds(now));
+  showCell();
+  markLog();
+  drawTimeline();
+  draw();
+}
+
+function showFiles() {
+  const open = KINDS.filter(kind => files[kind]);
+  $('files').replaceChildren(...open.map(kind => {
+    const { name } = files[kind];
+    const item = document.createElement('li');
+    const close = textElement('button', '×');
+    close.setAttribute('aria-label', `Close ${name}`);
+    close.title = `Close ${name}`;
+    close.onclick = () => { delete files[kind]; clearNotes(); rebuild(true); };
+    const label = textElement('span', name, 'name');
+    label.title = { frames: 'Replay frames', session: 'Recording', truth: 'Simulator truth', metrics: 'Replay scores' }[kind];
+    item.append(label, close);
+    return item;
+  }));
+  $('reload').hidden = $('clear').hidden = !open.length;
+  $('empty').hidden = !!run || !!files.truth;
+  $('zoom').hidden = !$('empty').hidden;
+  const name = files.frames?.data.meta.roomId ?? files.truth?.data.world ?? files.session?.name;
+  document.title = name ? `${name}, BB-8 map viewer` : 'BB-8 map viewer';
+}
+
+function showLayers() {
+  for (const { id, has } of LAYERS) $('layer-' + id).disabled = has ? !has() : false;
+}
+
+let logRows = [];
+function showLog() {
+  logRows = run ? run.log.toSorted((a, b) => a.t - b.t) : [];
+  $('log').replaceChildren(...logRows.map(({ at, t, text, tone }) => {
+    const item = document.createElement('li');
+    const button = textElement('button', '', tone);
+    button.append(textElement('time', seconds(t)), document.createElement('i'), text);
+    button.onclick = () => { setPlaying(false); seek(run.times[at]); };
+    item.append(button);
+    return item;
+  }));
+  if (!logRows.length) $('log').append(textElement('li', ''));
+  marked = undefined;
+}
+
+let marked;
+function markLog() {
+  const last = logRows.findLastIndex(row => row.at <= index);
+  if (marked === last) return;
+  marked = last;
+  const list = $('log');
+  [...list.children].forEach((item, n) => {
+    item.classList.toggle('later', n > last);
+    item.firstElementChild?.classList.toggle('now', n === last);
+  });
+  const item = list.children[last];
+  if (!item) return;
+  const gap = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  if (gap < 0 || gap + item.offsetHeight > list.clientHeight) list.scrollTop += gap - list.clientHeight / 2;
+}
+
+const SCORES = { ateRmseM: ['ATE RMSE', v => (v == null ? '–' : `${number(v, 3)} m`)], occupancyPrecision: ['Precision', v => number(v, 3)], occupancyRecall: ['Recall', v => number(v, 3)], matchedSamples: ['Samples', v => number(v, 0)] };
+
+/** One set per mapper, so SLAM will sit below the baseline. */
+function showScores() {
+  const mappers = Object.entries(files.metrics?.data ?? {}).filter(([, scores]) => scores && typeof scores === 'object');
+  $('scores').hidden = !mappers.length;
+  $('score-sets').replaceChildren(...mappers.flatMap(([mapper, scores]) => {
+    const list = document.createElement('dl');
+    list.className = 'pairs';
+    const keys = Object.keys(scores).filter(key => key in SCORES || typeof scores[key] === 'number');
+    fillPairs(list, keys.map(key => {
+      const [name, show] = SCORES[key] ?? [key, v => number(v, 3)];
+      return [name, show(scores[key])];
+    }));
+    return mappers.length > 1 ? [textElement('p', mapper), list] : [list];
+  }));
+}
+
+function showAbout() {
+  const header = files.session?.data[0];
+  const meta = files.frames?.data.meta;
+  const world = files.truth?.data;
+  const footer = files.session?.data.at(-1);
+  const rows = [
+    ['Label', header?.label],
+    ['Room', header?.room?.id ?? meta?.roomId ?? world?.world],
+    ['Robot', header?.device?.name],
+    ['Recorded', header?.startedAtMs && new Date(header.startedAtMs).toLocaleString()],
+    ['App', header?.app?.version],
+    ['Seed', header?.seed ?? meta?.seed ?? world?.seed],
+    ['Phone', header?.phone?.model],
+    ['Ended', header && (footer.k === 'footer' ? { user: 'by the user', disconnect: 'on disconnect', error: 'on an error' }[footer.reason] ?? footer.reason : 'cut short')],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== '');
+  $('about').hidden = !rows.length;
+  fillPairs($('about').querySelector('dl'), rows, ['Label', 'Recorded', 'Phone', 'Ended']);
+}
+
+// ---------- Timeline ----------
+
+const ruler = $('timeline').firstElementChild;
+const RULER_PAD = 14;
+
+function drawTimeline() {
+  const c = ruler.getContext('2d');
+  const width = ruler.clientWidth, height = ruler.clientHeight;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, width, height);
+  const line = 36;
+  const span = width - 2 * RULER_PAD;
+  c.fillStyle = run ? color.ink : color.seam;
+  c.fillRect(RULER_PAD, line, span, 1);
+  if (!run || end() === start()) return;
+  const at = t => RULER_PAD + (t - start()) / (end() - start()) * span;
+
+  const total = (end() - start()) / 1000;
+  const major = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1200].find(s => s / total * span >= 64) ?? 3600;
+  const minor = major / 5;
+  c.font = `12px ${FONT}`;
+  c.textBaseline = 'top';
+  for (let n = 0; n * minor <= total + 1e-9; n++) {
+    const x = Math.round(at(start() + n * minor * 1000));
+    const big = n % 5 === 0;
+    c.fillStyle = big ? color.ink : color.muted;
+    c.fillRect(x, line, 1, big ? 9 : 5);
+    if (!big) continue;
+    const s = n * minor;
+    c.textAlign = n === 0 ? 'left' : x > width - 34 ? 'right' : 'center';
+    c.fillStyle = color.muted;
+    c.fillText(major >= 60 ? `${s / 60} min` : `${s} s`, n === 0 ? x - 1 : Math.min(x, width - RULER_PAD), line + 12);
+  }
+  // Time already played.
+  c.fillStyle = color.ink;
+  c.fillRect(RULER_PAD, line - 1, at(now) - RULER_PAD, 3);
+
+  for (const hit of run.hits) {
+    c.fillStyle = hit.known ? color.green : color.red;
+    c.beginPath();
+    c.arc(at(run.times[hit.at]), line - 14, 4, 0, 2 * Math.PI);
+    c.fill();
+  }
+  c.fillStyle = color.ink;
+  for (const mark of run.marks) c.fillRect(at(run.times[mark.at]) - 3, line - 17, 6, 6);
+
+  const needle = Math.round(at(now));
+  c.fillStyle = color.orange;
+  c.fillRect(needle - 1, 6, 3, line + 1);
+  c.beginPath();
+  c.roundRect(needle - 6, 0, 13, 13, 6.5);
+  c.fill();
+}
+
+function scrub(event) {
+  if (!run) return;
+  const box = $('timeline').getBoundingClientRect();
+  const part = (event.clientX - box.left - RULER_PAD) / (box.width - 2 * RULER_PAD);
+  seek(start() + part * (end() - start()));
+}
+
+// ---------- Input ----------
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  for (const canvas of [plot, ruler]) {
+    canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(canvas.clientHeight * dpr);
+  }
+  if (view.auto) fit();
+  drawTimeline();
+  paint(); // resizing blanked the canvas, so do not wait for the next frame
+}
+
+let drag = null;
+plot.addEventListener('pointerdown', event => {
+  if (event.button !== 0) return;
+  plot.setPointerCapture(event.pointerId);
+  drag = { x: event.clientX, y: event.clientY, moved: false };
+});
+plot.addEventListener('pointermove', event => {
+  if (!drag) return;
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 4) return; // still a click
+  if (!drag.moved) { plot.classList.add('dragging'); view.auto = false; setFollow(false); }
+  drag = { x: event.clientX, y: event.clientY, moved: true };
+  view.x -= dx / view.scale;
+  view.y += dy / view.scale;
+  draw();
+});
+plot.addEventListener('pointerup', event => {
+  if (drag && !drag.moved && (run || files.truth)) {
+    selected = under(event);
+    showCell();
+    draw();
+  }
+  endDrag();
+});
+plot.addEventListener('pointercancel', endDrag);
+function endDrag() {
+  drag = null;
+  plot.classList.remove('dragging');
+}
+plot.addEventListener('wheel', event => {
+  event.preventDefault();
+  const pixels = event.deltaY * (event.deltaMode === 1 ? 30 : 1); // Firefox on Linux reports lines
+  zoom(Math.exp(-Math.max(-200, Math.min(200, pixels)) * 0.002), event.offsetX - plot.clientWidth / 2, event.offsetY - plot.clientHeight / 2);
+}, { passive: false });
+
+const timeline = $('timeline');
+timeline.addEventListener('pointerdown', event => {
+  timeline.setPointerCapture(event.pointerId);
+  setPlaying(false);
+  scrub(event);
+});
+timeline.addEventListener('pointermove', event => { if (timeline.hasPointerCapture(event.pointerId)) scrub(event); });
+
+$('open').onclick = $('open-first').onclick = pick;
+$('picker').onchange = event => {
+  openAll([...event.target.files].map(fromFile));
+  event.target.value = '';
+};
+$('reload').onclick = () => openAll(KINDS.flatMap(kind => files[kind] ?? []), true);
+$('clear').onclick = () => { KINDS.forEach(kind => delete files[kind]); clearNotes(); rebuild(false); };
+$('zoom-in').onclick = () => zoom(1.4);
+$('zoom-out').onclick = () => zoom(1 / 1.4);
+$('fit').onclick = () => { setFollow(false); fit(); };
+$('follow').onclick = () => setFollow(!view.follow);
+$('prev').onclick = () => step(-1);
+$('play').onclick = () => setPlaying(!playing);
+$('next').onclick = () => step(1);
+
+let dragDepth = 0;
+const carriesFiles = event => event.dataTransfer?.types.includes('Files');
+addEventListener('dragenter', event => { if (carriesFiles(event)) { dragDepth++; document.body.classList.add('dropping'); } });
+addEventListener('dragleave', event => { if (carriesFiles(event) && --dragDepth <= 0) endDrop(); });
+addEventListener('dragover', event => { if (carriesFiles(event)) event.preventDefault(); });
+addEventListener('drop', event => {
+  if (!carriesFiles(event)) return;
+  event.preventDefault();
+  endDrop();
+  dropped(event.dataTransfer);
+});
+function endDrop() {
+  dragDepth = 0;
+  document.body.classList.remove('dropping');
+}
+
+// A clicked button keeps focus, and Space would press it again instead of playing.
+addEventListener('click', event => { if (event.detail > 0 && event.target instanceof Element) event.target.closest('button, input')?.blur(); });
+
+addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const onControl = event.target instanceof Element && event.target.closest('button, input');
+  const radio = event.target instanceof Element && event.target.closest('input[type=radio]');
+  const keys = {
+    ' ': () => setPlaying(!playing),
+    ArrowLeft: () => step(event.shiftKey ? -10 : -1),
+    ArrowRight: () => step(event.shiftKey ? 10 : 1),
+    Home: () => seek(start()),
+    End: () => seek(end()),
+    '+': () => zoom(1.4), '=': () => zoom(1.4),
+    '-': () => zoom(1 / 1.4),
+    '0': () => $('fit').click(),
+    f: () => setFollow(!view.follow),
+  };
+  const layer = LAYERS[Number(event.key) - 1];
+  const action = keys[event.key] ?? (layer && (() => $('layer-' + layer.id).click()));
+  if (!action || (event.key === ' ' && onControl) || (event.key.startsWith('Arrow') && radio)) return;
+  event.preventDefault();
+  action();
+});
+
+// ---------- Start ----------
+
+$('layers').querySelector('ul').innerHTML = LAYERS.map(({ id, name, icon }, n) =>
+  `<li><label><input type="checkbox" id="layer-${id}" checked><svg viewBox="0 0 22 14" aria-hidden="true">${icon}</svg><span>${name}</span><kbd>${n + 1}</kbd></label></li>`).join('');
+for (const { id } of LAYERS) $('layer-' + id).onchange = event => { on[id] = event.target.checked; draw(); };
+
+$('speed').insertAdjacentHTML('beforeend', [0.5, 1, 2, 4, 8].map(value =>
+  `<label><input type="radio" name="speed" value="${value}" aria-label="${value} times"${value === 1 ? ' checked' : ''}><span>${value}×</span></label>`).join(''));
+$('speed').onchange = event => { speed = Number(event.target.value); };
+
+setPlaying(false);
+new ResizeObserver(resize).observe($('bed'));
+new ResizeObserver(resize).observe(timeline);
+resize();
+showFiles();
+showLayers();
+showState();
+</script>
+</body>
+</html>

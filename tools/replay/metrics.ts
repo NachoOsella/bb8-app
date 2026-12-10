@@ -6,8 +6,19 @@ import type { Trajectory } from './run';
 export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: TruthData) {
   let sumSquared = 0;
   let matches = 0;
+  let spreadSamples = 0;
+  let matchedSpreadSamples = 0;
+  let calibratedSamples = 0;
+  let sumSpreadPosM = 0;
+  let maxSpreadPosM: number | null = null;
   let index = 0;
-  for (const { t, x, y } of trajectory) {
+  for (const { t, x, y, spreadPosM } of trajectory) {
+    const spread = spreadPosM !== undefined && Number.isFinite(spreadPosM) ? spreadPosM : undefined;
+    if (spread !== undefined) {
+      spreadSamples++;
+      sumSpreadPosM += spread;
+      maxSpreadPosM = Math.max(maxSpreadPosM ?? spread, spread);
+    }
     while (truth.trajectory[index + 1] && truth.trajectory[index + 1]!.t <= t) index++;
     const a = truth.trajectory[index];
     const b = truth.trajectory[index + 1];
@@ -17,6 +28,10 @@ export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: 
     const ty = a.y + ((b?.y ?? a.y) - a.y) * fraction;
     sumSquared += (x - tx) ** 2 + (y - ty) ** 2;
     matches++;
+    if (spread !== undefined) {
+      matchedSpreadSamples++;
+      if (Math.hypot(x - tx, y - ty) < 2 * spread) calibratedSamples++;
+    }
   }
 
   const { grid } = truth;
@@ -59,5 +74,8 @@ export function computeMetrics(map: MapSnapshot, trajectory: Trajectory, truth: 
     ateRmseM: matches ? Math.sqrt(sumSquared / matches) : null, matchedSamples: matches,
     occupancyPrecision: estimatedOccupied ? truePositive / estimatedOccupied : null,
     occupancyRecall: classified.size ? covered.size / classified.size : null,
+    calibration: matchedSpreadSamples ? calibratedSamples / matchedSpreadSamples : null,
+    meanSpreadPosM: spreadSamples ? sumSpreadPosM / spreadSamples : null,
+    maxSpreadPosM,
   };
 }

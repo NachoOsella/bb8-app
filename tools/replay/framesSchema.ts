@@ -1,5 +1,6 @@
 import type { BaselineEvent } from '../../app/src/brain/map/BaselineMapper';
 import type { Pose } from '../../app/src/brain/map/params';
+import type { SlamEvent } from '../../app/src/brain/slam';
 
 export type FrameChunk = { cx: number; cy: number; rev: number; q: number[] };
 export type FrameCollision = { x: number; y: number; known: boolean; t: number };
@@ -26,9 +27,12 @@ export type Frame = {
   fullRefresh: boolean;
   chunks: FrameChunk[];
   collisions: FrameCollision[];
-  events: BaselineEvent[];
+  events: (BaselineEvent | SlamEvent)[];
   marks: FrameMark[];
+  /** Interleaved x, y, weight triples. */
   particles?: number[];
+  spread?: { posM: number; angRad: number };
+  confidence?: number;
 };
 
 export type FramesLine = FramesMeta | Frame;

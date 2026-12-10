@@ -1,0 +1,52 @@
+import type { ChunkedGrid } from '../map/ChunkedGrid';
+import type { Pose } from '../map/params';
+import type { CostMap, Waypoint } from '../planning';
+
+export type AutonomyMode = 'idle' | 'explore' | 'wallFollow' | 'goTo' | 'returnHome' | 'relocalize';
+export type BehaviorName = 'Manual' | 'Patrol' | 'Explore' | 'WallFollow' | 'GoTo' | 'ReturnHome' | 'Relocalize';
+export type WallFollowSide = 'left' | 'right';
+
+export type BehaviorCommand =
+  | { kind: 'roll'; speed: number; headingDeg: number }
+  | { kind: 'rotate'; headingDeg: number }
+  | { kind: 'stop' }
+  | { kind: 'none' };
+
+export type BrainEvent =
+  | { kind: 'SoftCollision'; t: number }
+  | { kind: 'Lifted'; t: number }
+  | { kind: 'FrontierBlacklisted'; x: number; y: number; t: number }
+  | { kind: 'BehaviorChanged'; from: BehaviorName; to: BehaviorName; reason: string; t: number }
+  | { kind: 'ReanchorRequested'; source: 'returnHome'; t: number };
+
+export type BehaviorContext = {
+  pose: Readonly<Pose>;
+  confidence: number;
+  lost: boolean;
+  grid: ChunkedGrid;
+  costMap: CostMap;
+  nowMs: number;
+  collision: boolean;
+  impactDirRad: number;
+  measuredSpeedMps: number;
+  commandedSpeedMps: number;
+  accel?: { ax: number; ay: number; az: number };
+  batteryState: number | null;
+  maxSpeed: number;
+  newObstacle?: boolean;
+  duringAnimation?: boolean;
+};
+
+export type BehaviorResult = {
+  command: BehaviorCommand;
+  status: 'running' | 'succeeded' | 'failed';
+  events?: readonly BrainEvent[];
+  plannedRoute?: readonly Waypoint[];
+  frontiers?: readonly Waypoint[];
+  wallFollowSide?: WallFollowSide;
+};
+
+export interface Behavior {
+  readonly name: BehaviorName;
+  step(ctx: BehaviorContext): BehaviorResult;
+}

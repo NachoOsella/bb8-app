@@ -1,0 +1,214 @@
+import {
+  ACCEL_SCALE, BYTE_MASK, DEFAULT_COLLISION, DEFAULT_STREAMING, fieldsForMasks,
+  type CollisionConfig, type CollisionData, type SensorSample, type StreamingConfig,
+} from '../protocol';
+import { headingToThetaRad, norm360, wrapRad, YAW_SIGN } from '../shared/angles';
+import { createRng, type Rng } from '../shared/rng';
+import { RoomGeometry, roomInMapFrame } from './geometry';
+import { encodeCollision, encodeSample, signed16 } from './packets';
+import { DEFAULT_SIM_NOISE, type Room, type SimNoiseParams, type SimPose, type TruthData, type TruthGrid } from './types';
+
+const RADIUS_M = 0.035; // doc 07 §5.1
+const STEP_MS = 10;
+const METERS_PER_SPEED_UNIT = 0.0045;
+const MAX_ACCEL = 1.1; // m/s²
+const TURN_RATE = 420 * Math.PI / 180; // rad/s
+const MAX_STREAM_HZ = 400; // doc 04 §6.1
+const BOUNCE_MS = 65;
+const BOUNCE_SPEED = 0.06; // m/s
+const COLLISION_DEAD_UNIT_MS = 10; // doc 04 §8.2
+const HOME: Readonly<SimPose> = { x: 0, y: 0, theta: Math.PI / 2 };
+
+export type SimEvent = { t: number; rx?: Uint8Array } & (
+  | { kind: 'sample'; sample: SensorSample }
+  | { kind: 'collision'; collision: CollisionData }
+);
+
+export class Simulator {
+  private readonly room: Room;
+  private readonly geometry: RoomGeometry;
+  private readonly rng: Rng;
+  private readonly noise: Readonly<SimNoiseParams>;
+  private readonly trajectory: (SimPose & { t: number })[] = [{ ...HOME, t: 0 }];
+  private truthGrid?: TruthGrid;
+  private now = 0;
+  private x = 0;
+  private y = 0;
+  private theta = HOME.theta;
+  private target = HOME.theta;
+  private headingOffset = 0;
+  private targetVelocity = 0;
+  private velocity = 0;
+  private locatorX = 0;
+  private locatorY = 0;
+  private vx = 0;
+  private vy = 0;
+  private yawBias = 0;
+  private bounceUntil = 0;
+  private bounceX = 0;
+  private bounceY = 0;
+  private nextCollisionAt = 0;
+  private nextSampleAt = 0;
+  private sampleInterval = 0;
+  private samplesLeft = 0;
+  private fields = fieldsForMasks(DEFAULT_STREAMING.mask, DEFAULT_STREAMING.mask2);
+  private collisionConfig: CollisionConfig = DEFAULT_COLLISION;
+
+  constructor(room: Room, readonly seed: number, noise: Partial<SimNoiseParams> = {}) {
+    this.room = roomInMapFrame(room);
+    this.geometry = new RoomGeometry(this.room);
+    this.rng = createRng(seed);
+    this.noise = { ...DEFAULT_SIM_NOISE, ...noise };
+    this.configureStreaming();
+  }
+
+  get nowMs(): number {
+    return this.now;
+  }
+
+  roll(speed: number, headingDeg: number, go = true): void {
+    this.target = go ? wrapRad(headingToThetaRad(headingDeg) + this.headingOffset) : this.theta;
+    this.targetVelocity = go ? Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)) * METERS_PER_SPEED_UNIT : 0;
+  }
+
+  setHeading(headingDeg: number): void {
+    this.headingOffset = wrapRad(this.theta - headingToThetaRad(headingDeg));
+  }
+
+  resetLocator(xCm = 0, yCm = 0): void {
+    this.locatorX = xCm / 100;
+    this.locatorY = yCm / 100;
+  }
+
+  configureStreaming(config: StreamingConfig = DEFAULT_STREAMING): boolean {
+    // The app parser supports a single sample per packet (doc 04 §6.5).
+    if (config.m !== 1 || config.n === 0) return false;
+    this.fields = fieldsForMasks(config.mask, config.mask2);
+    this.sampleInterval = this.fields.length === 0 ? 0 : config.n * 1000 / MAX_STREAM_HZ;
+    this.nextSampleAt = this.now + this.sampleInterval;
+    this.samplesLeft = config.pcnt || Infinity;
+    return true;
+  }
+
+  configureCollision(config: CollisionConfig = DEFAULT_COLLISION): void {
+    this.collisionConfig = { ...config };
+  }
+
+  sample(): SensorSample {
+    // The provisional IMU yaw convention follows doc 07 §2.1.
+    const measuredYaw = norm360(Math.round((this.theta + this.yawBias - HOME.theta) * 180 / Math.PI / YAW_SIGN));
+    return {
+      yaw: measuredYaw > 180 ? measuredYaw - 360 : measuredYaw,
+      ax: 0, ay: 0, az: 0,
+      locatorX: signed16(this.locatorX * 100), locatorY: signed16(this.locatorY * 100),
+      vx: signed16(this.vx * 1000), vy: signed16(this.vy * 1000),
+    };
+  }
+
+  step(dtMs: number, withRx = false): SimEvent[] {
+    if (!Number.isFinite(dtMs) || dtMs <= 0) throw new RangeError('Simulation step must be positive and finite');
+    const end = this.now + dtMs;
+    const events: SimEvent[] = [];
+    while (this.now < end) {
+      const streaming = this.sampleInterval > 0 && this.samplesLeft > 0;
+      const next = Math.min(end, this.now + STEP_MS, streaming ? this.nextSampleAt : Infinity);
+      const dt = (next - this.now) / 1000;
+      this.now = next;
+      const collision = this.advance(dt);
+      if (streaming && this.now === this.nextSampleAt) {
+        const sample = this.sample();
+        this.samplesLeft--;
+        this.nextSampleAt += this.sampleInterval;
+        events.push({ kind: 'sample', t: this.now, sample, rx: withRx ? encodeSample(sample, this.fields) : undefined });
+      }
+      if (collision) {
+        events.push({ kind: 'collision', t: this.now, collision, rx: withRx ? encodeCollision(collision) : undefined });
+      }
+    }
+    this.trajectory.push({ x: this.x, y: this.y, theta: this.theta, t: this.now });
+    return events;
+  }
+
+  truth(): TruthData {
+    return {
+      version: 1, world: this.room.name, seed: this.seed, home: HOME,
+      bounds: this.room.bounds, obstacles: this.room.obstacles,
+      grid: this.truthGrid ??= this.geometry.rasterize(), trajectory: this.trajectory.slice(),
+    };
+  }
+
+  private advance(dt: number): CollisionData | undefined {
+    const turn = limit(wrapRad(this.target - this.theta), TURN_RATE * dt);
+    this.theta = wrapRad(this.theta + turn);
+    this.yawBias += turn * this.noise.turnBias;
+    this.velocity += limit(this.targetVelocity - this.velocity, MAX_ACCEL * dt);
+    const c = Math.cos(this.theta);
+    const s = Math.sin(this.theta);
+    const bouncing = this.now < this.bounceUntil;
+    const motionX = (bouncing ? this.bounceX : this.velocity * c) * dt;
+    const motionY = (bouncing ? this.bounceY : this.velocity * s) * dt;
+    let x = this.x + motionX;
+    let y = this.y + motionY;
+    let collision: CollisionData | undefined;
+
+    const hit = this.geometry.surface(x, y, RADIUS_M);
+    if (hit) {
+      // Resolve overlaps at corners, without emitting several collision packets for one impact.
+      for (let adjustment = 0, surface = hit; adjustment < 4; adjustment++) {
+        x += surface.nx * (surface.depth + 1e-8);
+        y += surface.ny * (surface.depth + 1e-8);
+        const next = this.geometry.surface(x, y, RADIUS_M);
+        if (!next) break;
+        surface = next;
+      }
+      const inwardSpeed = -(motionX * hit.nx + motionY * hit.ny) / dt;
+      if (!bouncing && inwardSpeed > 0) {
+        const strength = Math.max(0.06, inwardSpeed * 2);
+        collision = this.impact(hit.nx, hit.ny, strength, Math.abs(this.velocity));
+        this.bounceUntil = this.now + BOUNCE_MS;
+        this.bounceX = hit.nx * BOUNCE_SPEED;
+        this.bounceY = hit.ny * BOUNCE_SPEED;
+        this.velocity = 0;
+      }
+    } else if (this.noise.headCollisionRate > 0 && this.rng() < -Math.expm1(-this.noise.headCollisionRate * dt)) {
+      collision = this.impact(-c, -s, 0.08, Math.abs(this.velocity));
+    }
+
+    const slip = hit && !bouncing ? this.noise.wallSlip : 0;
+    const dx = x - this.x + slip * (motionX - (x - this.x));
+    const dy = y - this.y + slip * (motionY - (y - this.y));
+    this.x = x;
+    this.y = y;
+    const scale = 1 + this.noise.scaleError;
+    const bc = Math.cos(this.yawBias);
+    const bs = Math.sin(this.yawBias);
+    this.vx = scale * (dx * bc - dy * bs) / dt;
+    this.vy = scale * (dx * bs + dy * bc) / dt;
+    const sigma = this.noise.locatorNoise * Math.sqrt(dt);
+    const r = sigma * Math.sqrt(-2 * Math.log(1 - this.rng()));
+    const angle = 2 * Math.PI * this.rng();
+    this.locatorX += this.vx * dt + r * Math.cos(angle);
+    this.locatorY += this.vy * dt + r * Math.sin(angle);
+    return collision;
+  }
+
+  private impact(nx: number, ny: number, strength: number, impactSpeed: number): CollisionData | undefined {
+    const { meth, xt, xspd, yt, yspd, dead } = this.collisionConfig;
+    if (meth === 0 || this.now < this.nextCollisionAt) return;
+    const speed = Math.min(BYTE_MASK, Math.round(impactSpeed / METERS_PER_SPEED_UNIT));
+    const ax = signed16(strength * (nx * Math.sin(this.theta) - ny * Math.cos(this.theta)) * ACCEL_SCALE);
+    const ay = signed16(strength * (nx * Math.cos(this.theta) + ny * Math.sin(this.theta)) * ACCEL_SCALE);
+    const magX = signed16(Math.abs(ax));
+    const magY = signed16(Math.abs(ay));
+    // doc 04 §8.2–8.3: threshold 0 disables that axis; axes bits are X then Y.
+    const axes = (xt > 0 && magX >= xt + xspd * speed / BYTE_MASK ? 1 : 0)
+      | (yt > 0 && magY >= yt + yspd * speed / BYTE_MASK ? 2 : 0);
+    if (axes === 0) return;
+    this.nextCollisionAt = this.now + dead * COLLISION_DEAD_UNIT_MS;
+    return { ax: ax / ACCEL_SCALE, ay: ay / ACCEL_SCALE, az: 0, axes, magX, magY, speed, robotTs: Math.round(this.now) >>> 0 };
+  }
+}
+
+function limit(value: number, max: number): number {
+  return Math.max(-max, Math.min(max, value));
+}

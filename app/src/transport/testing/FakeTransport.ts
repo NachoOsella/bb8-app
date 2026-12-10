@@ -5,16 +5,16 @@ import {
 import { err, ok } from '../../shared/result';
 import type { BleTransport, DeviceInfo, TransportState } from '../BleTransport';
 
-type Command = { did: number; cid: number; seq: number; sop2: number; data: Uint8Array };
-type Reply = { mrsp?: number; data?: Uint8Array; delayMs?: number };
+export type FakeCommand = { did: number; cid: number; seq: number; sop2: number; data: Uint8Array };
+export type FakeReply = { mrsp?: number; data?: Uint8Array; delayMs?: number };
 type Options = {
-  respond?: (command: Command) => Reply | null | undefined;
+  respond?: (command: FakeCommand) => FakeReply | null | undefined;
   schedule?: (callback: () => void, delayMs: number) => void;
   devices?: DeviceInfo[];
 };
 
 export class FakeTransport implements BleTransport {
-  readonly commands: Command[] = [];
+  readonly commands: FakeCommand[] = [];
   mtu = 23;
   private readonly listeners = new Set<(state: TransportState) => void>();
   private notify?: (data: Uint8Array) => void;
@@ -81,12 +81,13 @@ export class FakeTransport implements BleTransport {
     if (packet[0] !== SOP1 || dlen < 1 || checksum(packet, 2, end - 1) !== packet[end - 1]) {
       throw new Error('Invalid command sent to FakeTransport');
     }
-    const command: Command = {
+    const command: FakeCommand = {
       sop2: packet[1]!, did: packet[2]!, cid: packet[3]!, seq: packet[4]!,
       data: Uint8Array.from(packet.slice(COMMAND_HEADER_SIZE, end - 1)),
     };
     this.commands.push(command);
-    if (command.sop2 === SOP2_RESPONSE) this.reply(command);
+    const scripted = this.options.respond?.(command);
+    if (command.sop2 === SOP2_RESPONSE && scripted !== null) this.reply(command, scripted);
     return ok(undefined);
   }
 
@@ -117,9 +118,7 @@ export class FakeTransport implements BleTransport {
     else deliver();
   }
 
-  private reply(command: Command): void {
-    const scripted = this.options.respond?.(command);
-    if (scripted === null) return;
+  private reply(command: FakeCommand, scripted?: FakeReply): void {
     const payload = scripted?.data ?? this.defaultPayload(command);
     const packet = new Uint8Array(INCOMING_HEADER_SIZE + (payload?.length ?? 0) + 1);
     packet.set([SOP1, SOP2_RESPONSE, scripted?.mrsp ?? MRSP.OK, command.seq, (payload?.length ?? 0) + 1]);
@@ -128,7 +127,7 @@ export class FakeTransport implements BleTransport {
     this.inject(packet, scripted?.delayMs);
   }
 
-  private defaultPayload({ did, cid }: Command): Uint8Array | undefined {
+  private defaultPayload({ did, cid }: FakeCommand): Uint8Array | undefined {
     // BB-533B probe fixtures (.agent/journal/2026-12-09-phase0-ble-probe.md).
     if (did === DID_CORE && cid === CID_GET_VERSIONS) return Uint8Array.of(1, 30, 1, 4, 69, 72, 0, 6);
     if (did === DID_CORE && cid === CID_GET_POWER_STATE) return Uint8Array.of(1, 4, 1, 114, 0, 95, 0, 1);

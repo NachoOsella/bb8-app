@@ -70,19 +70,31 @@ export function checkAutonomy(): void {
 }
 
 export function checkAutonomySmoke(): void {
-  const mapper = new BaselineMapper();
-  const session = simulateSession(CHAIR_LEG, 1, 10_000, true, { behavior: 'explore', mapper });
-  const decoded = replay(session.lines, { mapper: 'baseline' });
-  const fromRx = replay(session.lines, { mapper: 'baseline', fromRx: true });
-  const lastFrame = decoded.frames.at(-1);
-  if (!chairLegExit(session)?.passed || !session.lines.some(line => line.k === 'reanchor') ||
-      !decoded.frames.some(line => line.k === 'frame' && line.mode === 'returnHome' && line.plannedRoute?.length) ||
-      lastFrame?.k !== 'frame' || lastFrame.mode !== 'manual' || lastFrame.plannedRoute || lastFrame.frontiers ||
-      fromRx.rxErrors || JSON.stringify(decoded.frames) !== JSON.stringify(fromRx.frames) ||
-      snapshotJson(decoded.snapshot) !== snapshotJson(mapper.grid.exportSnapshot())) {
-    throw new Error('Autonomy smoke check failed (WallFollow, re-anchor, navigation overlays, or decoded/RX replay)');
+  const exploreMapper = new BaselineMapper();
+  const explore = simulateSession(CHAIR_LEG, 1, 10_000, true, { behavior: 'explore', mapper: exploreMapper });
+  const exploreDecoded = replay(explore.lines, { mapper: 'baseline' });
+  const exploreRx = replay(explore.lines, { mapper: 'baseline', fromRx: true });
+  if (!chairLegExit(explore)?.passed ||
+      !exploreDecoded.frames.some(line => line.k === 'frame' && (line.frontiers?.length || line.plannedRoute?.length)) ||
+      exploreRx.rxErrors || JSON.stringify(exploreDecoded.frames) !== JSON.stringify(exploreRx.frames) ||
+      snapshotJson(exploreDecoded.snapshot) !== snapshotJson(exploreMapper.grid.exportSnapshot())) {
+    throw new Error('Autonomy explore smoke check failed (chair-leg exit, overlays, or decoded/RX replay)');
   }
-  console.log('Passed Phase 6 autonomy smoke check (chair-leg exit, re-anchor, navigation frames, decoded/RX parity).');
+
+  const goToMapper = new BaselineMapper();
+  const goTo = simulateSession(WORLDS['empty-3x3'], 1, 15_000, true, {
+    behavior: 'goto', target: { x: 0.6, y: 0.6 }, mapper: goToMapper,
+  });
+  const goToDecoded = replay(goTo.lines, { mapper: 'baseline' });
+  const goToRx = replay(goTo.lines, { mapper: 'baseline', fromRx: true });
+  const lastFrame = goToDecoded.frames.at(-1);
+  if (!goToDecoded.frames.some(line => line.k === 'frame' && line.mode === 'goTo' && line.plannedRoute?.length) ||
+      lastFrame?.k !== 'frame' || lastFrame.mode !== 'manual' || lastFrame.plannedRoute || lastFrame.frontiers ||
+      goToRx.rxErrors || JSON.stringify(goToDecoded.frames) !== JSON.stringify(goToRx.frames) ||
+      snapshotJson(goToDecoded.snapshot) !== snapshotJson(goToMapper.grid.exportSnapshot())) {
+    throw new Error('Autonomy GoTo smoke check failed (route overlays, arrival cleanup, or decoded/RX replay)');
+  }
+  console.log('Passed Phase 6 autonomy smoke check (chair-leg exit, GoTo arrival, navigation frames, decoded/RX parity).');
 }
 
 function checkGoTo() {

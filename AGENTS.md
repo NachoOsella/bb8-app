@@ -15,7 +15,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 ## Current status
 
-Phases 0–6 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
+Phases 0–7 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
 
 ## At the start of each session
 

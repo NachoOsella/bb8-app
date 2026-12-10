@@ -250,3 +250,20 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Let the frame turn during a drag:* every turn of the wrist would swerve BB-8 mid-drive.
 - **Consequences:** A new native module, so the APK has to be rebuilt. Its manifest asks for `ACTIVITY_RECOGNITION` (for a pedometer this app does not use), so `app.json` blocks that permission. The compass near motors or metal can wander; Re-aim resets it, and the option can be turned off. When the phone is held close to upright, Android's azimuth gets unsteady. Needs a [phone test](manual-tests/drive-feel.md).
 - **Affected docs:** 06, 09, `docs/manual-tests/drive-feel.md`.
+
+## ADR-026 — Rooms: save the live map per room and load it only from home
+
+- **Status:** Proposed (2026-12-10). Implements doc 07 §10 for Phase 7.
+- **Context:** Every session started with an empty map. Phase 7 asks for maps saved per room and continued on another day. The pose is only known at home (doc 07 §5.5), and global relocalization without home is out of scope. Live mapping uses `BaselineMapper` by default (ADR-021).
+- **Decision:**
+  - A room map is the live mapper's grid (the best particle's when SLAM is on), saved as `Paths.document/maps/<roomId>/meta.json` plus `grid.bin`: the dense bounding box of the mapped chunks as raw `Int8` log-odds, row by row. The metadata holds format `bb8-room-map` version 1, room id and name, resolution, log-odds scale, origin cell, size, an FNV-1a checksum of the bytes, and the created and saved dates. Unknown format, resolution or scale, a wrong size or a checksum mismatch refuse the file instead of loading part of it (`brain/map/roomMap.ts`).
+  - Loading replaces the live map and puts the pose at home, `(0, 0, π/2)`. The Rooms sheet asks the user to put BB-8 on that room's home spot, facing the way it faced, before it loads. Loading stops any autonomy, clears the lifted flag and counts as a re-anchor.
+  - Forgetting: on load, every cell's log-odds is multiplied by `γ = 0.98^days` since the map was saved, so a month-old map comes back at about half its confidence and new observations override it sooner.
+  - **Save** overwrites the loaded or last saved room; **Save as new** asks for a name. Ids are generated (`room-<time>`), names are free text up to 40 characters. Reset map and a fresh connection leave the room unsaved.
+  - A recording's header names the room when one is loaded, with `startedAtHome` true when recording starts at home and not lifted. The preloaded map itself is not in the recording, so replay rebuilds only what the session added.
+- **Rejected alternatives:**
+  - *Save chunks as JSON:* about four times larger and slower to parse for a 10 × 10 m room.
+  - *Relocalize anywhere in a loaded map:* needs global localization, which doc 07 leaves out of scope.
+  - *Merge two saved maps offline:* the live map already merges day 2 into day 1 when day 2 starts from the same home.
+- **Consequences:** `BaselineMapper`, `ParticleFilter` and `LiveMap.reset` take an optional starting grid. Day 2 is only as good as the home placement: in `bun tools/checkSim.ts --rooms` an exact home keeps day 1's coverage and precision in all three rooms, while 2 cm and 2° off drops the cluttered room's precision from 0.72 to 0.44. Needs a [phone test](manual-tests/phase-7-rooms.md).
+- **Affected docs:** 02, 07, 09, 11, 13, `docs/manual-tests/phase-7-rooms.md`.

@@ -36,10 +36,10 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `sample` | `x`, `y` (cm), `vx`, `vy` (mm/s), `yaw` (°), `ax`, `ay`, `az` (g) | controller (decoded) |
 | `collision` | `ax`, `ay`, `az`, `axis`, `magX`, `magY`, `speed`, `robotTs` | controller |
 | `cmd` | `kind`, `speed`, `heading`, `source` (`joystick`/`brain`/`animation`) | runtime |
-| `intent` | `kind`, … (`goTo`, `explore`, `stop`) | UI |
+| `intent` | `kind`, … (`goTo`, `explore`, `stop`, `saveRoom`, `loadRoom`, `deleteRoom`) | UI |
 | `brain` | `pose`, `spread`, `mode`, `events` (2 Hz for samples; immediate on collision or re-anchor. Baseline spread is 0.) | runtime |
 | `power` | `state`, `voltage` | controller |
-| `diag` | `what`, `detail` | any layer |
+| `diag` | `what`, `detail` (`room-loaded` names the room a map was loaded from) | any layer |
 | `mark` | `label` (user's manual marks, e.g. "hit the chair") | UI |
 | `reanchor` | `source` (`button`/`returnHome`) | UI / runtime |
 | `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation) | runtime |

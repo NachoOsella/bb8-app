@@ -263,9 +263,10 @@ All in `brain/slam/params.ts` (tune with simulator and replay):
 
 ## 10. Persistence and relocalization (Phase 7)
 
-- **Save:** best particle's map as a dense log-odds grid + metadata (resolution, origin, date, `roomId`, format version).
-- **Load and continue:** only from *home*: particles start at `pose₀ = (0, 0, π/2)` with the loaded map shared. Always start from home; global relocalization without home is out of scope.
-- **Gradual forgetting (optional):** when loading an old map, multiply L by `γ ∈ (0, 1]` based on its age.
+- **Save:** the live mapper's grid (the best particle's under SLAM) as a dense log-odds grid + metadata (resolution, origin, date, `roomId`, format version, checksum). Format and storage in ADR-026 and `brain/map/roomMap.ts`.
+- **Load and continue:** only from *home*: the pose starts at `pose₀ = (0, 0, π/2)` with the loaded map (shared copy-on-write by every particle under SLAM). Always start from home; global relocalization without home is out of scope.
+- **Gradual forgetting:** when loading, multiply L by `γ = 0.98^days` since the map was saved.
+- **Simulator check:** `bun tools/checkSim.ts --rooms` saves a 4-minute Explore map, loads it a day later and explores again from home. With home placed exactly, the combined map keeps day 1's coverage and precision in `box-center`, `l-shape` and `cluttered`; with home 2 cm and 2° off it is shown for comparison and loses precision in `cluttered` (0.72 → 0.44).
 
 ## 11. Computational cost
 

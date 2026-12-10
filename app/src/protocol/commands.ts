@@ -3,6 +3,7 @@ import {
   BYTE_MASK, CID_GET_POWER_STATE, CID_GET_VERSIONS, CID_PING, CID_ROLL,
   CID_CONFIGURE_COLLISION, CID_CONFIGURE_LOCATOR, CID_ENABLE_POWER_NOTIFICATIONS, CID_SET_DATA_STREAMING,
   CID_SET_BACK_LED, CID_SET_HEADING, CID_SET_INACTIVITY_TIMEOUT, CID_SET_MAIN_LED, DID_CORE, DID_SPHERO,
+  CID_GET_PERSISTENT_OPTIONS, CID_SET_MOTION_TIMEOUT, CID_SET_PERSISTENT_OPTIONS, CID_SET_TEMPORARY_OPTIONS,
   LOCATOR_CONFIG_DATA_LENGTH, MAX_INT16, MAX_UINT32, MIN_INT16, STREAM_CONFIG_DATA_LENGTH,
   INACTIVITY_TIMEOUT_SECONDS, MAX_HEADING_DEG, MAX_UINT16, ROLL_FORWARD, ROLL_MODE_CALIBRATE,
   ROLL_MODE_GO, ROLL_MODE_STOP, ROLL_REVERSE, SOP2_NO_RESPONSE, SOP2_RESPONSE,
@@ -138,4 +139,35 @@ export function buildRoll(
 
 export function buildStop(seq: number, headingDeg: number): CommandResult {
   return buildRoll(seq, 0, headingDeg, ROLL_MODE_STOP);
+}
+
+// doc 04 §4.2 [S8], D6: the robot stops on its own once rolls stop arriving for this long.
+export function buildSetMotionTimeout(seq: number, timeoutMs: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(timeoutMs, 1, MAX_UINT16)) return invalid('timeoutMs', timeoutMs);
+  return ok(buildCommand({
+    did: DID_SPHERO, cid: CID_SET_MOTION_TIMEOUT, seq, data: [timeoutMs >>> 8, timeoutMs & BYTE_MASK],
+  }));
+}
+
+export function buildGetPersistentOptions(seq: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  return ok(buildCommand({ did: DID_SPHERO, cid: CID_GET_PERSISTENT_OPTIONS, seq }));
+}
+
+// Writes the robot's config block: send only when a bit actually changes.
+export function buildSetPersistentOptions(seq: number, flags: number): CommandResult {
+  return optionFlags(seq, CID_SET_PERSISTENT_OPTIONS, flags);
+}
+
+export function buildSetTemporaryOptions(seq: number, flags: number): CommandResult {
+  return optionFlags(seq, CID_SET_TEMPORARY_OPTIONS, flags);
+}
+
+function optionFlags(seq: number, cid: number, flags: number): CommandResult {
+  if (!inRange(seq, 0, BYTE_MASK)) return invalid('seq', seq);
+  if (!inRange(flags, 0, MAX_UINT32)) return invalid('flags', flags);
+  const data = new Uint8Array(4);
+  new DataView(data.buffer).setUint32(0, flags);
+  return ok(buildCommand({ did: DID_SPHERO, cid, seq, data }));
 }

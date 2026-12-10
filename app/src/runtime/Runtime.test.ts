@@ -56,7 +56,7 @@ test('autonomy sends STOP at 500 ms without a fresh streaming sample', async () 
 
   try {
     const connecting = runtime.connect('bb8-sim');
-    await clock.advance(1000);
+    await clock.advance(1400);
     await connecting;
     expect(runtime.getSnapshot().connection.kind).toBe('ready');
 

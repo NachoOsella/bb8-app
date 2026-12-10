@@ -4,10 +4,12 @@ import {
   type ProtocolError, type ResponsePacket,
 } from '../protocol';
 import { err, ok, type Result } from '../shared/result';
-import type { BleTransport } from '../transport/BleTransport';
+import type { BleTransport, TransportError } from '../transport/BleTransport';
 import type { ControllerError, Scheduler, TimerHandle } from './types';
 
 const RESPONSE_TIMEOUT_MS = 1000; // doc 06
+// A GATT write that never settles would hold every later write, STOP included (doc 06 §Command queue).
+export const WRITE_TIMEOUT_MS = 1000;
 const ROLL_KEEPALIVE_MS = 500; // doc 06
 const NO_DATA = new Uint8Array();
 const CLOSED: Result<never, ControllerError> = err({ kind: 'not-ready', state: 'disconnected' });
@@ -41,6 +43,8 @@ export class CommandQueue {
     private readonly onRollError: (error: ControllerError) => void,
     private readonly canSendRoll: () => boolean = () => true,
     private readonly onTx?: (bytes: Uint8Array, atMs: number) => void,
+    // The link is in an unknown state: the owner should drop it, and the robot's own safety stops it.
+    private readonly onWriteTimeout?: () => void,
   ) {}
 
   get moving(): boolean {
@@ -179,11 +183,13 @@ export class CommandQueue {
       this.onTx?.(bytes, startedAt);
       for (let offset = 0; offset < bytes.length; offset += limit) {
         const fragment = bytes.length <= limit ? bytes : bytes.subarray(offset, offset + limit);
-        const result = await this.transport.write(ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, GATT_WRITE);
+        const result = await writeWithin(
+          this.transport, this.scheduler, ROBOT_SERVICE, COMMAND_CHARACTERISTIC, fragment, GATT_WRITE);
         if (this.closed) return;
         if (!result.ok) {
           this.pending.delete(seq);
           this.finish(job, err({ kind: 'transport', cause: result.error }));
+          if (result.error.kind === 'timeout') this.onWriteTimeout?.();
           return;
         }
       }
@@ -219,3 +225,23 @@ export class CommandQueue {
 
 // Do not mix GATT write types on the command characteristic on Android (doc 05).
 const GATT_WRITE = { withResponse: true };
+
+/** Settles with a `timeout` error if the transport has not answered within WRITE_TIMEOUT_MS. */
+export function writeWithin(
+  transport: BleTransport, scheduler: Scheduler, service: string, characteristic: string,
+  data: Uint8Array, opts: { withResponse?: boolean },
+): Promise<Result<void, TransportError>> {
+  return new Promise(resolve => {
+    let settled = false;
+    const settle = (result: Result<void, TransportError>) => {
+      if (settled) return;
+      settled = true;
+      scheduler.clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = scheduler.setTimeout(() => settle(err({ kind: 'timeout' })), WRITE_TIMEOUT_MS);
+    transport.write(service, characteristic, data, opts).then(settle, (cause: unknown) => settle(err({
+      kind: 'native', operation: 'write', message: cause instanceof Error ? cause.message : String(cause),
+    })));
+  });
+}

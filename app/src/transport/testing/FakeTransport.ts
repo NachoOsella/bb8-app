@@ -1,6 +1,6 @@
 import {
-  checksum, CID_GET_POWER_STATE, CID_GET_VERSIONS, COMMAND_CHARACTERISTIC, COMMAND_HEADER_SIZE,
-  DID_CORE, INCOMING_HEADER_SIZE, MRSP, RESPONSE_CHARACTERISTIC, SOP1, SOP2_RESPONSE,
+  checksum, CID_GET_PERSISTENT_OPTIONS, CID_GET_POWER_STATE, CID_GET_VERSIONS, COMMAND_CHARACTERISTIC,
+  COMMAND_HEADER_SIZE, DID_CORE, DID_SPHERO, INCOMING_HEADER_SIZE, MRSP, RESPONSE_CHARACTERISTIC, SOP1, SOP2_RESPONSE,
 } from '../../protocol';
 import { err, ok } from '../../shared/result';
 import type { BleTransport, DeviceInfo, TransportState } from '../BleTransport';
@@ -11,6 +11,8 @@ type Options = {
   respond?: (command: FakeCommand) => FakeReply | null | undefined;
   schedule?: (callback: () => void, delayMs: number) => void;
   devices?: DeviceInfo[];
+  // A GATT write that never settles, as a degrading Android link can leave one.
+  stallWrite?: (characteristic: string) => boolean;
 };
 
 export class FakeTransport implements BleTransport {
@@ -71,6 +73,7 @@ export class FakeTransport implements BleTransport {
 
   async write(_service: string, characteristic: string, data: Uint8Array) {
     if (!this.deviceId) return err({ kind: 'not-connected' } as const);
+    if (this.options.stallWrite?.(characteristic)) return new Promise<never>(() => {});
     if (characteristic !== COMMAND_CHARACTERISTIC) return ok(undefined);
     this.bytes.push(...data);
 
@@ -131,6 +134,7 @@ export class FakeTransport implements BleTransport {
     // BB-533B probe fixtures (.agent/journal/2026-12-09-phase0-ble-probe.md).
     if (did === DID_CORE && cid === CID_GET_VERSIONS) return Uint8Array.of(1, 30, 1, 4, 69, 72, 0, 6);
     if (did === DID_CORE && cid === CID_GET_POWER_STATE) return Uint8Array.of(1, 4, 1, 114, 0, 95, 0, 1);
+    if (did === DID_SPHERO && cid === CID_GET_PERSISTENT_OPTIONS) return Uint8Array.of(0, 0, 0, 0);
   }
 
   private schedule(callback: () => void, delayMs: number): void {

@@ -7,7 +7,7 @@
 ## Before starting
 
 - [ ] Rebuild if the Phase 4 build is not installed yet: from `app/`, `bunx --bun expo run:android`. Otherwise `bun run start` is enough.
-- [ ] Charge BB-8, clear a flat 2 m by 2 m area, and set **Max speed** to Slow (70).
+- [ ] Charge BB-8, clear a flat 2 m by 2 m area, and set **Max speed** to Slow (50).
 
 ## Steps
 

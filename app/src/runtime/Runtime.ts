@@ -19,7 +19,7 @@ import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
 
 const SCAN_TIMEOUT_MS = 10_000;
-const DEFAULT_MAX_SPEED = 130;
+const DEFAULT_MAX_SPEED = 50; // Slow, doc 06
 const TELEMETRY_INTERVAL_MS = 250;
 const JOYSTICK_LOG_INTERVAL_MS = 100;
 const TAIL_LIGHT = 255;

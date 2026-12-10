@@ -3,10 +3,11 @@ import { colors, EDGE, fonts } from '../theme';
 import { Hex } from './Hex';
 import { Label } from './Type';
 
+// Doc 06. The runtime starts at Slow.
 const SPEEDS = [
-  { name: 'Slow', value: 70 },
-  { name: 'Med', value: 130 },
-  { name: 'Fast', value: 210 },
+  { name: 'Slow', value: 50 },
+  { name: 'Med', value: 85 },
+  { name: 'Fast', value: 140 },
 ] as const;
 
 type Props = { value: number; compact: boolean; onChange: (speed: number) => void };

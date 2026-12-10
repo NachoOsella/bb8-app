@@ -23,8 +23,8 @@ import {
 const CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_PING_MS = 30_000; // doc 06
 const JOYSTICK_DEAD_ZONE = 0.1; // doc 06
-const JOYSTICK_MIN_SPEED = 34;
-const JOYSTICK_CURVE_EXPONENT = 1.35;
+const JOYSTICK_MIN_SPEED = 24; // doc 06
+const JOYSTICK_CURVE_EXPONENT = 1.7; // doc 06
 const DEAD_MAN_MS = 500; // doc 06
 // Smaller changes than these are finger tremor. Anything more goes straight to the queue, which keeps
 // only the latest roll and spaces the writes: dropping it here would lose where the finger came to rest.

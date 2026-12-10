@@ -22,6 +22,12 @@ export class SimTransport extends FakeTransport {
     return result;
   }
 
+  override dropLink() {
+    this.awake = false;
+    this.simulator.roll(0, 0, false); // stop on disconnect (doc 04 §4.2)
+    super.dropLink();
+  }
+
   override async disconnect() {
     this.awake = false;
     this.simulator.roll(0, 0, false);

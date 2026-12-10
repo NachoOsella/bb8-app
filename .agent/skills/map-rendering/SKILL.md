@@ -21,7 +21,7 @@ Design is in [`docs/09-map-ui.md`](../../../docs/09-map-ui.md), and the viewer i
 
 ## Palette (shared with the viewer)
 
-`p = 1 / (1 + e^(−L))`: `|L| ≤ 0.5` medium gray; free is light; occupied is dark; continuous interpolation. Define it in one file used by the app and viewer.
+`p = 1 / (1 + e^(−L))`: `|L| ≤ 0.15` medium neutral (`#C2BDB1`); free is light (`#F4F1EA`); occupied is dark (`#1D1C19`); continuous interpolation saturating at `|L| = 2.0` so single-pass free cells (`L = −0.375`) are visibly lighter than unknown. Defined in `app/src/shared/mapPalette.ts` and embedded in `frames.ndjson`.
 
 ## In the viewer (`tools/viewer/`)
 

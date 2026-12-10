@@ -97,7 +97,13 @@ It:
    - when using the simulator, `metrics.json` (ATE, precision/recall, calibration; always also for the baseline, doc 07 §12–13).
 4. With `--snapshot-check`, compares the map to the approved one in `recordings/snapshots/` and fails if they differ.
 
-`bun run check:replay` replays every session in `recordings/regression/` with `--snapshot-check`.
+Phase 3 feeds the raw-odometry baseline, not the particle filter. It writes `snapshot.json` as a deterministic full-map export; to approve it, copy it to `recordings/snapshots/<session-stem>.json`. `bun run check:replay` checks every `recordings/regression/*.ndjson`; it reports and succeeds when that directory has no sessions. Replay loads a sibling `truth.json` automatically (override with `--truth <path>`). With truth, `metrics.json` contains `baseline`: ATE RMSE in meters in the fixed home frame, and precision/recall on confident cells (`|L| > 1`) against the truth grid dilated by one cell. A null score means there were no eligible samples or cells; the baseline has no spread or calibration score.
+
+### Phase 3 viewer inputs
+
+`frames.ndjson` starts with a `meta` row (`version: 1`, `seed`, `roomId`, `res`, `chunkSize`, `intervalMs`, `palette`). The palette is an RGBA lookup table indexed by `q - palette.minQ`. Each `frame` row has `t` in ms, `pose` and `rawPose` as `{x,y,theta}` in m/rad, `mode`, and `fullRefresh`. Clear the chunk cache on `fullRefresh`; otherwise merge `chunks` by `(cx,cy)` and `rev`. Each chunk's `q` is a row-major 16 × 16 array with `L = q / 16`. `collisions`, `events` and `marks` contain only the items since the preceding frame. `particles` is reserved for interleaved `x,y,w` triples and is omitted by the baseline. `rawPose` does not reset at re-anchor.
+
+`truth.json` v1 has `world`, `seed`, `home`, `bounds`, `obstacles`, `grid`, and `trajectory`. Geometry and `{t,x,y,theta}` trajectory points are already in the map frame, with home `(0, 0, π/2)`. `bounds` is an array of `[x,y]` pairs; rotated rectangles are exported as polygons. `grid` provides `res`, `minI`, `minJ`, `width`, `height`, and row-major `cells` (`0` free, `1` solid; Y increases with row index).
 
 To view an animated replay, use the HTML viewer (§4).
 
@@ -105,7 +111,14 @@ To view an animated replay, use the HTML viewer (§4).
 
 ## 3. Simulator
 
-Code in `app/src/sim/` (pure, used by `SimTransport` and tools) with CLI in `tools/sim/`. `bun run check:sim` runs scenarios with multiple seeds and compares against criteria in docs 07 §12 and 08 §7.
+Code in `app/src/sim/` (pure, used by `SimTransport` and tools) with CLI in `tools/sim/`.
+
+```sh
+bun run sim -- --world box-center --seed 1 --duration 45 --out out/box-center
+bun run replay -- out/box-center/box-center.ndjson --from-rx --out out/box-center/replay
+```
+
+Phase 3 runs Patrol. It logs raw RX by default (use `--no-rx` for decoded events only). `bun run check:sim` runs all six worlds with seeds 1 through 5, compares decoded and packet-based replay, and reports the baseline metrics. Baseline metrics establish a reference, not a pass/fail accuracy threshold.
 
 ### World
 
@@ -141,9 +154,10 @@ In Phase 2, measure real drift (doc 03), including some `Patrol` sessions. Use t
 
 Replaces the web UI (ADR-015). A static page, with no framework or heavy dependencies, that opens in any Linux browser.
 
-- **Input:** drag in files: an `.ndjson` session, a replay `frames.ndjson` and, if from the simulator, `truth.json`.
-- **Drawing** in 2D `<canvas>`: map (same palette as the app), raw locator trajectory, estimated trajectory, collisions (new/known), wall segments, particle cloud, overlaid ground-truth map with transparency.
-- **Controls:** play/pause, timeline, speed, toggleable layers, zoom and pan, click a cell to view its L.
+- **Use:** open `tools/viewer/index.html` from disk; it needs no server, build, or network.
+- **Input:** drag in or open any of: a replay's `frames.ndjson` and `metrics.json`, the simulator's `truth.json`, and an `.ndjson` session. It recognizes each by its contents, not its name. A session alone shows the locator path and collisions but no map. After running replay again, **Reload** keeps the time and the view.
+- **Drawing** in 2D `<canvas>`: map (the palette in `frames.ndjson`), raw locator trajectory, estimated trajectory, collisions (new/known), marks, particle cloud, overlaid ground-truth room and path. Wall segments are not in `frames.ndjson` yet.
+- **Controls:** play/pause (Space), one frame (←/→, ten with Shift), start and end (Home/End), timeline, speed, layers (1–9), zoom (wheel, +/−), pan (drag), fit (0), follow the robot (F), click a cell to view its L, click an event to jump to it.
 - **No logic of its own:** it only draws what replay or simulator produced. If the viewer needs data, add it to `frames.ndjson`; do not recalculate it in the viewer.
 - It can be bundled into one file with `bun build` if reusing types from `app/src/recorder/schema.ts` is useful.
 

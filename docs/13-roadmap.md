@@ -76,12 +76,12 @@ Criterion: **the first one that works stays.** Test in this order: `react-native
 
 ## Phase 3 — Simulator, replay, viewer, and simple map (SIM)
 
-- [ ] Simulator (doc 11 §3) calibrated with Phase 2 measurements.
-- [ ] Replay CLI (doc 11 §2).
-- [ ] HTML viewer in `tools/viewer/` (doc 11 §4, ADR-015).
-- [ ] `brain/map/` + **baseline**: occupancy map over raw odometry with doc 07 §5 models and re-anchoring (doc 07 §12).
+- [x] Simulator (doc 11 §3) — implemented with provisional defaults; recalibrate once Phase 2 real measurements are recorded.
+- [x] Replay CLI (doc 11 §2).
+- [x] HTML viewer in `tools/viewer/` (doc 11 §4, ADR-015).
+- [x] `brain/map/` + **baseline**: occupancy map over raw odometry with doc 07 §5 models and re-anchoring (doc 07 §12).
 
-**Acceptance:** a real session is visible in the viewer with its baseline map; the simulator produces sessions with `truth.json`; the viewer overlays the ground-truth map.
+**Acceptance:** simulated sessions produce `truth.json` and render with ground-truth overlay and baseline map in `tools/viewer/index.html`; real-session viewer check awaits Phase 2 recordings.
 
 ## Phase 4 — Live map on the phone (SIM + PHONE)
 

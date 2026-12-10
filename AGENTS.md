@@ -15,7 +15,7 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 ## Current status
 
-Phases 0.2, 1A, 1B, and **Phase 2 code** (`protocol/` streaming & collisions, `transport/` with accepted `react-native-ble-manager` 13.0.3 per ADR-005, `controller/`, `brain/behaviors/patrol.ts`, `recorder/` NDJSON v1, `runtime/`, and the Ceramic `ui/` with Drive, Aim, Patrol, Recording, Sessions, and Diagnostics) are implemented in `app/` with passing typecheck, layer-boundary lint, Android export, and 10 critical tests (~10 ms). Phase 1A + Aim verified on Android + `BB-533B`; Phase 2 hardware checklist (`docs/manual-tests/phase-2.md`) and battery runtime measurement remain open.
+Phases 0.2, 1A, 1B, **Phase 2 code** (`protocol/` streaming & collisions, `transport/` with accepted `react-native-ble-manager` 13.0.3 per ADR-005, `controller/`, `brain/behaviors/patrol.ts`, `recorder/` NDJSON v1, `runtime/`, and the Ceramic `ui/` with Drive, Aim, Patrol, Recording, Sessions, and Diagnostics), and **Phase 3** (`brain/map/` ChunkedGrid + raster + raw-odometry baseline, `sim/` + `SimTransport`, `tools/sim/` + `tools/replay/` CLIs, and the offline Ceramic `tools/viewer/index.html`) are implemented with passing typecheck (app + tools), layer-boundary lint, `check:sim` (30/30), `check:replay`, and 12 critical tests (~16 ms). Phase 1A + Aim verified on Android + `BB-533B`; Phase 2 hardware checklist (`docs/manual-tests/phase-2.md`), battery runtime measurement, and simulator noise calibration against real sessions remain open.
 
 ## At the start of each session
 

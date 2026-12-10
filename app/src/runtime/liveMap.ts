@@ -1,7 +1,7 @@
 import { BaselineMapper } from '../brain/map/BaselineMapper';
-import type { ChunkKey, MapSnapshot } from '../brain/map/ChunkedGrid';
+import type { ChunkedGrid, ChunkKey, MapSnapshot } from '../brain/map/ChunkedGrid';
 import type { Pose } from '../brain/map/params';
-import { ParticleFilter, type MapExportCache, type SlamEvent, type SlamOutput } from '../brain/slam';
+import { ParticleFilter, type MapExportCache, type SlamCollisionInput, type SlamEvent, type SlamOutput } from '../brain/slam';
 import type { SensorSample } from '../controller';
 import { wrapRad } from '../shared/angles';
 import { cmToM, mmPerSecToMPerSec, yawDegToThetaRad } from './adapters';
@@ -20,9 +20,13 @@ export type LiveMapDelta = { seq: number } & MapSnapshot;
 export type MapCollision = Readonly<{ x: number; y: number; known: boolean; t: number }>;
 export type MapSpread = SlamOutput['spread'];
 export type LocalizationEvent = Readonly<{ kind: 'Lost' | 'Relocalized'; atMs: number }>;
+export type CellInspection = Readonly<{ state: 'free' | 'occupied' | 'unknown'; logOdds: number; probability: number }>;
+
+type MapCollisionOptions = SlamCollisionInput & { softCollision?: boolean };
 
 export class LiveMap {
   private mapper: BaselineMapper | ParticleFilter;
+  private paused = false;
   private initialYawDeg?: number;
   private lastYawDeg = 0;
   private lastBaselineOdometry?: Pose;
@@ -31,6 +35,7 @@ export class LiveMap {
   private slamLost = false;
   private localizationEvent: LocalizationEvent | null = null;
   private lastBrainLogAtMs = -Infinity;
+  private newObstacleAtMs: number | null = null;
   private seq = 0;
   private pendingFullRefresh = true;
   private lastSentSourceId: number | null = null;
@@ -49,6 +54,23 @@ export class LiveMap {
     return this.mapper instanceof ParticleFilter ? this.mapper.output.bestPose : this.mapper.pose;
   }
 
+  // Borrowed by runtime planning only. UI readers use snapshots or inspectCell.
+  get grid(): ChunkedGrid {
+    return this.mapper instanceof ParticleFilter ? this.mapper.bestGrid : this.mapper.grid;
+  }
+
+  inspectCell(x: number, y: number): CellInspection {
+    const { grid } = this;
+    const { tauFree, tauOcc } = this.mapper.params;
+    const logOdds = grid.get(Math.floor(x / grid.res), Math.floor(y / grid.res));
+    const state = logOdds > tauOcc ? 'occupied' : logOdds < tauFree ? 'free' : 'unknown';
+    return { state, logOdds, probability: 1 / (1 + Math.exp(-logOdds)) };
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
   get spread(): MapSpread | null {
     return this.mapper instanceof ParticleFilter ? this.mapper.output.spread : null;
   }
@@ -65,6 +87,10 @@ export class LiveMap {
     return this.localizationEvent;
   }
 
+  get lastNewObstacleAtMs(): number | null {
+    return this.newObstacleAtMs;
+  }
+
   get slamParticleCount(): number | undefined {
     return this.mapper instanceof ParticleFilter ? this.mapper.params.N : undefined;
   }
@@ -74,7 +100,7 @@ export class LiveMap {
     this.commandedSpeedAtMs = speedUnits > 0 ? nowMs : -Infinity;
   }
 
-  private effectiveCommandedSpeed(nowMs: number): number {
+  getCommandedSpeedMps(nowMs: number): number {
     return nowMs - this.commandedSpeedAtMs <= COMMAND_SPEED_TTL_MS ? this.commandedSpeedMps : 0;
   }
 
@@ -105,6 +131,7 @@ export class LiveMap {
   onSample(sample: SensorSample, nowMs: number): {
     pose: Readonly<Pose>; spread: number; events: readonly SlamEvent[]; logBrain: boolean;
   } {
+    if (this.paused) return { pose: this.pose, spread: this.spread?.posM ?? 0, events: [], logBrain: false };
     const { locatorX, locatorY, yaw, vx, vy } = sample;
     if (yaw != null) {
       this.initialYawDeg ??= yaw;
@@ -118,7 +145,7 @@ export class LiveMap {
     const mapper = this.mapper;
     let events: readonly SlamEvent[];
     if (mapper instanceof ParticleFilter) {
-      events = mapper.step({ nowMs, odometry, commandedSpeedMps: this.effectiveCommandedSpeed(nowMs) }).events;
+      events = mapper.step({ nowMs, odometry, commandedSpeedMps: this.getCommandedSpeedMps(nowMs) }).events;
     } else {
       const previous = this.lastBaselineOdometry ?? odometry;
       events = mapper.step({ nowMs, odometry: odometry && previous ? {
@@ -137,15 +164,17 @@ export class LiveMap {
     return { pose, spread: this.spread?.posM ?? 0, events, logBrain };
   }
 
-  onCollision(nowMs: number): readonly SlamEvent[] {
-    const input = { nowMs, collisions: [{ duringAnimation: false, fromWallFollow: false }] };
+  onCollision(nowMs: number, options: MapCollisionOptions = {}): readonly SlamEvent[] {
+    if (this.paused) return [];
+    const input = { nowMs, collisions: [{ duringAnimation: false, fromWallFollow: false, ...options }] };
     const mapper = this.mapper;
     const events = mapper instanceof ParticleFilter
-      ? mapper.step({ ...input, commandedSpeedMps: this.effectiveCommandedSpeed(nowMs) }).events
+      ? mapper.step({ ...input, commandedSpeedMps: this.getCommandedSpeedMps(nowMs) }).events
       : mapper.step(input);
     let addedCollision = false;
     for (const event of events) {
       if (event.kind !== 'NewObstacle' && event.kind !== 'KnownObstacleHit') continue;
+      if (event.kind === 'NewObstacle') this.newObstacleAtMs = event.t;
       this.collisions.push({ x: event.x, y: event.y, known: event.kind === 'KnownObstacleHit', t: event.t });
       if (this.collisions.length > MAX_COLLISIONS) this.collisions.shift();
       addedCollision = true;
@@ -156,6 +185,9 @@ export class LiveMap {
   }
 
   reanchor(nowMs: number): readonly SlamEvent[] {
+    // The next locator sample after a lift starts a new odometry baseline.
+    if (this.paused) this.lastBaselineOdometry = undefined;
+    this.paused = false;
     const mapper = this.mapper;
     const events = mapper instanceof ParticleFilter ? mapper.reanchor(nowMs).events : [mapper.reanchor(nowMs)];
     this.appendPath(HOME_POINT);
@@ -164,6 +196,7 @@ export class LiveMap {
   }
 
   reset(seed: number): void {
+    this.paused = false;
     this.mapper = this.kind === 'slam' ? new ParticleFilter(seed) : new BaselineMapper();
     this.initialYawDeg = undefined;
     this.lastYawDeg = 0;
@@ -171,6 +204,7 @@ export class LiveMap {
     this.slamLost = false;
     this.localizationEvent = null;
     this.lastBrainLogAtMs = -Infinity;
+    this.newObstacleAtMs = null;
     this.path.length = 0;
     this.path.push(HOME_POINT);
     this.cachedPath = [HOME_POINT];

@@ -1,14 +1,19 @@
-import { PatrolBehavior, PATROL_MAX_DURATION_MS } from '../brain/behaviors/patrol';
-import type { Pose } from '../brain/map/params';
 import {
-  Bb8Controller, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
-  type Rgb, type SensorSample,
+  AutonomyController, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
+} from '../brain/behaviors';
+import type { Pose } from '../brain/map/params';
+import { CostMap } from '../brain/planning';
+import {
+  Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
+  type Rgb, type Scheduler, type SensorSample, type TimerHandle,
 } from '../controller';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
 import type { SessionEvent, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360 } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
-import { LiveMap, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
+import { mmPerSecToMPerSec } from './adapters';
+import { BrainLoop } from './brainLoop';
+import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -16,8 +21,6 @@ import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
 const SCAN_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_SPEED = 130;
 const TELEMETRY_INTERVAL_MS = 250;
-const PATROL_INTERVAL_MS = 100;
-const PATROL_SAMPLE_TIMEOUT_MS = 500;
 const TAIL_LIGHT = 255;
 
 export type RuntimeOptions = {
@@ -25,8 +28,30 @@ export type RuntimeOptions = {
   sessionStorage?: SessionStorage;
   appVersion?: string;
   phone?: { model: string | null; android: string | null };
+  scheduler?: Scheduler;
 };
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
+
+type MapPoint = readonly [number, number];
+type NavigationOverlay = {
+  plannedRoute: readonly MapPoint[];
+  frontiers: readonly MapPoint[];
+  goToTarget: MapPoint | null;
+};
+
+const NO_ROUTE: Readonly<NavigationOverlay> = { plannedRoute: [], frontiers: [], goToTarget: null };
+const NOT_LIFTED = { lifted: false, autonomyNotice: null } as const;
+
+type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: number; safeRoute: boolean }
+  | { kind: 'returnHome' };
+type Patrol = { behavior: PatrolBehavior; collision: boolean };
+type Navigation = {
+  controller: AutonomyController;
+  costMap: CostMap;
+  impactDirRad?: number;
+  lastObstacleAtMs: number | null;
+  lastMotion?: { speed: number; heading?: number };
+};
 
 type LiveMapState = {
   pose: Readonly<Pose> | null;
@@ -39,12 +64,17 @@ type LiveMapState = {
   mapParticles: Float32Array | null;
   slamLost: boolean;
   lastLocalizationEvent: LocalizationEvent | null;
-};
+  lifted: boolean;
+  autonomyNotice: Readonly<{ text: string; atMs: number }> | null;
+} & NavigationOverlay;
 
 const NO_MAP: Readonly<LiveMapState> = {
   pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
+  ...NO_ROUTE, ...NOT_LIFTED,
 };
+
+export type RuntimeMode = 'manual' | 'patrol' | Exclude<AutonomyMode, 'idle'>;
 
 /** What pushing the joystick straight up means: BB-8's own front, or away from the driver, as set by aiming. */
 export type Steering = 'robot' | 'room';
@@ -69,7 +99,7 @@ export type RuntimeSnapshot = Readonly<{
   aiming: boolean;
   aimHeadingDeg: number;
   lastError: ControllerError | null;
-  mode: 'manual' | 'patrol';
+  mode: RuntimeMode;
   sessions: readonly SessionSummary[];
   sessionError: string | null;
   latestSample: SensorSample | null;
@@ -83,8 +113,11 @@ export class Runtime {
   private readonly telemetry = new Telemetry();
   private readonly liveMap: LiveMap;
   private readonly recording: RuntimeRecording;
-  private telemetryTimer?: ReturnType<typeof setTimeout>;
-  private patrol?: { behavior: PatrolBehavior; timer: ReturnType<typeof setInterval>; startedAtMs: number; collision: boolean };
+  private readonly scheduler: Scheduler;
+  private telemetryTimer?: TimerHandle;
+  private patrol?: Patrol;
+  private autonomy?: Navigation;
+  private readonly brainLoop: BrainLoop;
   private seed = 0;
   private sessionListRequest = 0;
   private readonly listeners = new Set<() => void>();
@@ -141,7 +174,14 @@ export class Runtime {
       this.reportSessionError(cause);
       void this.finishRecording('error');
     });
-    this.controller = new Bb8Controller(transport);
+    this.scheduler = options.scheduler ?? systemScheduler;
+    this.controller = new Bb8Controller(transport, this.scheduler);
+    this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, (reason, cause) => {
+      if (this.cancelBrain(reason)) void this.sendStop('brain');
+      if (reason === 'brain-error') {
+        this.log({ k: 'diag', what: reason, detail: cause instanceof Error ? cause.message : String(cause) });
+      }
+    });
     this.controller.onStateChange(connection => {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
@@ -162,7 +202,7 @@ export class Runtime {
         this.roomFrame = 0;
         this.aimBusy = false;
         this.savedAimLed = null;
-        this.cancelPatrol('disconnect');
+        this.cancelBrain('disconnect');
         this.telemetry.clearSensors();
         if (this.snapshot.connection.kind === 'ready') {
           this.liveMap.setCommandedSpeed(0);
@@ -183,7 +223,7 @@ export class Runtime {
       this.telemetry.errorCount++;
       this.scheduleTelemetry();
       if (event.kind === 'command-error') {
-        if (this.cancelPatrol('error')) void this.sendStop('brain');
+        if (this.cancelBrain('error')) void this.sendStop('brain');
         this.report(event.error, false);
       }
     });
@@ -193,6 +233,7 @@ export class Runtime {
       this.scheduleTelemetry();
     });
     this.controller.onSample(({ sample, receivedAtMs }) => {
+      this.brainLoop.onSample(receivedAtMs);
       this.telemetry.latestSample = sample;
       this.telemetry.lastSampleAtMs = receivedAtMs;
       this.log({
@@ -200,8 +241,8 @@ export class Runtime {
         yaw: sample.yaw ?? null, ax: sample.ax ?? null, ay: sample.ay ?? null, az: sample.az ?? null,
       }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
-        const { pose, spread, events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
-        if (logBrain) this.log({ k: 'brain', pose, spread, mode: this.snapshot.mode, events }, receivedAtMs);
+        const { events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
+        if (logBrain) this.logBrain(events, receivedAtMs);
       }
       this.scheduleTelemetry();
     });
@@ -212,16 +253,22 @@ export class Runtime {
       if (this.patrol) this.patrol.collision = true;
       this.log({ k: 'collision', axis: axes, ...data }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
-        const events = this.liveMap.onCollision(receivedAtMs);
-        this.log({
-          k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread?.posM ?? 0, mode: this.snapshot.mode, events,
-        }, receivedAtMs);
+        const autonomy = this.autonomy;
+        const side = autonomy?.controller.wallFollowSide;
+        const events = this.liveMap.onCollision(receivedAtMs, { fromWallFollow: side !== undefined, side });
+        if (autonomy) {
+          const pose = this.liveMap.pose;
+          const hit = events.find(event => 'x' in event);
+          // Use the mapper's odometry-based direction; collision acceleration signs are not verified.
+          autonomy.impactDirRad = hit ? Math.atan2(hit.y - pose.y, hit.x - pose.x) : pose.theta;
+        }
+        this.logBrain(events, receivedAtMs);
       }
       this.scheduleTelemetry();
     });
     this.controller.onPower(({ state, voltage, receivedAtMs }) => {
       this.log({ k: 'power', state, voltage }, receivedAtMs);
-      if (state === POWER_CRITICAL && this.cancelPatrol('critical-battery')) void this.sendStop('brain');
+      if (state === POWER_CRITICAL && this.cancelBrain('critical-battery')) void this.sendStop('brain');
       this.update({ battery: this.controller.powerState ?? null });
     });
     this.removeTransportListener = transport.onStateChange(state => {
@@ -252,22 +299,33 @@ export class Runtime {
 
   reanchorHome(): void {
     if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
-    const nowMs = performance.now();
+    const nowMs = this.scheduler.now();
     this.log({ k: 'intent', kind: 'reanchor', source: 'button' }, nowMs);
+    if (this.cancelAutonomy('reanchor')) void this.sendStop('brain');
+    this.reanchor('button', nowMs);
+  }
+
+  private reanchor(source: 'button' | 'returnHome', nowMs: number): void {
     const events = this.liveMap.reanchor(nowMs);
-    this.log({ k: 'reanchor', source: 'button' }, nowMs);
-    this.log({
-      k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread?.posM ?? 0, mode: this.snapshot.mode, events,
-    }, nowMs);
-    this.update({ ...this.liveMapState(), lastReanchorAtMs: nowMs });
+    this.log({ k: 'reanchor', source }, nowMs);
+    this.logBrain(events, nowMs);
+    this.update({ ...this.liveMapState(), ...NOT_LIFTED, lastReanchorAtMs: nowMs });
   }
 
   resetMap(): void {
     if (this.disposed || this.snapshot.connection.kind !== 'ready') return;
+    if (this.cancelAutonomy('resetMap')) void this.sendStop('brain');
     this.seed = (this.seed + 1) >>> 0;
     this.log({ k: 'intent', kind: 'resetMap', seed: this.seed });
     this.liveMap.reset(this.seed);
+    this.liveMap.setPaused(this.snapshot.lifted);
     this.update({ ...this.liveMapState(), lastReanchorAtMs: null });
+  }
+
+  inspectCell(x: number, y: number): CellInspection | null {
+    if (this.disposed || this.aimBusy || this.snapshot.aiming || this.snapshot.connection.kind !== 'ready' ||
+        !Number.isFinite(x) || !Number.isFinite(y)) return null;
+    return this.liveMap.inspectCell(x, y);
   }
 
   getFullMapSnapshot(): LiveMapDelta | null {
@@ -349,7 +407,7 @@ export class Runtime {
   async disconnect(): Promise<void> {
     this.connectRequest = undefined;
     this.log({ k: 'intent', kind: 'disconnect' });
-    this.cancelPatrol('disconnect');
+    this.cancelBrain('disconnect');
     await this.controller.disconnect();
     if (this.recording.busy) await this.finishRecording('disconnect');
   }
@@ -357,12 +415,12 @@ export class Runtime {
   setJoystick(x: number, y: number): void {
     if (this.disposed || this.aimBusy || this.snapshot.aiming) return;
     this.log({ k: 'intent', kind: 'joystick', x, y, frame: this.frameDeg() });
-    if (this.cancelPatrol('joystick')) void this.sendStop('brain');
+    if (this.cancelBrain('joystick')) void this.sendStop('brain');
     // One frame per touch: re-reading BB-8's heading while it turns to obey would spin it forever.
     this.driveFrame ??= this.frameDeg();
     const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed, this.driveFrame);
     if (command) {
-      this.liveMap.setCommandedSpeed(command.kind === 'roll' ? command.speed : 0, performance.now());
+      this.liveMap.setCommandedSpeed(command.kind === 'roll' ? command.speed : 0, this.scheduler.now());
       this.log({ k: 'cmd', source: 'joystick', ...command });
     }
     this.publishHeading();
@@ -377,7 +435,7 @@ export class Runtime {
     this.log({ k: 'intent', kind: 'stop' });
     this.driveFrame = null;
     this.publishHeading();
-    this.cancelPatrol('stop');
+    this.cancelBrain('stop');
     await this.sendStop('joystick');
   }
 
@@ -394,7 +452,7 @@ export class Runtime {
     this.aimBusy = true;
     this.savedAimLed = this.snapshot.ledColor;
     this.log({ k: 'intent', kind: 'beginAim' });
-    this.cancelPatrol('aim');
+    this.cancelBrain('aim');
     this.liveMap.setCommandedSpeed(0);
 
     const result = await this.controller.beginAim();
@@ -523,27 +581,23 @@ export class Runtime {
     this.lifetimeCleanup?.();
     this.removeTransportListener();
     this.listeners.clear();
-    this.cancelPatrol('disconnect');
-    if (this.telemetryTimer !== undefined) clearTimeout(this.telemetryTimer);
+    this.cancelBrain('disconnect');
+    if (this.telemetryTimer !== undefined) this.scheduler.clearTimeout(this.telemetryTimer);
     await Promise.all([this.stopScan(), this.controller.dispose()]);
     await this.finishRecording('disconnect');
   }
 
   startPatrol(): void {
-    if (this.disposed || this.patrol || this.aimBusy || this.snapshot.aiming ||
-        this.snapshot.connection.kind !== 'ready' || this.snapshot.maxSpeed === 0 ||
-        this.controller.powerState?.state === POWER_CRITICAL) return;
-
+    if (this.patrol || !this.canStartBrain()) return;
+    this.cancelAutonomy('patrol');
     const heading = this.controller.headingDeg;
-    const startedAtMs = performance.now();
-    const behavior = new PatrolBehavior(this.seed, heading);
-    const timer = setInterval(this.stepPatrol, PATROL_INTERVAL_MS);
-    this.patrol = { behavior, timer, startedAtMs, collision: false };
+    this.patrol = { behavior: new PatrolBehavior(this.seed, heading), collision: false };
     this.log({ k: 'intent', kind: 'startPatrol', heading, seed: this.seed });
     this.log({ k: 'behavior', name: 'patrol' });
     void this.sendStop('brain');
+    this.brainLoop.start(this.telemetry.lastSampleAtMs);
     this.update({ mode: 'patrol' });
-    this.stepPatrol();
+    this.brainLoop.tick();
   }
 
   async stopPatrol(): Promise<void> {
@@ -551,45 +605,176 @@ export class Runtime {
     if (this.cancelPatrol('user')) await this.sendStop('brain');
   }
 
-  private readonly stepPatrol = (): void => {
-    const patrol = this.patrol;
-    if (!patrol) return;
-    const nowMs = performance.now();
-    const lastSample = this.telemetry.lastSampleAtMs;
-    if (nowMs - Math.max(lastSample ?? -Infinity, patrol.startedAtMs) >= PATROL_SAMPLE_TIMEOUT_MS) {
-      if (this.cancelPatrol('sensor-timeout')) void this.sendStop('brain');
-      return;
+  startExplore(): void {
+    this.startAutonomy({ kind: 'startExplore' });
+  }
+
+  goTo(x: number, y: number, safeRoute = false): void {
+    if (Number.isFinite(x) && Number.isFinite(y)) this.startAutonomy({ kind: 'goTo', x, y, safeRoute });
+  }
+
+  returnHome(): void {
+    this.startAutonomy({ kind: 'returnHome' });
+  }
+
+  async stopAutonomy(): Promise<void> {
+    if (this.disposed || this.aimBusy || this.snapshot.aiming || this.controller.state.kind !== 'ready') return;
+    if (this.cancelAutonomy('user')) await this.sendStop('brain');
+  }
+
+  private canStartBrain(): boolean {
+    return !this.disposed && !this.aimBusy && !this.snapshot.aiming && !this.snapshot.lifted &&
+      this.snapshot.connection.kind === 'ready' && this.snapshot.maxSpeed > 0 &&
+      this.controller.powerState?.state !== POWER_CRITICAL;
+  }
+
+  private startAutonomy(intent: AutonomyIntent): void {
+    if (!this.canStartBrain()) return;
+    this.cancelBrain('navigation');
+    const controller = new AutonomyController();
+    switch (intent.kind) {
+      case 'startExplore': controller.startExplore(); break;
+      case 'goTo': controller.startGoTo({ x: intent.x, y: intent.y }, intent.safeRoute); break;
+      case 'returnHome': controller.startReturnHome(); break;
     }
-    // Do not start moving without a fresh streaming sample.
-    if (lastSample === null || nowMs - lastSample >= PATROL_SAMPLE_TIMEOUT_MS) return;
+    this.autonomy = { controller, costMap: new CostMap(), lastObstacleAtMs: this.liveMap.lastNewObstacleAtMs };
+    this.log({ k: 'intent', ...intent });
+    void this.sendStop('brain');
+    this.brainLoop.start(this.telemetry.lastSampleAtMs);
+    this.update({ mode: this.navigationMode(controller), ...this.navigationOverlay() });
+    this.brainLoop.tick();
+  }
+
+  private readonly stepBrain = (nowMs: number, acceptOutput: () => boolean): void => {
+    const sample = this.telemetry.latestSample;
+    if (this.patrol) this.stepPatrol(this.patrol, nowMs, acceptOutput);
+    else if (this.autonomy && sample) this.stepAutonomy(this.autonomy, nowMs, sample, acceptOutput);
+  };
+
+  private stepPatrol(patrol: Patrol, nowMs: number, acceptOutput: () => boolean): void {
     const batteryState = this.controller.powerState?.state ?? null;
     const { command, status } = patrol.behavior.step({ nowMs, collision: patrol.collision, batteryState });
     patrol.collision = false;
+    if (!acceptOutput()) return;
     if (status === 'stopped') {
       this.cancelPatrol(batteryState === POWER_CRITICAL ? 'critical-battery' : 'duration');
       void this.sendStop('brain');
-    } else if (command.kind === 'roll') {
-      const speed = Math.min(command.speed, this.snapshot.maxSpeed);
-      this.liveMap.setCommandedSpeed(speed, nowMs);
-      this.log({ k: 'cmd', kind: 'roll', speed, heading: command.headingDeg, source: 'brain' }, nowMs);
-      this.controller.roll(speed, command.headingDeg);
-      this.publishHeading();
-    } else if (command.kind === 'rotate') {
-      this.liveMap.setCommandedSpeed(0);
-      this.log({ k: 'cmd', kind: 'rotate', heading: command.headingDeg, source: 'brain' }, nowMs);
-      this.controller.rotateInPlace(command.headingDeg);
+    } else this.applyBrainCommand(command, nowMs);
+  }
+
+  private stepAutonomy(nav: Navigation, nowMs: number, sample: SensorSample, acceptOutput: () => boolean): void {
+    const { controller, costMap, impactDirRad } = nav;
+    const pose = this.liveMap.pose;
+    const side = controller.wallFollowSide;
+    const { ax, ay, az, vx, vy } = sample;
+    const lastObstacleAtMs = this.liveMap.lastNewObstacleAtMs;
+    const newObstacle = nav.lastObstacleAtMs !== lastObstacleAtMs;
+    nav.impactDirRad = undefined;
+    nav.lastObstacleAtMs = lastObstacleAtMs;
+    const result = controller.step({
+      nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle,
+      confidence: this.liveMap.confidence ?? 1, lost: this.liveMap.lost,
+      maxSpeed: this.snapshot.maxSpeed, batteryState: this.controller.powerState?.state ?? null,
+      collision: impactDirRad !== undefined, impactDirRad: impactDirRad ?? pose.theta,
+      measuredSpeedMps: mmPerSecToMPerSec(Math.hypot(vx ?? 0, vy ?? 0)),
+      commandedSpeedMps: this.liveMap.getCommandedSpeedMps(nowMs),
+      accel: ax !== undefined && ay !== undefined && az !== undefined ? { ax, ay, az } : undefined,
+    });
+    if (!acceptOutput()) return;
+
+    const mode = this.navigationMode(controller);
+    const events: unknown[] = [...(result.events ?? [])];
+    let lifted = false;
+    let reanchor = false;
+    for (const event of result.events ?? []) {
+      switch (event.kind) {
+        case 'BehaviorChanged':
+          this.log({ k: 'behavior', name: event.to === 'WallFollow' && result.wallFollowSide
+            ? `WallFollow:${result.wallFollowSide}` : event.to === 'Manual' ? 'manual' : event.to }, nowMs);
+          break;
+        case 'SoftCollision': {
+          events.push(...this.liveMap.onCollision(nowMs, { fromWallFollow: side !== undefined, side, softCollision: true }));
+          break;
+        }
+        case 'Lifted':
+          lifted = true;
+          this.liveMap.setPaused(true);
+          break;
+        case 'ReanchorRequested':
+          reanchor = true;
+          break;
+      }
+    }
+    if (events.length) this.logBrain(events, nowMs, mode);
+    this.applyBrainCommand(mode === 'manual' ? { kind: 'stop' } : result.command, nowMs, nav);
+    if (this.autonomy !== nav) return;
+    if (mode === 'manual') {
+      this.autonomy = undefined;
+      this.brainLoop.stop();
+    }
+    if (mode !== this.snapshot.mode || lifted) this.update({
+      mode, ...this.navigationOverlay(),
+      ...(lifted && { lifted: true, autonomyNotice: { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs } }),
+    });
+    if (reanchor) this.reanchor('returnHome', nowMs);
+  }
+
+  private applyBrainCommand(command: BehaviorCommand, nowMs: number, nav?: Navigation): void {
+    if (command.kind === 'none') return;
+    const speed = command.kind === 'roll' ? Math.min(command.speed, this.snapshot.maxSpeed) : 0;
+    const heading = command.kind === 'stop' ? undefined : command.headingDeg;
+    this.liveMap.setCommandedSpeed(speed, nowMs);
+    // Identical requests refresh map telemetry, not motor writes; the controller owns keepalive.
+    if (nav?.lastMotion?.speed === speed && nav.lastMotion.heading === heading) return;
+    if (nav) nav.lastMotion = { speed, heading };
+    if (command.kind === 'stop') {
+      void this.sendStop('brain');
+    } else {
+      this.log({ k: 'cmd', kind: command.kind, heading, ...(command.kind === 'roll' && { speed }), source: 'brain' }, nowMs);
+      if (command.kind === 'roll') this.controller.roll(speed, command.headingDeg);
+      else this.controller.rotateInPlace(command.headingDeg);
       this.publishHeading();
     }
-  };
+  }
+
+  private cancelBrain(reason: string): boolean {
+    return this.cancelPatrol(reason) || this.cancelAutonomy(reason);
+  }
 
   private cancelPatrol(reason: string): boolean {
     if (!this.patrol) return false;
-    clearInterval(this.patrol.timer);
     this.patrol = undefined;
+    this.brainLoop.stop();
     this.log({ k: 'intent', kind: 'patrolEnded', reason });
     this.log({ k: 'behavior', name: 'manual' });
     this.update({ mode: 'manual' });
     return true;
+  }
+
+  private cancelAutonomy(reason: string): boolean {
+    if (!this.autonomy) return false;
+    this.autonomy = undefined;
+    this.brainLoop.stop();
+    this.log({ k: 'intent', kind: 'autonomyEnded', reason });
+    this.log({ k: 'behavior', name: 'manual' });
+    this.update({ mode: 'manual', ...NO_ROUTE });
+    return true;
+  }
+
+  private navigationMode(controller: AutonomyController): RuntimeMode {
+    const { mode } = controller;
+    return mode === 'idle' ? 'manual' : mode;
+  }
+
+  private navigationOverlay(): NavigationOverlay {
+    const controller = this.autonomy?.controller;
+    if (!controller) return NO_ROUTE;
+    const target = controller.goToTarget;
+    return {
+      plannedRoute: controller.plannedRoute?.map(({ x, y }): MapPoint => [x, y]) ?? NO_ROUTE.plannedRoute,
+      frontiers: controller.frontiers.map(({ x, y }): MapPoint => [x, y]),
+      goToTarget: target ? [target.x, target.y] : null,
+    };
   }
 
   startRecording(label?: string): void {
@@ -624,8 +809,10 @@ export class Runtime {
         seed: this.seed,
         label: label?.trim().slice(0, 120) || undefined,
         startedAtMs: wallMs,
-      }, performance.now(), wallMs);
-      this.log({ k: 'behavior', name: this.snapshot.mode });
+      }, this.scheduler.now(), wallMs);
+      const controller = this.autonomy?.controller;
+      const side = controller?.wallFollowSide;
+      this.log({ k: 'behavior', name: side ? `WallFollow:${side}` : controller?.behaviorName ?? this.snapshot.mode });
       this.update({ ...this.recording.snapshot(), sessionError: null });
     } catch (cause) {
       this.reportSessionError(cause);
@@ -638,7 +825,7 @@ export class Runtime {
 
   private async finishRecording(reason: SessionStopReason): Promise<void> {
     if (!this.recording.busy) return;
-    const closed = this.recording.stop(reason, performance.now());
+    const closed = this.recording.stop(reason, this.scheduler.now());
     this.update(this.recording.snapshot());
     try {
       await closed;
@@ -686,9 +873,18 @@ export class Runtime {
     }
   }
 
+  private logBrain(events: readonly unknown[], atMs: number, mode = this.snapshot.mode): void {
+    if (!this.recording.name) return;
+    const { plannedRoute, frontiers } = this.navigationOverlay();
+    this.log({
+      k: 'brain', pose: this.liveMap.pose, spread: this.liveMap.spread?.posM ?? 0, mode, events,
+      ...(this.autonomy && { plannedRoute, frontiers }),
+    }, atMs);
+  }
+
   private log(event: SessionEvent, atMs?: number): void {
     if (!this.recording.name) return;
-    this.recording.append(event, atMs ?? performance.now());
+    this.recording.append(event, atMs ?? this.scheduler.now());
     this.scheduleTelemetry();
   }
 
@@ -698,7 +894,7 @@ export class Runtime {
 
   private scheduleTelemetry(): void {
     if (this.disposed || this.telemetryTimer !== undefined) return;
-    this.telemetryTimer = setTimeout(() => {
+    this.telemetryTimer = this.scheduler.setTimeout(() => {
       this.telemetryTimer = undefined;
       this.update({
         latestSample: this.telemetry.latestSample,
@@ -711,8 +907,9 @@ export class Runtime {
     }, TELEMETRY_INTERVAL_MS);
   }
 
-  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs'> {
+  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice'> {
     return {
+      ...this.navigationOverlay(),
       pose: this.liveMap.pose,
       mapDelta: this.liveMap.flushDelta() ?? this.snapshot.mapDelta,
       mapPath: this.liveMap.copyPath(),
@@ -740,6 +937,7 @@ export class Runtime {
 
   private report(error: ControllerError, count = true): void {
     if (count) {
+      if (this.cancelAutonomy('error')) void this.sendStop('brain');
       this.telemetry.errorCount++;
       this.log({ k: 'diag', what: 'command-error', detail: error });
       this.scheduleTelemetry();

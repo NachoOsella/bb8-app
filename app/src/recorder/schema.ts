@@ -33,7 +33,8 @@ export type SessionEvent =
   | { k: 'cmd'; kind: 'roll' | 'rotate' | 'stop'; speed?: number; heading?: number;
     source: 'joystick' | 'brain' | 'animation' }
   | { k: 'intent'; kind: string; [field: string]: unknown }
-  | { k: 'brain'; pose: { x: number; y: number; theta: number }; spread: number; mode: string; events: readonly unknown[] }
+  | { k: 'brain'; pose: { x: number; y: number; theta: number }; spread: number; mode: string; events: readonly unknown[];
+    plannedRoute?: readonly (readonly [number, number])[]; frontiers?: readonly (readonly [number, number])[] }
   | { k: 'power'; state: number; voltage: number | null }
   | { k: 'diag'; what: string; detail: unknown }
   | { k: 'mark'; label: string }

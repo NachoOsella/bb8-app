@@ -16,7 +16,10 @@ type Props = {
   ref?: Ref<DragHandle>;
 };
 
-/** BB-8 seen from above: drag it the way it should go. The dial turns as it does, so its front always shows. */
+/**
+ * BB-8 seen from above: drag it the way it should go. Wherever the finger lands is the center, so a
+ * thumb that lands off-center, with the eyes on BB-8, moves nothing until it drags.
+ */
 export function Joystick({ size, onVector, onRelease, ref }: Props) {
   const radius = size * (1 - BB8) / 2 - 8;
   const motion = useDialMotion();
@@ -24,6 +27,7 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
 
   const control = useMemo(() => {
     let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let origin: { x: number; y: number } | undefined; // where the finger landed
     let x = 0;
     let y = 0;
 
@@ -32,6 +36,7 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
     const stop = () => {
       clearInterval(heartbeat);
       heartbeat = undefined;
+      origin = undefined;
       finger.release();
       onRelease();
       motion.x.value = withTiming(0, CENTER);
@@ -40,7 +45,10 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
     };
 
     const finger = trackFinger(size, {
-      onDrag: (dx, dy) => {
+      onDrag: (fingerX, fingerY) => {
+        origin ??= { x: fingerX, y: fingerY };
+        const dx = fingerX - origin.x;
+        const dy = fingerY - origin.y;
         const reach = Math.max(radius, Math.hypot(dx, dy));
         x = dx / reach;
         y = -dy / reach; // screen y grows downward
@@ -67,7 +75,7 @@ export function Joystick({ size, onVector, onRelease, ref }: Props) {
       <View
         accessible
         accessibilityLabel="Drive joystick"
-        accessibilityHint="Touch or drag to drive BB-8. Lift your finger to stop."
+        accessibilityHint="Touch anywhere on it and drag to drive BB-8. Lift your finger to stop."
         style={[styles.well, { width: size, height: size, borderRadius: size / 2 }]}
       >
         <DialFace size={size} motion={motion} />

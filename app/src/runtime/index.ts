@@ -1,6 +1,7 @@
 import type { BleTransport } from '../transport/BleTransport';
 import { Runtime, type RuntimeOptions } from './Runtime';
 import { createRoomStorage } from './roomStorage';
+import type { AudioOutput } from './personality';
 import { createSessionStorage } from './sessionStorage';
 
 export { Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, type Steering } from './Runtime';
@@ -36,7 +37,18 @@ export function createRuntime(transport?: BleTransport, options: RuntimeOptions 
     ...options,
     sessionStorage: options.sessionStorage ?? createSessionStorage(),
     roomStorage: options.roomStorage ?? createRoomStorage(),
+    audio: options.audio !== undefined ? options.audio : createAudio(),
     appVersion: options.appVersion ?? appConfig.expo.version,
     phone: options.phone ?? phone,
   });
+}
+
+/** The phone's Web Audio context (ADR-027). A failure to start it leaves BB-8 silent, never broken. */
+function createAudio(): AudioOutput {
+  try {
+    const { AudioContext }: typeof import('react-native-audio-api') = require('react-native-audio-api');
+    return { context: new AudioContext() };
+  } catch {
+    return null;
+  }
 }

@@ -3,7 +3,7 @@
     "name": "BB-8",
     "slug": "bb8-app",
     "scheme": "bb8",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon/icon.png",
     "platforms": [

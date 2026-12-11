@@ -3,14 +3,16 @@ import type { Waypoint } from '../planning';
 import { Explore } from './Explore';
 import { GoTo } from './GoTo';
 import { Relocalize } from './Relocalize';
+import { RlExplore, type ExploreDecider, type RlExploreStats } from './RlExplore';
 import { ReturnHome } from './ReturnHome';
 import { chooseWallFollowSide, WallFollow } from './WallFollow';
 import { BATTERY_CRITICAL, BATTERY_LOW, LiftedDetector, SoftCollisionDetector } from './safety';
+import type { ExploreActionName } from './rlObservation';
 import type { AutonomyMode, BehaviorCommand, BehaviorContext, BehaviorName, BehaviorResult, BrainEvent, WallFollowSide } from './types';
 
-const MODES = { Explore: 'explore', WallFollow: 'wallFollow', GoTo: 'goTo', ReturnHome: 'returnHome', Relocalize: 'relocalize' } as const;
+const MODES = { Explore: 'explore', RlExplore: 'explore', WallFollow: 'wallFollow', GoTo: 'goTo', ReturnHome: 'returnHome', Relocalize: 'relocalize' } as const;
 
-type Navigation = Explore | GoTo | ReturnHome;
+type Navigation = Explore | RlExplore | GoTo | ReturnHome;
 type ActiveBehavior = Navigation | Relocalize | WallFollow;
 type Transition = Omit<Extract<BrainEvent, { kind: 'BehaviorChanged' }>, 't'>;
 
@@ -23,6 +25,8 @@ export class AutonomyController {
   private resetSoftCollision = false;
   private stopPending = false;
   private liftedLatch = false;
+  private lastWallFollow?: WallFollow;
+  private rlExplore?: RlExplore;
 
   get mode(): AutonomyMode {
     return this.active ? MODES[this.active.name] : 'idle';
@@ -33,7 +37,23 @@ export class AutonomyController {
   }
 
   get wallFollowSide(): WallFollowSide | undefined {
-    return this.active?.name === 'WallFollow' ? this.active.side : undefined;
+    return this.activeWallFollow?.side;
+  }
+
+  /** RlExplore's current high-level action, if the RL policy is driving exploration. */
+  get rlAction(): ExploreActionName | undefined {
+    return this.active?.name === 'RlExplore' ? this.active.action : undefined;
+  }
+
+  /** Decision counters of the latest RL exploration, kept after it ends (evaluation and session metadata). */
+  get rlStats(): Readonly<RlExploreStats> | undefined {
+    return this.rlExplore?.stats;
+  }
+
+  /** The active wall follower, including one run by RlExplore for a WallFollow action. */
+  private get activeWallFollow(): WallFollow | undefined {
+    return this.active?.name === 'WallFollow' ? this.active
+      : this.active?.name === 'RlExplore' ? this.active.wallFollow : undefined;
   }
 
   get plannedRoute(): readonly Waypoint[] | undefined {
@@ -41,8 +61,9 @@ export class AutonomyController {
   }
 
   get frontiers(): readonly Waypoint[] {
-    return this.active?.name === 'Explore' ? this.active.frontiers
-      : this.suspended?.name === 'Explore' ? this.suspended.frontiers : [];
+    const explore = this.active?.name === 'Explore' || this.active?.name === 'RlExplore' ? this.active
+      : this.suspended?.name === 'Explore' || this.suspended?.name === 'RlExplore' ? this.suspended : undefined;
+    return explore?.frontiers ?? [];
   }
 
   get goToTarget(): Waypoint | undefined {
@@ -57,8 +78,14 @@ export class AutonomyController {
     return this.liftedLatch;
   }
 
-  startExplore(): void {
-    this.start(new Explore());
+  /** Classic Explore by default; with a decider, RlExplore picks high-level actions (doc 18 §4). */
+  startExplore(options?: { decide?: ExploreDecider }): void {
+    if (!options?.decide) {
+      this.start(new Explore());
+      return;
+    }
+    this.rlExplore = new RlExplore(options.decide);
+    this.start(this.rlExplore);
   }
 
   startGoTo(target: Waypoint, safeRoute = false): void {
@@ -106,7 +133,7 @@ export class AutonomyController {
     }
 
     const behavior = this.active;
-    const wallFollow = behavior.name === 'WallFollow' ? behavior : undefined;
+    const wallFollow = this.activeWallFollow;
     const softContact = !this.resetSoftCollision && (!wallFollow || wallFollow.arcing) &&
       this.softCollision.step(ctx, wallFollow !== undefined);
     if (softContact) events.push({ kind: 'SoftCollision', t: ctx.nowMs });
@@ -120,7 +147,7 @@ export class AutonomyController {
     if (behavior.name === 'Explore' && touching) {
       return this.beginWallFollow(behavior, motionContext, events);
     }
-    if (ctx.lost && behavior.name !== 'Relocalize' && behavior.name !== 'WallFollow') {
+    if (ctx.lost && behavior.name !== 'Relocalize' && behavior.name !== 'WallFollow' && !wallFollow) {
       this.suspended = behavior;
       this.changeBehavior(new Relocalize(), 'lost');
       return this.finish(ctx, { command: { kind: 'stop' }, status: 'running' }, events);
@@ -132,7 +159,7 @@ export class AutonomyController {
       return this.beginWallFollow(behavior, { ...motionContext, collision: true }, events);
     }
     if (result.status !== 'running') {
-      if (behavior.name === 'Explore' && result.status === 'succeeded') {
+      if ((behavior.name === 'Explore' || behavior.name === 'RlExplore') && result.status === 'succeeded') {
         this.changeBehavior(new ReturnHome(), 'explorationComplete');
       } else if ((behavior.name === 'Relocalize' || behavior.name === 'WallFollow') && result.status === 'succeeded') {
         this.resumeNavigation(behavior.name === 'WallFollow');
@@ -164,6 +191,7 @@ export class AutonomyController {
     const suspended = this.suspended;
     this.suspended = undefined;
     if (suspended?.name === 'Explore') suspended.resetNavigation(afterWallFollow);
+    if (suspended?.name === 'RlExplore') suspended.resetNavigation();
     // A corrected pose invalidates the old route and any partially completed docking maneuver.
     const resumed = suspended?.name === 'GoTo' ? new GoTo(suspended.target, { safeRoute: suspended.safeRoute })
       : suspended?.name === 'ReturnHome' ? new ReturnHome() : suspended;
@@ -180,6 +208,11 @@ export class AutonomyController {
 
   private finish(ctx: BehaviorContext, result: BehaviorResult, events: BrainEvent[]): BehaviorResult {
     const { nowMs } = ctx;
+    // RlExplore starts and ends its own wall follower without a behavior change.
+    if (this.activeWallFollow !== this.lastWallFollow) {
+      this.lastWallFollow = this.activeWallFollow;
+      this.resetSoftCollision = true;
+    }
     if (this.resetSoftCollision) {
       this.softCollision.reset(nowMs);
       this.resetSoftCollision = false;

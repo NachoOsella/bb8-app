@@ -2,6 +2,11 @@ export { AutonomyController } from './AutonomyController';
 export { Explore } from './Explore';
 export { GoTo } from './GoTo';
 export { Relocalize } from './Relocalize';
+export { RL_EXPLORE_PARAMS, RlExplore, batteryObservation, frontierOptions, type ExploreDecider, type FrontierOption, type RlExploreStats } from './RlExplore';
+export {
+  ACTION_SET_VERSION, buildPolicyObservation, EXPLORE_ACTIONS, OBSERVATION, POLICY_FEATURE_VERSION, SCALAR,
+  type ExploreActionName, type PolicyObservationInput,
+} from './rlObservation';
 export { ReturnHome } from './ReturnHome';
 export { WallFollow, chooseWallFollowSide } from './WallFollow';
 export { PATROL_MAX_DURATION_MS, PatrolBehavior, type PatrolCommand, type PatrolPhase } from './patrol';

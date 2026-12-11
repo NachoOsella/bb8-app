@@ -15,7 +15,7 @@ export type SessionHeader = {
   };
   ml: {
     mapCompleter: { modelId: string | null; modelVersion: string | null; weightsSha256: string | null };
-    exploration: { policy: string; modelId: string | null; modelVersion: string | null; weightsSha256: string | null };
+    exploration: { policy: 'classic' | 'rl'; modelId: string | null; modelVersion: string | null; weightsSha256: string | null };
   };
   seed: number;
   label?: string;
@@ -40,8 +40,9 @@ export type SessionEvent =
   | { k: 'mark'; label: string }
   | { k: 'reanchor'; source: 'button' | 'returnHome' }
   | { k: 'behavior'; name: string }
-  | { k: 'ml'; modelId: string; modelVersion: string; weightsSha256: string; featureVersion: string;
-    actionSetVersion: string; policy: string; action: string };
+  /** Phase 9: a model loaded (once per session), or one RL explore decision with the chosen action. */
+  | { k: 'ml'; event: 'loaded' | 'decision'; modelId: string; modelVersion: string; weightsSha256: string;
+    featureVersion: string; actionSetVersion: string | null; policy: 'classic' | 'rl' | null; action: string | null };
 
 export type SessionStats = Readonly<{
   durationMs: number;

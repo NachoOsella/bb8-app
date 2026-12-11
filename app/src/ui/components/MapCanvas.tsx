@@ -9,7 +9,7 @@ import { useMapChunks } from '../hooks/useMapChunks';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors } from '../theme';
 import {
-  Bumps, Chunk, Frontiers, Grid, Halo, Home, Particles, Robot, Route, Target, Trail, type DrawnPose,
+  Bumps, Chunk, Frontiers, Grid, Halo, Home, Particles, Predicted, Robot, Route, Target, Trail, type DrawnPose,
 } from './mapScene';
 
 const POSE_GLIDE = { duration: 250, easing: Easing.linear }; // one snapshot interval
@@ -98,6 +98,7 @@ function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
   const goingTo = useRuntimeSnapshot(snapshot => snapshot.goToTarget);
   const target = asking ?? goingTo;
   const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
+  const predicted = useRuntimeSnapshot(snapshot => snapshot.predicted);
 
   return (
     <Canvas style={StyleSheet.absoluteFill} android={{ opaque: true }}>
@@ -106,6 +107,7 @@ function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
         {Array.from(chunks.values(), chunk => <Chunk key={chunk.key} chunk={chunk} side={side} />)}
         {/* Over the chunks, which are opaque and would hide it wherever there is a map. */}
         {layers.grid && <Grid meter={meter} />}
+        {predicted && <Predicted walls={predicted} meter={meter} />}
         {layers.frontiers && <Frontiers points={frontiers} meter={meter} />}
         {layers.path && <Trail points={path} meter={meter} />}
         {route.length > 1 && <Route points={route} meter={meter} />}

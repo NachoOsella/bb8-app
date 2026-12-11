@@ -90,6 +90,10 @@ export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
 
       <View style={styles.rail}><Rail /></View>
 
+      <PredictedWallsRow />
+
+      <View style={styles.rail}><Rail /></View>
+
       <View style={styles.section}>
         <Pressable
           accessibilityRole="button"
@@ -120,6 +124,34 @@ export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
   );
 }
 
+/** The Phase 9 research overlay: off unless switched on here, and never in BB-8's way. */
+function PredictedWallsRow() {
+  const runtime = useRuntime();
+  const on = useRuntimeSnapshot(snapshot => snapshot.predictedWalls);
+  const notice = useRuntimeSnapshot(snapshot => snapshot.mlNotice);
+  return (
+    <View style={styles.lights}>
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="Predicted walls"
+        accessibilityHint="Research overlay: walls a model guesses from the map, drawn hatched"
+        accessibilityState={{ checked: on }}
+        onPress={() => runtime.setPredictedWalls(!on)}
+        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+      >
+        <View style={styles.toggleText}>
+          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Predicted walls</Text>
+          <Body>Research overlay: hatched walls a model guesses from the map. They never block BB-8.</Body>
+          {notice && <Text maxFontSizeMultiplier={1.3} style={styles.notice}>{notice}</Text>}
+        </View>
+        <View style={[styles.pill, on && styles.pillOn]}>
+          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   content: { paddingVertical: 6 },
   section: { paddingHorizontal: EDGE, paddingVertical: 14, gap: 12 },
@@ -145,6 +177,7 @@ const styles = StyleSheet.create({
   },
   toggleText: { flex: 1, gap: 2 },
   rowTitle: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
+  notice: { color: colors.warning, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
   pressed: { opacity: 0.65 },
   pill: {
     flexDirection: 'row',

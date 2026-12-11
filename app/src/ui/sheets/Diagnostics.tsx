@@ -35,6 +35,7 @@ export function DiagnosticsBody() {
       <View style={styles.rail}><Rail /></View>
       <Link />
       <View style={styles.rail}><Rail /></View>
+      <Models />
       <Packets />
     </ScrollView>
   );
@@ -105,6 +106,21 @@ function Link() {
   );
 }
 
+/** Why a Phase 9 model is unavailable or was turned off; nothing while all is well. */
+function Models() {
+  const notice = useRuntimeSnapshot(snapshot => snapshot.mlNotice);
+  if (!notice) return null;
+  return (
+    <>
+      <View accessible style={styles.block}>
+        <Text style={styles.ink}>Models</Text>
+        <Text style={[styles.muted, styles.warning]}>{notice}</Text>
+      </View>
+      <View style={styles.rail}><Rail /></View>
+    </>
+  );
+}
+
 function Packets() {
   const live = useRuntimeSnapshot(snapshot => snapshot.diagnostics.recentPackets);
   const [held, setHeld] = useState<readonly PacketTrace[] | null>(null);
@@ -164,6 +180,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   error: { color: colors.danger },
+  warning: { color: colors.warning },
   packetsHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: space.xs },
   packetsTitle: { flex: 1 },
   packet: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, paddingVertical: 3 },

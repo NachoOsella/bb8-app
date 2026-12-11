@@ -4,7 +4,6 @@ import {
 import { MAP_PARAMS, type Pose } from '../brain/map/params';
 import { hasOccupiedWithin } from '../brain/map/raster';
 import { decodeRoomMap, encodeRoomMap } from '../brain/map/roomMap';
-import { CostMap } from '../brain/planning';
 import {
   Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
   type Rgb, type Scheduler, type SensorSample, type TimerHandle,
@@ -20,6 +19,8 @@ import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSettings } from './personality';
 import type { RoomStorage, RoomSummary } from './roomStorage';
+import type { ExplorePolicy, ModelSource } from './ml';
+import { INITIAL_ML, PredictedCostMap, RuntimeMl, type MlState } from './runtimeMl';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -44,6 +45,8 @@ export type RuntimeOptions = {
   appVersion?: string;
   phone?: { model: string | null; android: string | null };
   scheduler?: Scheduler;
+  /** Phase 9 models; the bundled artifacts when omitted. */
+  models?: ModelSource;
 };
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
 
@@ -62,7 +65,10 @@ type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: n
 type Patrol = { behavior: PatrolBehavior; collision: boolean };
 type Navigation = {
   controller: AutonomyController;
-  costMap: CostMap;
+  intent: AutonomyIntent['kind'];
+  /** An Explore whose next step comes from the RL policy (doc 18 §4). */
+  rl: boolean;
+  costMap: PredictedCostMap;
   impactDirRad?: number;
   lastObstacleAtMs: number | null;
   lastMotion?: { speed: number; heading?: number };
@@ -141,7 +147,7 @@ export type RuntimeSnapshot = Readonly<{
   collisionCount: number;
   liveStats: SessionStats | null;
   diagnostics: DiagnosticsSnapshot;
-} & RecordingSnapshot & LiveMapState>;
+} & RecordingSnapshot & LiveMapState & MlState>;
 
 export class Runtime {
   private readonly controller: Bb8Controller;
@@ -178,6 +184,7 @@ export class Runtime {
   private readonly personality: Personality;
   private moodPublishedAtMs = -Infinity;
   private batteryLowSaid = false;
+  private readonly ml: RuntimeMl;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -218,6 +225,7 @@ export class Runtime {
     liveStats: null,
     diagnostics: this.telemetry.diagnostics(),
     ...NO_MAP,
+    ...INITIAL_ML,
   };
 
   constructor(
@@ -231,6 +239,12 @@ export class Runtime {
       void this.finishRecording('error');
     });
     this.scheduler = options.scheduler ?? systemScheduler;
+    this.ml = new RuntimeMl({
+      now: () => this.scheduler.now(),
+      log: event => this.log(event),
+      publish: state => this.update(state),
+      rlLost: reason => this.fallBackToClassicExplore(reason),
+    }, options.models);
     this.reconnector = new Reconnector(this.scheduler, deviceId => void this.tryConnect(deviceId),
       reconnecting => this.update({ reconnecting }));
     this.controller = new Bb8Controller(transport, this.scheduler);
@@ -259,6 +273,7 @@ export class Runtime {
           this.update({ room: null });
         }
         const battery = this.controller.powerState ?? null;
+        this.ml.resetSession();
         this.telemetry.startSession(nowMs, battery);
         this.update({
           connection,
@@ -282,6 +297,7 @@ export class Runtime {
         this.aimBusy = false;
         this.savedAimLed = null;
         this.cancelBrain('disconnect');
+        this.ml.clear();
         this.personality.reset();
         this.telemetry.clearSensors();
         const previous = this.snapshot.connection;
@@ -335,6 +351,10 @@ export class Runtime {
       if (this.snapshot.connection.kind === 'ready') {
         const { events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
         if (logBrain) this.logBrain(events, receivedAtMs);
+        // Predictions never run under a driving finger or while aiming, so they cannot stall either.
+        if (!this.snapshot.lifted && this.driveFrame === null && !this.aimBusy && !this.snapshot.aiming) {
+          this.ml.tick(this.liveMap.grid, this.liveMap.pose, receivedAtMs, this.liveMap.lastNewObstacleAtMs);
+        }
         this.personality.tick(receivedAtMs, this.liveMap.spread?.posM ?? 0);
         if (receivedAtMs - this.moodPublishedAtMs >= MOOD_PUBLISH_MS) {
           this.moodPublishedAtMs = receivedAtMs;
@@ -413,6 +433,7 @@ export class Runtime {
 
   private reanchor(source: 'button' | 'returnHome', nowMs: number): void {
     const events = this.liveMap.reanchor(nowMs);
+    this.ml.clear();
     this.log({ k: 'reanchor', source }, nowMs);
     this.logBrain(events, nowMs);
     this.update({ ...this.liveMapState(), ...NOT_LIFTED, lastReanchorAtMs: nowMs });
@@ -425,6 +446,7 @@ export class Runtime {
     this.log({ k: 'intent', kind: 'resetMap', seed: this.seed });
     this.liveMap.reset(this.seed);
     this.liveMap.setPaused(this.snapshot.lifted);
+    this.ml.clear();
     // A cleared map is a new, unsaved one; the saved room stays on disk.
     this.update({ ...this.liveMapState(), lastReanchorAtMs: null, room: null });
   }
@@ -485,6 +507,7 @@ export class Runtime {
       const nowMs = this.scheduler.now();
       this.seed = (this.seed + 1) >>> 0;
       this.liveMap.reset(this.seed, grid);
+      this.ml.clear();
       this.log({ k: 'diag', what: 'room-loaded', detail: { roomId, name: map.meta.name, savedAtMs: map.meta.savedAtMs } }, nowMs);
       this.log({ k: 'reanchor', source: 'button' }, nowMs);
       this.update({
@@ -963,6 +986,43 @@ export class Runtime {
     this.startAutonomy({ kind: 'startExplore' });
   }
 
+  /** The predicted-wall research overlay (doc 18 §3). Loads the map completer the first time. */
+  setPredictedWalls(on: boolean): void {
+    if (this.disposed) return;
+    this.log({ k: 'intent', kind: 'setPredictedWalls', on });
+    this.ml.setPredictedWalls(on);
+  }
+
+  /** Validates the RL policy and the map completer, once, so the Map can offer RL. */
+  checkExplorePolicy(): boolean {
+    return !this.disposed && this.ml.checkRl();
+  }
+
+  /** Classic or RL Explore (doc 18 §4). Switching during an Explore restarts it the new way. */
+  setExplorePolicy(policy: ExplorePolicy): void {
+    if (this.disposed) return;
+    this.log({ k: 'intent', kind: 'setExplorePolicy', policy });
+    const before = this.ml.policySelected;
+    const chosen = this.ml.setExplorePolicy(policy);
+    const nav = this.autonomy;
+    // A return home (low battery, or the policy's own) is left to finish.
+    if (chosen === before || nav?.intent !== 'startExplore' || nav.controller.mode === 'returnHome') return;
+    if (this.canStartBrain()) this.startAutonomy({ kind: 'startExplore' });
+    else if (this.cancelAutonomy('policy')) void this.sendStop('brain');
+  }
+
+  /** The RL policy or its predictions failed: classic Explore takes over at once, or BB-8 stops. */
+  private fallBackToClassicExplore(reason: string, decisionFailed = false): void {
+    const nav = this.autonomy;
+    this.log({ k: 'diag', what: 'rl-fallback', detail: { reason } });
+    this.ml.setExplorePolicy('classic');
+    this.update({ mlNotice: `RL explore stopped: ${reason}. Exploring the classic way.` });
+    // Predictions lost on the way home change nothing: ReturnHome is classical and finishes.
+    if (!nav?.rl || (!decisionFailed && nav.controller.mode === 'returnHome')) return;
+    if (this.canStartBrain()) this.startAutonomy({ kind: 'startExplore' });
+    else if (this.cancelAutonomy('rl-error')) void this.sendStop('brain');
+  }
+
   goTo(x: number, y: number, safeRoute = false): void {
     if (Number.isFinite(x) && Number.isFinite(y)) this.startAutonomy({ kind: 'goTo', x, y, safeRoute });
   }
@@ -986,13 +1046,21 @@ export class Runtime {
     if (!this.canStartBrain()) return;
     this.cancelBrain('navigation');
     const controller = new AutonomyController();
+    let rl = false;
     switch (intent.kind) {
-      case 'startExplore': controller.startExplore(); break;
+      case 'startExplore': {
+        const decide = this.ml.startRlExplore(this.liveMap.grid, this.liveMap.pose, this.scheduler.now());
+        rl = decide !== undefined;
+        controller.startExplore(decide && { decide });
+        break;
+      }
       case 'goTo': controller.startGoTo({ x: intent.x, y: intent.y }, intent.safeRoute); break;
       case 'returnHome': controller.startReturnHome(); break;
     }
-    this.autonomy = { controller, costMap: new CostMap(), lastObstacleAtMs: this.liveMap.lastNewObstacleAtMs };
-    this.log({ k: 'intent', ...intent });
+    this.autonomy = {
+      controller, intent: intent.kind, rl, costMap: new PredictedCostMap(), lastObstacleAtMs: this.liveMap.lastNewObstacleAtMs,
+    };
+    this.log({ k: 'intent', ...intent, ...(intent.kind === 'startExplore' && { policy: rl ? 'rl' : 'classic' }) });
     void this.sendStop('brain');
     this.brainLoop.start(this.telemetry.lastSampleAtMs);
     this.update({ mode: this.navigationMode(controller), ...this.navigationOverlay() });
@@ -1025,8 +1093,10 @@ export class Runtime {
     const newObstacle = nav.lastObstacleAtMs !== lastObstacleAtMs;
     nav.impactDirRad = undefined;
     nav.lastObstacleAtMs = lastObstacleAtMs;
+    costMap.penalty = this.ml.penalty(this.liveMap.grid);
     const result = controller.step({
       nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle,
+      ...(nav.rl && { predicted: this.ml.predicted() }),
       confidence: this.liveMap.confidence ?? 1, lost: this.liveMap.lost,
       maxSpeed: this.snapshot.maxSpeed, batteryState: this.controller.powerState?.state ?? null,
       collision: impactDirRad !== undefined, impactDirRad: impactDirRad ?? pose.theta,
@@ -1035,6 +1105,12 @@ export class Runtime {
       accel: ax !== undefined && ay !== undefined && az !== undefined ? { ax, ay, az } : undefined,
     });
     if (!acceptOutput()) return;
+    const rlFailure = nav.rl ? this.ml.takeRlFailure() : null;
+    if (rlFailure) {
+      // That step's output came from a failed decision: drop it and explore the classic way.
+      this.fallBackToClassicExplore(rlFailure, true);
+      return;
+    }
 
     const mode = this.navigationMode(controller);
     const events: unknown[] = [...(result.events ?? [])];
@@ -1078,6 +1154,7 @@ export class Runtime {
     if (mode === 'manual') {
       this.autonomy = undefined;
       this.brainLoop.stop();
+      if (nav.rl) this.ml.stopRlExplore();
     }
     const notice = lifted ? { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs }
       : failureText ? { text: failureText, atMs: nowMs } : undefined;
@@ -1124,6 +1201,7 @@ export class Runtime {
 
   private cancelAutonomy(reason: string): boolean {
     if (!this.autonomy) return false;
+    if (this.autonomy.rl) this.ml.stopRlExplore();
     this.autonomy = undefined;
     this.brainLoop.stop();
     this.log({ k: 'intent', kind: 'autonomyEnded', reason });
@@ -1155,7 +1233,6 @@ export class Runtime {
     const battery = this.controller.powerState;
     const { n, m, pcnt, mask, mask2 } = DEFAULT_STREAMING;
     const maskHex = (value: number) => '0x' + value.toString(16).toUpperCase().padStart(8, '0');
-    const model = { modelId: null, modelVersion: null, weightsSha256: null };
     const N = this.liveMap.slamParticleCount;
     try {
       this.recording.start({
@@ -1180,7 +1257,7 @@ export class Runtime {
             ...(N !== undefined && { slam: { N } }),
           },
         },
-        ml: { mapCompleter: model, exploration: { ...model, policy: 'classic' } },
+        ml: this.ml.header(),
         seed: this.seed,
         label: label?.trim().slice(0, 120) || undefined,
         startedAtMs: wallMs,
@@ -1292,6 +1369,7 @@ export class Runtime {
   private forgetMap(): void {
     this.keptMapDeviceId = undefined;
     this.liveMap.reset(this.seed);
+    this.ml.clear();
     this.update({ room: null });
   }
 

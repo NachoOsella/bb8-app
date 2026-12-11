@@ -5,6 +5,7 @@ import { norm360, thetaRadToHeading } from '../../shared';
 import { TapKey } from '../components/Key';
 import { MapCanvas, type MapHandle, type MapLayers } from '../components/MapCanvas';
 import { MapNotice, Notice } from '../components/MapNotice';
+import { PolicySwitch } from '../components/PolicySwitch';
 import { Label } from '../components/Type';
 import { isCritical, measure, MODES } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
@@ -53,6 +54,7 @@ const QUESTIONS = {
 const CELL_NAMES = { free: 'Free', occupied: 'Wall', unknown: 'Unknown' } as const;
 const REPLY_SHOWN_MS = 3000;
 const THERE_M = 0.15; // as close as BB-8 gets to a target
+const CHECK_MODELS_AFTER_MS = 500; // after the sheet has opened: validating the models takes a moment
 
 export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
   const runtime = useRuntime();
@@ -69,6 +71,12 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
   const asking = useMemo(() => (spot ? [spot.x, spot.y] as const : null), [spot]);
   const stopFollowing = useCallback(() => setFollowing(false), []);
   const answered = useCallback(() => setQuestion(null), []);
+
+  // The Classic / RL switch appears only once both models validate; loaded on first open, never at start.
+  useEffect(() => {
+    const timer = setTimeout(() => runtime.checkExplorePolicy(), CHECK_MODELS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [runtime]);
 
   useEffect(() => {
     if (!reply) return;
@@ -198,6 +206,7 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
   const exploring = mode === 'explore' || mode === 'wallFollow' || mode === 'relocalize';
   const returning = mode === 'returnHome';
+  const rlAvailable = useRuntimeSnapshot(snapshot => snapshot.rlAvailable === true);
   const end = () => void runtime.stopAutonomy();
 
   return (
@@ -208,6 +217,7 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
         latched={exploring}
         onPress={exploring ? end : () => begin(() => runtime.startExplore(), 'BB-8 cannot explore right now')}
       />
+      {rlAvailable && <PolicySwitch />}
       <TapKey
         label="Return home"
         latched={returning}

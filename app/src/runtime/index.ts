@@ -5,6 +5,7 @@ import type { AudioOutput } from './personality';
 import { createSessionStorage } from './sessionStorage';
 
 export { Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, type Steering } from './Runtime';
+export type { ExplorePolicy, PredictedWalls } from './ml';
 export type { CellInspection, LiveMapDelta, LiveMapperKind, LocalizationEvent, MapCollision, MapSpread } from './liveMap';
 export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from '../brain/map/ChunkedGrid';
 export type { Pose } from '../brain/map/params';

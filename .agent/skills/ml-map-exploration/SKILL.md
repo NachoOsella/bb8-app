@@ -17,10 +17,10 @@ The design and activation gates are in [`docs/18-ml-map-exploration.md`](../../.
 3. Runtime inference lives in `app/src/brain/ml/`, pure TypeScript, deterministic, no external dependencies, and imports only `shared/`.
 4. Export Float32 tensors as `weights.bin` plus `manifest.json` with model/format/feature versions, tensor shapes/offsets, and SHA-256. Check the model-package size against the ~500 KB design budget; measure rather than assume.
 5. Do not allocate in the forward pass. Build fixed workspace buffers once and reuse them.
-6. Do not alter confirmed SLAM cells with predictions. Predicted occupancy is a separate map layer and can only add soft A* cost; it never blocks a route.
+6. Do not alter confirmed map cells with predictions. Predicted occupancy is a separate map layer and can only add soft A* cost, and only when the manifest's `gates.sim` and `gates.real` both passed (ADR-028); it never blocks a route.
 7. RL emits high-level actions only. Existing `GoTo`, `WallFollow`, `Relocalize`, and `ReturnHome` execute them under the existing safety limits. Never issue motor commands from a policy.
-8. Keep classical `Explore` as default/fallback. Do not activate either model unless it beats the classical alternative on both held-out simulator evaluation and real-session evaluation.
-9. Phase 9 requires working Phases 5 and 6. If Phase 5 chose the baseline, stop and re-plan before implementing Phase 9. RL also requires an accepted 9A model.
+8. Keep classical `Explore` as default/fallback. Do not activate either model (soft cost, RL as default) unless it beats the classical alternative on both held-out simulator evaluation and real-session evaluation. Until then the 9A prediction is a display-only overlay and RL an opt-in switch (ADR-028). Never mark `gates.real` passed without real-room or real-session evidence.
+9. Phase 9 runs on the live map of whichever mapper is running, `BaselineMapper` by default (ADR-021, re-plan in ADR-028); data, rollouts and evaluations use it. RL needs a validated 9A model because its observation includes the prediction. After any export or manifest edit, run `bun tools/ml/bundle.ts` (CI checks it with `--check`).
 10. CPU-only training is mandatory; Intel Arc is optional. Do not rely on `intel_extension_for_pytorch`; check current vendor/PyTorch docs before updating accelerator guidance.
 
 ## Work sequence

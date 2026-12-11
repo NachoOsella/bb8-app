@@ -32,6 +32,7 @@ An Android app that gives a Sphero BB-8 a second life after its official app bec
 | 16 | [References](docs/16-references.md) | Sources and further reading |
 | 17 | [Glossary](docs/17-glossary.md) | Terms used in the documentation |
 | 18 | [ML for map completion and exploration](docs/18-ml-map-exploration.md) | Offline supervised map completion, Active SLAM policy, model format, and evaluation gates |
+| 19 | [ML training record](docs/19-ml-training-record.md) | How the Phase 9 models were trained: data, commands, hyperparameters, seeds, hardware, times, results, open items |
 
 ## Stack (summary)
 

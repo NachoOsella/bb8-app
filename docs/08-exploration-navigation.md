@@ -25,7 +25,7 @@ type BehaviorResult = {
 | `Manual` | Passes the joystick through as-is (SLAM keeps running if active) | User changes mode | 1 |
 | `Patrol` | Tribute to the original app and **session collector**: moves slowly, collides, reverses, turns a random angle. No planning. | User intervenes, streaming stops, battery becomes critical, or 5 minutes pass | **2** |
 | `Explore` | Classical baseline: chooses a frontier and heads toward it; on collision, switches to `WallFollow` | No reachable frontiers remain | 6 |
-| `RlExplore` | Selects high-level exploration intents using a validated map-completion model and policy; dispatches to the existing classical behaviors | No reachable frontiers, low/critical battery, safety event, invalid model, or policy fallback | 9 |
+| `RlExplore` | Selects one of seven high-level exploration intents with the validated policy (its observation includes the 9A prediction); dispatches to `GoTo`, `WallFollow`, low-speed touches and `ReturnHome`, and falls back to the classic Explore choice when an action has no valid target (doc 18 §4) | No reachable frontiers, low/critical battery, safety event, invalid model, or policy fallback | 9 |
 | `WallFollow` | Follows the touched obstacle with intermittent contacts (§3) | See §3 | 6 |
 | `GoTo(target)` | Plans with A* and follows the route; replans after collisions | Reaches < 15 cm or no route exists | 6 |
 | `ReturnHome` | `GoTo(approach point)` + slow final approach until it touches the home walls | Touches home (re-anchor, doc 07 §5.5) | 6 |
@@ -85,7 +85,7 @@ Initial parameters (as tuned in Phase 6 simulator checks): reverse 9 cm, β = 5�
 
 - **Graph:** map cells (8-connected), diagonal cost √2.
 - **Confirmed occupancy:** blocked cell if `L > τ_block`. Unknown: traversable with extra cost (`× 2`) during exploration; blocked in `GoTo` if the user chooses "safe route."
-- **Predicted occupancy (Phase 9, doc 18):** may add a soft cost to an otherwise traversable cell, but **never marks a cell blocked and never removes a route**. Confirmed SLAM occupancy remains authoritative.
+- **Predicted occupancy (Phase 9, doc 18):** may add a soft cost (`4 · p`, unobserved cells only) to an otherwise traversable cell, but **never marks a cell blocked and never removes a route**. The cost applies only when the model's simulator and real-room gates have both passed (ADR-028), so it is off in this release. The confirmed map remains authoritative.
 - **Two-level inflation** (the first version used 10 cm hard inflation, leaving the robot inside blocked cells after almost every collision):
   - **Hard:** 1 cell (5 cm) around blocked cells → impassable.
   - **Soft:** 1 additional cell → traversable at cost `× 3`.
@@ -129,7 +129,7 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 
 - **Battery:** state 3 (low) → `ReturnHome`; if that fails → `Idle`. State 4 (critical) → immediate `stop`.
 - **Global speed limit** for autonomous modes. `RlExplore` chooses actions, not motor commands; existing classical behaviors execute them and retain their safety checks.
-- Keep `Explore` as the default and fallback. Enable `RlExplore` only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
+- Keep `Explore` as the default and fallback. `RlExplore` runs only when the user picks RL on the Map's Classic / RL switch, which appears only when both models validate and the policy's manifest records a passed simulator gate (ADR-028); it becomes a candidate for default only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
 - **Robot lifted or overturned:** any one of these signals, each lasting longer than it does in normal driving:
   - free fall: acceleration magnitude < 0.45 g for 250 ms;
   - tipped or overturned: signed `az < 0.5 g` for 800 ms (upright reads +1 g, upside down −1 g);

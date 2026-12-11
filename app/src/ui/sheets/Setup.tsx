@@ -91,6 +91,8 @@ export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
       <View style={styles.rail}><Rail /></View>
 
       <PredictedWallsRow />
+      <AssistedDrivingRow />
+      <BetterLocalizationRow />
 
       <View style={styles.rail}><Rail /></View>
 
@@ -142,6 +144,60 @@ function PredictedWallsRow() {
         <View style={styles.toggleText}>
           <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Predicted walls</Text>
           <Body>Research overlay: hatched walls a model guesses from the map. They never block BB-8.</Body>
+          {notice && <Text maxFontSizeMultiplier={1.3} style={styles.notice}>{notice}</Text>}
+        </View>
+        <View style={[styles.pill, on && styles.pillOn]}>
+          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Doc 21: off unless switched on here; corrects the map's drift from bumps and keeps trying to get home. */
+function BetterLocalizationRow() {
+  const runtime = useRuntime();
+  const on = useRuntimeSnapshot(snapshot => snapshot.betterLocalization);
+  return (
+    <View style={styles.lights}>
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="Better localization and return home"
+        accessibilityHint="Corrects the map's drift from wall bumps and keeps trying to get home"
+        accessibilityState={{ checked: on }}
+        onPress={() => runtime.setBetterLocalization(!on)}
+        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+      >
+        <View style={styles.toggleText}>
+          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Better localization & return home</Text>
+          <Body>Straightens the map from wall bumps and keeps trying to get home. Starts the next time BB-8 is at home.</Body>
+        </View>
+        <View style={[styles.pill, on && styles.pillOn]}>
+          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Assisted driving (doc 20): off unless switched on here; it can only slow or bend the joystick. */
+function AssistedDrivingRow() {
+  const runtime = useRuntime();
+  const on = useRuntimeSnapshot(snapshot => snapshot.assistedDriving);
+  const notice = useRuntimeSnapshot(snapshot => snapshot.assistNotice);
+  return (
+    <View style={styles.lights}>
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="Assisted driving"
+        accessibilityHint="Slows or bends the joystick away from obstacles already on the map"
+        accessibilityState={{ checked: on }}
+        onPress={() => runtime.setAssistedDriving(!on)}
+        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+      >
+        <View style={styles.toggleText}>
+          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Assisted driving</Text>
+          <Body>Slows or bends the joystick away from walls already on the map. Never faster than your thumb.</Body>
           {notice && <Text maxFontSizeMultiplier={1.3} style={styles.notice}>{notice}</Text>}
         </View>
         <View style={[styles.pill, on && styles.pillOn]}>

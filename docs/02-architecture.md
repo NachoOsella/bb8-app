@@ -158,6 +158,8 @@ Valid transitions live in `controller/connectionMachine.ts` (connection) and `br
 
 Runtime sends `stop` if the brain produces no output in 500 ms or throws an exception. **But in single-threaded JavaScript, an infinite loop inside `brain.step()` also blocks the watchdog.** The actual safety net is the **firmware motion timeout** (doc 04 D6): if available, configure it to ~1.5 s; because the app resends `roll` every 500 ms (keepalive), if the app hangs, those resends stop and the robot stops by itself. If D6 confirms that the BB-8 does not have this timeout, a hang leaves the robot rolling until it hits something; this is accepted because autonomous speeds are low. If the brain moves to worklets (ADR-013), the watchdog on the main thread becomes effective.
 
+A frozen phone is not a hung brain (ADR-031). When the loop itself could not run for 500 ms (no tick, watchdog or sample), it restarts both deadlines and steps on the next tick, once the queued samples have arrived; a step that alone runs past 500 ms has its output dropped and STOP sent. Three late events in a row still end the loop as `brain-timeout`, and silent sensors still stop it at 500 ms. Every end of the loop shows a notice on the Map, and every late event is logged as `diag brain-late`.
+
 ## Persistence
 
 | Data | Location | Format |

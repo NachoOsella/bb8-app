@@ -167,6 +167,14 @@ All numeric criteria are design gates, not verified results. Parameter counts, o
 
 **Phase 9 acceptance:** each model made active passes its simulator and real-session gate. A model that does not pass stays inactive; close/re-plan the ML branch with an ADR rather than weakening the safety or evidence criteria.
 
+### After Phase 9 — a several-times better experience ([doc 22](22-rl-experience.md))
+
+- [x] Three short-experiment tracks in the simulator: localization and return home ([21a](21a-research-a-localization-experiments.md)), exploration ([22a](22a-research-b-exploration-experiments.md)), driving ([20a](20a-research-c-driving-experiments.md)).
+- [x] **Better localization & return home** (ADR-030): simulator gate passed, return home 63.3% → 96.7%; one Setup switch, off by default ([doc 21](21-localization-return-home.md)).
+- [x] Assisted driving (ADR-029): trained once, simulator gate failed, shipped inactive and hidden ([doc 20](20-assisted-driving.md)).
+- [x] The brain loop survives a frozen phone and every stop shows a reason on the Map (ADR-031); the v0.5.0 report of modes standing still on the robot.
+- [ ] Phone tests: [localization and return home](manual-tests/localization-return-home.md), the autonomy stops step of the [Phase 6 test](manual-tests/phase-6-autonomy.md). **Nothing has run on the robot.**
+
 ---
 
 ## Ideas for later (no phase)

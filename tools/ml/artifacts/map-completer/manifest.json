@@ -1,0 +1,681 @@
+{
+  "format": "bb8-ml-model",
+  "formatVersion": 1,
+  "modelId": "map-completer",
+  "modelVersion": "1.0.0",
+  "architecture": "map-completer-unet-v1",
+  "featureVersion": 1,
+  "weights": {
+    "file": "weights.bin",
+    "byteOrder": "little-endian",
+    "byteLength": 126460,
+    "sha256": "da80e189a60a2a4fe7c114e77ac3ae9a1d6ddfa0450ff0f5f90c9b69e9bd944f"
+  },
+  "tensors": [
+    {
+      "name": "enc0.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        3,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 0,
+      "byteLength": 108
+    },
+    {
+      "name": "enc0.0.dw.bias",
+      "shape": [
+        3
+      ],
+      "dtype": "float32",
+      "offsetBytes": 108,
+      "byteLength": 12
+    },
+    {
+      "name": "enc0.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        3,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 120,
+      "byteLength": 192
+    },
+    {
+      "name": "enc0.0.pw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 312,
+      "byteLength": 64
+    },
+    {
+      "name": "enc0.1.dw.weight",
+      "shape": [
+        3,
+        3,
+        16,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 376,
+      "byteLength": 576
+    },
+    {
+      "name": "enc0.1.dw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 952,
+      "byteLength": 64
+    },
+    {
+      "name": "enc0.1.pw.weight",
+      "shape": [
+        1,
+        1,
+        16,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 1016,
+      "byteLength": 1024
+    },
+    {
+      "name": "enc0.1.pw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 2040,
+      "byteLength": 64
+    },
+    {
+      "name": "enc1.down.dw.weight",
+      "shape": [
+        3,
+        3,
+        16,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 2104,
+      "byteLength": 576
+    },
+    {
+      "name": "enc1.down.dw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 2680,
+      "byteLength": 64
+    },
+    {
+      "name": "enc1.down.pw.weight",
+      "shape": [
+        1,
+        1,
+        16,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 2744,
+      "byteLength": 2048
+    },
+    {
+      "name": "enc1.down.pw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 4792,
+      "byteLength": 128
+    },
+    {
+      "name": "enc1.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        32,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 4920,
+      "byteLength": 1152
+    },
+    {
+      "name": "enc1.0.dw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 6072,
+      "byteLength": 128
+    },
+    {
+      "name": "enc1.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        32,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 6200,
+      "byteLength": 4096
+    },
+    {
+      "name": "enc1.0.pw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 10296,
+      "byteLength": 128
+    },
+    {
+      "name": "enc2.down.dw.weight",
+      "shape": [
+        3,
+        3,
+        32,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 10424,
+      "byteLength": 1152
+    },
+    {
+      "name": "enc2.down.dw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 11576,
+      "byteLength": 128
+    },
+    {
+      "name": "enc2.down.pw.weight",
+      "shape": [
+        1,
+        1,
+        32,
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 11704,
+      "byteLength": 6144
+    },
+    {
+      "name": "enc2.down.pw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 17848,
+      "byteLength": 192
+    },
+    {
+      "name": "enc2.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        48,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 18040,
+      "byteLength": 1728
+    },
+    {
+      "name": "enc2.0.dw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 19768,
+      "byteLength": 192
+    },
+    {
+      "name": "enc2.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        48,
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 19960,
+      "byteLength": 9216
+    },
+    {
+      "name": "enc2.0.pw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 29176,
+      "byteLength": 192
+    },
+    {
+      "name": "bott.down.dw.weight",
+      "shape": [
+        3,
+        3,
+        48,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 29368,
+      "byteLength": 1728
+    },
+    {
+      "name": "bott.down.dw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 31096,
+      "byteLength": 192
+    },
+    {
+      "name": "bott.down.pw.weight",
+      "shape": [
+        1,
+        1,
+        48,
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 31288,
+      "byteLength": 12288
+    },
+    {
+      "name": "bott.down.pw.bias",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 43576,
+      "byteLength": 256
+    },
+    {
+      "name": "bott.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        64,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 43832,
+      "byteLength": 2304
+    },
+    {
+      "name": "bott.0.dw.bias",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 46136,
+      "byteLength": 256
+    },
+    {
+      "name": "bott.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        64,
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 46392,
+      "byteLength": 16384
+    },
+    {
+      "name": "bott.0.pw.bias",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 62776,
+      "byteLength": 256
+    },
+    {
+      "name": "dec2.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        112,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 63032,
+      "byteLength": 4032
+    },
+    {
+      "name": "dec2.0.dw.bias",
+      "shape": [
+        112
+      ],
+      "dtype": "float32",
+      "offsetBytes": 67064,
+      "byteLength": 448
+    },
+    {
+      "name": "dec2.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        112,
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 67512,
+      "byteLength": 21504
+    },
+    {
+      "name": "dec2.0.pw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 89016,
+      "byteLength": 192
+    },
+    {
+      "name": "dec2.1.dw.weight",
+      "shape": [
+        3,
+        3,
+        48,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 89208,
+      "byteLength": 1728
+    },
+    {
+      "name": "dec2.1.dw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 90936,
+      "byteLength": 192
+    },
+    {
+      "name": "dec2.1.pw.weight",
+      "shape": [
+        1,
+        1,
+        48,
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 91128,
+      "byteLength": 9216
+    },
+    {
+      "name": "dec2.1.pw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 100344,
+      "byteLength": 192
+    },
+    {
+      "name": "dec1.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        80,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 100536,
+      "byteLength": 2880
+    },
+    {
+      "name": "dec1.0.dw.bias",
+      "shape": [
+        80
+      ],
+      "dtype": "float32",
+      "offsetBytes": 103416,
+      "byteLength": 320
+    },
+    {
+      "name": "dec1.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        80,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 103736,
+      "byteLength": 10240
+    },
+    {
+      "name": "dec1.0.pw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 113976,
+      "byteLength": 128
+    },
+    {
+      "name": "dec1.1.dw.weight",
+      "shape": [
+        3,
+        3,
+        32,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 114104,
+      "byteLength": 1152
+    },
+    {
+      "name": "dec1.1.dw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 115256,
+      "byteLength": 128
+    },
+    {
+      "name": "dec1.1.pw.weight",
+      "shape": [
+        1,
+        1,
+        32,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 115384,
+      "byteLength": 4096
+    },
+    {
+      "name": "dec1.1.pw.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 119480,
+      "byteLength": 128
+    },
+    {
+      "name": "dec0.0.dw.weight",
+      "shape": [
+        3,
+        3,
+        48,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 119608,
+      "byteLength": 1728
+    },
+    {
+      "name": "dec0.0.dw.bias",
+      "shape": [
+        48
+      ],
+      "dtype": "float32",
+      "offsetBytes": 121336,
+      "byteLength": 192
+    },
+    {
+      "name": "dec0.0.pw.weight",
+      "shape": [
+        1,
+        1,
+        48,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 121528,
+      "byteLength": 3072
+    },
+    {
+      "name": "dec0.0.pw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 124600,
+      "byteLength": 64
+    },
+    {
+      "name": "dec0.1.dw.weight",
+      "shape": [
+        3,
+        3,
+        16,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 124664,
+      "byteLength": 576
+    },
+    {
+      "name": "dec0.1.dw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 125240,
+      "byteLength": 64
+    },
+    {
+      "name": "dec0.1.pw.weight",
+      "shape": [
+        1,
+        1,
+        16,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 125304,
+      "byteLength": 1024
+    },
+    {
+      "name": "dec0.1.pw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 126328,
+      "byteLength": 64
+    },
+    {
+      "name": "head.weight",
+      "shape": [
+        1,
+        1,
+        16,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 126392,
+      "byteLength": 64
+    },
+    {
+      "name": "head.bias",
+      "shape": [
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 126456,
+      "byteLength": 4
+    }
+  ],
+  "metadata": {
+    "gates": {
+      "sim": "passed",
+      "real": "pending"
+    },
+    "decisionThreshold": 0.39,
+    "training": {
+      "datasetSplitSeeds": {
+        "train": {
+          "layoutSeedMin": 0,
+          "layoutSeedMax": 1999,
+          "layouts": 2000
+        },
+        "val": {
+          "layoutSeedMin": 1000000,
+          "layoutSeedMax": 1000399,
+          "layouts": 400
+        }
+      },
+      "sampleCounts": {
+        "train": 33144,
+        "val": 6557
+      },
+      "epochs": 20,
+      "batchSize": 64,
+      "lr": 0.002,
+      "weightDecay": 0.0001,
+      "posWeight": 1.0,
+      "augment": true,
+      "seed": 0,
+      "wallSeconds": 3529.0,
+      "bestEpoch": 19,
+      "bestValLoss": 0.11853013251814529,
+      "torchVersion": "2.15.0+cu132",
+      "numThreads": 4,
+      "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz"
+    },
+    "simEvaluation": {
+      "split": "test",
+      "layouts": 400,
+      "samples": 6826,
+      "scoring": "1-cell tolerance (ADR-028)",
+      "threshold": 0.39,
+      "precision": 0.908,
+      "recall": 0.4593,
+      "fpr": 0.0027,
+      "recallGain": 0.4593,
+      "recallGainBaseline": "0: no extrapolator reached precision 0.9 on val",
+      "recallDiffVsExtrapolator": -0.0975,
+      "extrapolator": {
+        "precision": 0.6031,
+        "recall": 0.5569,
+        "fpr": 0.0224
+      }
+    }
+  }
+}

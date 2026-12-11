@@ -1,6 +1,6 @@
 name: Checks
 
-# Typecheck (app + tools), layer-boundary lint, critical tests and simulator scenarios
+# Typecheck (app + tools), layer-boundary lint, critical tests, the bundled ML models check and simulator scenarios
 # on every push and pull request. The APK build stays in android-apk.yml.
 on:
   push:
@@ -47,6 +47,10 @@ jobs:
       - name: Critical tests
         working-directory: app
         run: bun test
+
+      - name: Bundled ML models
+        working-directory: app
+        run: bun run check:ml-bundle
 
       - name: Simulator scenarios
         working-directory: app

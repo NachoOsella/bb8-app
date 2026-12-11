@@ -12,10 +12,11 @@ An **Android** app built with **React Native + Expo (development build)** to con
 - Phased roadmap: [`docs/13-roadmap.md`](docs/13-roadmap.md)
 - How agents work here: [`docs/14-agent-workflow.md`](docs/14-agent-workflow.md)
 - Phase 9 ML design: [`docs/18-ml-map-exploration.md`](docs/18-ml-map-exploration.md)
+- Phase 9 training record (how the shipped models were produced, how to retrain): [`docs/19-ml-training-record.md`](docs/19-ml-training-record.md)
 
 ## Current status
 
-Phases 0–8 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
+Phases 0–8 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 9 code and offline tools are in place (ADR-028: on the baseline map, models bundled but inactive); both models are trained on the PC: the map completer passed its simulator gate (overlay available), the exploration policy failed its own (RL hidden); every real-robot check is open ([`docs/19-ml-training-record.md`](docs/19-ml-training-record.md)). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
 
 ## At the start of each session
 
@@ -64,8 +65,8 @@ docs/                ← detailed design (source of truth)
 .agent/templates/    ← templates (ADR, task, manual test, report)
 app/                 ← Expo project
   src/transport/ protocol/ controller/ brain/ sim/ expression/ recorder/ runtime/ ui/ shared/
-  src/brain/ml/        ← (future) deterministic pure-TypeScript model inference
-tools/               ← (future) replay CLI, simulator CLI, HTML viewer, offline training under ml/
+  src/brain/ml/        ← deterministic pure-TypeScript model inference (Phase 9)
+tools/               ← replay CLI, simulator CLI, HTML viewer, offline ML training under ml/
 recordings/          ← (future) recorded sessions (.ndjson)
 ```
 
@@ -89,6 +90,7 @@ recordings/          ← (future) recorded sessions (.ndjson)
 | Critical tests (< 10 s) | `bun run test` |
 | Simulator scenarios (opt-in) | `bun run check:sim` |
 | Session regression (opt-in) | `bun run check:replay` |
+| Bundled ML models are current | `bun run check:ml-bundle` (regenerate: `bun tools/ml/bundle.ts` from the repo root) |
 | Types | `bun run typecheck` |
 | Lint (layer boundaries) | `bun run lint` |
 | Build and run on Android | `bunx --bun expo run:android` (in `app/`) |

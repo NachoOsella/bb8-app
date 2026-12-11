@@ -4,7 +4,7 @@ import {
   AlphaType, Circle, ColorType, DashPathEffect, FilterMode, Group, Image, MipmapMode, Path, Points, Rect, Skia,
   type SkImage, type SkPath,
 } from 'react-native-skia';
-import { CHUNK_SIZE, type ChunkSnapshot, type MapCollision } from '../../runtime';
+import { CHUNK_SIZE, type ChunkSnapshot, type MapCollision, type PredictedWalls } from '../../runtime';
 import { mapPalette } from '../../shared/mapPalette';
 import { colors } from '../theme';
 
@@ -125,6 +125,51 @@ export function Target({ at: [x, y], meter, asking }: { at: Point; meter: Scale;
 
 // A ring with four ticks across it, open in the middle.
 const CROSSHAIR = 'M-9 0A9 9 0 1 1 9 0A9 9 0 1 1 -9 0M-14 0H-5M5 0H14M0 -14V-5M0 5V14';
+
+const HATCH_M = 0.05; // between the hatch lines of predicted walls
+
+function predictedPaths({ cells, res }: PredictedWalls): { area: SkPath; hatch: SkPath } {
+  const area = Skia.PathBuilder.Make();
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let k = 0; k + 1 < cells.length; k += 2) {
+    const x = (cells[k] ?? 0) * res;
+    const y = -((cells[k + 1] ?? 0) + 1) * res;
+    area.addRect(Skia.XYWHRect(x, y, res, res));
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x + res);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y + res);
+  }
+  // Diagonals over the cells' bounds; the cells clip them.
+  const hatch = Skia.PathBuilder.Make();
+  const height = maxY - minY;
+  for (let x = minX - height; x <= maxX; x += HATCH_M) hatch.moveTo(x, maxY).lineTo(x + height, minY);
+  const paths = { area: area.detach(), hatch: hatch.detach() };
+  area.dispose();
+  hatch.dispose();
+  return paths;
+}
+
+/**
+ * Walls a model guesses from the map (Phase 9A research overlay): faint and hatched, never solid like
+ * confirmed walls. Rebuilt only when a new prediction arrives.
+ */
+export const Predicted = memo(function Predicted({ walls, meter }: { walls: PredictedWalls; meter: Scale }) {
+  const paths = useMemo(() => predictedPaths(walls), [walls]);
+  useOwned(paths.area);
+  useOwned(paths.hatch);
+  const width = useDerivedValue(() => 1.25 / meter.value);
+  if (walls.cells.length === 0) return null;
+  return (
+    <Group clip={paths.area}>
+      <Path path={paths.area} color={colors.mapWall} opacity={0.12} />
+      <Path path={paths.hatch} style="stroke" strokeWidth={width} color={colors.mapWall} opacity={0.6} />
+    </Group>
+  );
+});
 
 /** Where the map ends and BB-8 could look next. Square and amber: bumps are round, walls are cyan. */
 export const Frontiers = memo(function Frontiers({ points, meter }: { points: readonly Point[]; meter: Scale }) {

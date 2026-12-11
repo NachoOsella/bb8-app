@@ -202,9 +202,11 @@ function groupSegments(cells: readonly GridCell[], res: number, params: Planning
   return segments;
 }
 
-type Probe = { cell: GridCell; target: Waypoint; steps: number; blockedUntil: number; offset: number };
+export type FrontierProbe = { cell: GridCell; target: Waypoint; steps: number; blockedUntil: number; offset: number };
+type Probe = FrontierProbe;
 
-function probeTargets(segment: FrontierSegment, grid: ChunkedGrid, costMap: CostMap, params: PlanningParams,
+/** Deepest traversable unknown cell reached outward from the segment, one per cardinal direction. */
+export function probeTargets(segment: FrontierSegment, grid: ChunkedGrid, costMap: CostMap, params: PlanningParams,
   start: Waypoint, blacklist: FrontierBlacklist | undefined, nowMs: number): Probe[] {
   // A free median alone reveals nothing with contact-only sensing. Keep an outward probe per direction.
   const maxSteps = Math.ceil(params.frontierProbeM / grid.res);

@@ -66,6 +66,11 @@ export class Simulator {
     return this.now;
   }
 
+  /** Current true pose in the map frame, without copying the trajectory (training rewards, doc 18 §4). */
+  get truePose(): Readonly<SimPose> {
+    return { x: this.x, y: this.y, theta: this.theta };
+  }
+
   roll(speed: number, headingDeg: number, go = true): void {
     this.target = go ? wrapRad(headingToThetaRad(headingDeg) + this.headingOffset) : this.theta;
     this.targetVelocity = go ? Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)) * MPS_PER_SPEED_UNIT : 0;

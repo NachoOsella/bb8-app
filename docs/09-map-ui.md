@@ -8,15 +8,15 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 |---|---|---|
 | **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
 | **Drive** | Joystick dial, Stop, slim live readout (speed, session distance, mode), compact speed switch (Slow/Med/Fast), contextual Aim cue / Recording marks, and Aim / Patrol / Record / Map keys; compact battery header with Stats, Setup, and Disconnect links | 1–2 |
-| **Setup** | Secondary robot controls while connected: Steer from Me / BB-8, Aim shortcut, Follow my phone toggle (Me only), LED color picker, blue tail light toggle, and Diagnostics entry | 2 |
+| **Setup** | Secondary robot controls while connected: Steer from Me / BB-8, Aim shortcut, Follow my phone toggle (Me only), LED color picker, blue tail light toggle, **Predicted walls** research overlay toggle (Phase 9, off by default), and Diagnostics entry | 2, 9 |
 | **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
 | **Stats** | Two-tab sheet: **History** (current-connection live card, all-time distance/time/speeds/collisions/marks/records, recent-drives bar chart) and **Sessions** (per-session list with tap-to-inspect breakdown, share, confirmed delete) | 2 |
 | **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
 | **Expression** | Test sounds and gestures; volume; current mood | 8 |
-| **Diagnostics** | 15 s live speed/shake trace, live sensor readings, last bump, average reply time, error count, recent packets (hex) with Hold | 1–2 |
+| **Diagnostics** | 15 s live speed/shake trace, live sensor readings, last bump, average reply time, error count, **Models** notice (Phase 9: why a model is unavailable or was turned off; hidden while all is well), recent packets (hex) with Hold | 1–2, 9 |
 | **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection | ongoing |
 
-Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**: **Stats** (recordings + per-session/historical stats) or **Diagnostics**, reached from links in the header of Connect, or **Stats**, **Setup** (steering mode, lights, Diagnostics link), and **Map** on Drive. Stats and Diagnostics survive connecting and losing the connection, and Close or Android's Back closes any sheet. With no robot, an open sheet fills the screen, so history and recordings remain accessible with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading sensors or adjusting Setup. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. **Personality** opens from Setup: switches for sounds, volume, light flashes and gestures after autonomy, and keys that play each sound and gesture (ADR-027). It closes when the connection ends. **Rooms** opens from the Map sheet's **Rooms** chip: it lists the saved rooms (name, when saved, size), saves the live map (**Save** over the current room, **Save as new** with a name), loads a room after the user confirms BB-8 is on that room's home spot (ADR-026), and deletes one after an in-place confirmation. The Map, Rooms, Personality and Setup sheets exist only while connected: they close when the connection ends, and Map keeps the screen awake while open.
+Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**: **Stats** (recordings + per-session/historical stats) or **Diagnostics**, reached from links in the header of Connect, or **Stats**, **Setup** (steering mode, lights, Predicted walls, Diagnostics link), and **Map** on Drive. Stats and Diagnostics survive connecting and losing the connection, and Close or Android's Back closes any sheet. With no robot, an open sheet fills the screen, so history and recordings remain accessible with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading sensors or adjusting Setup. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. **Personality** opens from Setup: switches for sounds, volume, light flashes and gestures after autonomy, and keys that play each sound and gesture (ADR-027). It closes when the connection ends. **Rooms** opens from the Map sheet's **Rooms** chip: it lists the saved rooms (name, when saved, size), saves the live map (**Save** over the current room, **Save as new** with a name), loads a room after the user confirms BB-8 is on that room's home spot (ADR-026), and deletes one after an in-place confirmation. The Map, Rooms, Personality and Setup sheets exist only while connected: they close when the connection ends, and Map keeps the screen awake while open.
 
 While recording, `RecordingPanel` appears in the Drive middle with elapsed time, event count, and the Bump, Corner, and Slip marks. The screen stays awake while recording or patrolling. Aim, Patrol, Record, and Map are keys above the dial; a running one is lit and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
 
@@ -39,15 +39,10 @@ type UiSnapshot = {
       // copies (not views of the live grid) of chunks with a revision newer than the last sent;
       // on fullRefresh, all active chunks (~12 KB in a 5 × 5 m room)
   };
-  predictedMap?: {
-    modelId: string;
-    modelVersion: string;
-    weightsSha256: string;
-    fullRefresh: boolean;
-    chunks: Array<{ key: ChunkKey; revision: number; data: Float32Array }>;
-      // separate predicted occupancy probabilities; never merged into confirmed map
-  };
-  explorationPolicy?: 'classic' | 'rl';
+  predicted: { revision: number; res: number; cells: Int32Array } | null;
+      // Phase 9: [i, j] pairs of predicted-wall cells at or above the model's threshold;
+      // a separate layer, never merged into the confirmed map
+  explorePolicy: 'classic' | 'rl';
   particles?: Float32Array;    // x, y, w interleaved (subsampled to ≤ 100)
   path?: Array<[number, number]>;
   plannedRoute?: Array<[number, number]>;
@@ -66,6 +61,8 @@ Runtime publishes a snapshot every **250–500 ms**. The UI does not re-render e
 While connected, `LiveMap` maps during manual driving, Patrol, and autonomous navigation. Per **ADR-021**, `RuntimeOptions.mapper` defaults to `'baseline'` (`BaselineMapper`) until Phase 5 passes its doc 07 §12 exit criterion; passing `mapper: 'slam'` opts into `ParticleFilter`. `RuntimeSnapshot` exposes `pose`, `mapDelta`, `mapPath`, `mapCollisions`, `lastReanchorAtMs`, `mapConfidence`, `mapSpread`, `mapParticles`, `slamLost`, `lastLocalizationEvent`, `mode` (`'manual' | 'patrol' | 'explore' | 'wallFollow' | 'goTo' | 'returnHome' | 'relocalize'`), `plannedRoute`, `frontiers`, `goToTarget`, `lifted`, and `autonomyNotice`. In baseline mode, `mapConfidence`, `mapSpread`, `mapParticles`, and `lastLocalizationEvent` are `null` and `slamLost` is `false`. Map telemetry is published on the existing 250 ms throttle. `mapDelta` holds the latest changed chunks, tagged with a monotonic `seq`; a tick with no chunk changes keeps the same delta. Pose and overlays can update independently of the grid.
 
 Phase 6 autonomy actions on `Runtime`: `startExplore()`, `goTo(x, y, safeRoute?)`, `returnHome()`, `stopAutonomy()`, and `inspectCell(x, y)` (returning `{ state: 'free' | 'occupied' | 'unknown', logOdds, probability }`). Any manual intervention (joystick, STOP, Aim, Patrol, disconnect, map reset) or 500 ms without a fresh sensor sample cancels autonomy and sends `stop`. On `Lifted`, mapping pauses until `reanchorHome()`. On late `GoTo`/`ReturnHome`/`Relocalize` failure, `autonomyNotice` reports why BB-8 stopped.
+
+Phase 9 adds `setPredictedWalls(on)`, `checkExplorePolicy()` and `setExplorePolicy('classic' | 'rl')` to `Runtime`, and `predictedWalls`, `predicted`, `rlAvailable`, `explorePolicy` and `mlNotice` to `RuntimeSnapshot` (`runtime/runtimeMl.ts`). Import `PredictedWalls` and `ExplorePolicy` from `runtime/`.
 
 On mount, call `runtime.getFullMapSnapshot()` to hydrate the cache. Rehydrate if an incremental sequence is skipped. Apply only revisions newer than the cached revision unless `fullRefresh` is set (for example, when SLAM switches `sourceParticleId`), in which case replace the cache. On disconnect the map is cleared and full snapshots are unavailable.
 
@@ -102,7 +99,7 @@ This makes cost proportional to what changes, not map size.
 
 1. Background grid (every 50 cm) and scale.
 2. Confirmed occupancy map.
-3. Predicted occupancy (Phase 9): translucent or dashed walls, visually distinct from confirmed cells and toggleable.
+3. Predicted walls (Phase 9, ADR-028): cells the map completer predicts at or above its threshold, as a faint fill with diagonal hatching in the wall color, never solid like confirmed walls. Drawn only while Setup → **Predicted walls** is on; a new prediction arrives about every 2 s. Display only: the cells never block a route, and add no route cost while the model's real-room gate is pending.
 4. Frontiers (accent-colored points), toggleable.
 5. Traversed trajectory (polyline with decreasing opacity).
 6. Planned route (dotted line).
@@ -113,14 +110,14 @@ This makes cost proportional to what changes, not map size.
 
 ### Interaction
 
-In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point via the inverse camera transform; free cells start `goTo` immediately, occupied/unknown cells show an in-place **Go anyway** / **Cancel** row over the upper keys without resizing the map or covering STOP); **long-press** inspects a cell's `L` and probability; **Explore**, **Return home**, and **Cancel go-to** keys (latched when active); **I'm at home** (highlighted when lifted); **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, Frontiers, and (when SLAM particles are present) **Cloud** switches; **Rooms**, which opens the Rooms sheet (Phase 7, ADR-026); and **Clear**, confirmed in place. The header shows X and Y in meters and heading, prefixed with confidence or red **Lost** when SLAM is active, and a cream badge over the map names the active autonomous mode. `MapNotice` prioritizes lifted alerts (`BB-8 lifted — place at home`), re-anchor, autonomy failures, localization events, jumps over 10 cm, and tap/long-press replies. `AppShell` keeps the screen awake in every autonomous mode and while recording. Classic / RL comes in Phase 9:
+In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point via the inverse camera transform; free cells start `goTo` immediately, occupied/unknown cells show an in-place **Go anyway** / **Cancel** row over the upper keys without resizing the map or covering STOP); **long-press** inspects a cell's `L` and probability; **Explore**, **Return home**, and **Cancel go-to** keys (latched when active); **I'm at home** (highlighted when lifted); **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, Frontiers, and (when SLAM particles are present) **Cloud** switches; **Rooms**, which opens the Rooms sheet (Phase 7, ADR-026); and **Clear**, confirmed in place. The header shows X and Y in meters and heading, prefixed with confidence or red **Lost** when SLAM is active, and a cream badge over the map names the active autonomous mode. `MapNotice` prioritizes lifted alerts (`BB-8 lifted — place at home`), re-anchor, autonomy failures, localization events, jumps over 10 cm, and tap/long-press replies. `AppShell` keeps the screen awake in every autonomous mode and while recording. Phase 9 adds the Classic / RL switch next to **Explore**:
 
 - Pinch to zoom, drag to pan (with `react-native-gesture-handler` + Reanimated).
 - "Follow robot" button (center camera on pose).
 - **Tap = go to**: convert the screen point to map coordinates and send `intent: { kind: 'goTo', x, y }`. If the point is in an occupied or unknown cell, show a warning before sending.
 - Long-press a cell: show its `L` and probability (diagnostic mode).
 - **"I'm at home"** button: user confirms they placed the robot at home and SLAM re-anchors (doc 07 §5.5).
-- **Classic / RL switch (Phase 9):** Classic remains selected by default. Show RL as available only when a model passed the simulator and real-session gates in doc 18 and its manifest/hash is valid. Switching modes changes the exploration policy only; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or inference fails, fall back to Classic and report the reason.
+- **Classic / RL switch (Phase 9, `PolicySwitch`, ADR-028):** a two-option key next to **Explore**, RL marked **Exp**. Classic is selected by default and the choice is not persisted. About 500 ms after the Map sheet opens, the runtime validates both bundled models once; the switch appears only when both load (trained, matching hash, shapes and versions) and the policy's manifest records `gates.sim: "passed"`, so untrained placeholders and a policy that did not beat classic Explore in the simulator keep it hidden. RL stays an opt-in experiment until the real-session gate. Switching during an Explore restarts it the new way; a return home in progress finishes. The policy only picks high-level actions; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or a decision or prediction fails, exploration falls back to Classic at once and the reason shows in Setup and Diagnostics.
 
 ### Map jumps
 

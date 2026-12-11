@@ -10,7 +10,8 @@
     "lint": "bunx --bun eslint .",
     "typecheck:tools": "bunx --bun tsc -p ../tools/tsconfig.json",
     "check:sim": "cd .. && bun tools/checkSim.ts",
-    "check:replay": "cd .. && bun tools/checkReplay.ts"
+    "check:replay": "cd .. && bun tools/checkReplay.ts",
+    "check:ml-bundle": "cd .. && bun tools/ml/bundle.ts --check"
   },
   "dependencies": {
     "expo": "~58.1.2",

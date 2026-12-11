@@ -1,9 +1,10 @@
 import type { ChunkedGrid } from '../map/ChunkedGrid';
 import type { Pose } from '../map/params';
+import type { PredictedOccupancy } from '../map/predicted';
 import type { CostMap, Waypoint } from '../planning';
 
 export type AutonomyMode = 'idle' | 'explore' | 'wallFollow' | 'goTo' | 'returnHome' | 'relocalize';
-export type BehaviorName = 'Manual' | 'Patrol' | 'Explore' | 'WallFollow' | 'GoTo' | 'ReturnHome' | 'Relocalize';
+export type BehaviorName = 'Manual' | 'Patrol' | 'Explore' | 'RlExplore' | 'WallFollow' | 'GoTo' | 'ReturnHome' | 'Relocalize';
 export type WallFollowSide = 'left' | 'right';
 
 export type BehaviorCommand =
@@ -35,6 +36,10 @@ export type BehaviorContext = {
   maxSpeed: number;
   newObstacle?: boolean;
   duringAnimation?: boolean;
+  /** Phase 9A display layer; read only by RlExplore's observation and ConfirmPredictedWall target. */
+  predicted?: PredictedOccupancy;
+  /** Position spread (m) when the mapper has one; the baseline mapper has none. */
+  spread?: number;
 };
 
 export type BehaviorResult = {

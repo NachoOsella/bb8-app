@@ -1,0 +1,6 @@
+# Offline Phase 9 training only (doc 18 §1, §5). Nothing here ships in the app.
+# CPU is the required, supported path. These pins were installed from the default PyPI wheels
+# (`pip install torch==2.15.0` on Linux x86_64); that wheel also bundles CUDA libraries, which the
+# tools never use. The optional Intel Arc path (torch.xpu, doc 18 §5) is not pinned here.
+torch==2.15.0
+numpy==2.5.5

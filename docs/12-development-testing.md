@@ -47,9 +47,9 @@ Write a test **only** if it meets at least one of these conditions:
 | `brain/behaviors` | Real floor driving does not look like a lift; a fall or an overturned robot does | Safety / real bug |
 | `runtime` | No brain output in 500 ms → `stop` | Safety |
 | `brain` + `expression` | Collisions during an animation do not reach SLAM; canceling an animation ends with `stop` | Invariant / safety |
-| `brain/ml` (Phase 9) | **One** table-driven forward test for the exported 9A/9B models: compare outputs with fixed PyTorch reference vectors at relative tolerance ~1e-4 and verify identical repeated output | Silent cross-runtime numeric mismatch / determinism |
+| `brain/ml` (Phase 9) | **One** test, `app/src/brain/ml/forward.test.ts`, with one case per bundled model (9A map completer, 9B policy): the TypeScript forward pass matches the PyTorch reference vectors in `tools/ml/artifacts/<modelId>/reference.json` within `|a − b| ≤ 1e-4 · max(1, |b|)`, repeats bit-identically, and a weights file with one flipped bit is refused | Silent cross-runtime numeric mismatch / determinism / corrupt weights |
 
-Approximately **18 tests through Phase 8**, plus this **single** critical ML test in Phase 9 (about 19 total). No per-operator or training-loop test suite is added to `bun test`. Model-quality gates are evaluated separately with `bun run check:sim` and real sessions (doc 18). Keep the full default suite under 10 seconds.
+Approximately **18 tests through Phase 8**, plus this **single** critical ML test in Phase 9 (about 19 total; `bun test` reports its two model cases separately). No per-operator or training-loop test suite is added to `bun test`. Model-quality gates are evaluated separately with the opt-in tools in `tools/ml/` (`map-completion/evaluate.ts`, `rl/evaluate.ts`) and real sessions (doc 18). The test reads the artifacts in `tools/ml/artifacts/`; `bun run check:ml-bundle` checks that the app bundles those same bytes. Keep the full default suite under 10 seconds.
 
 If a phase seems to need many more, check whether the tests cover details rather than behavior.
 
@@ -130,7 +130,7 @@ A PC CLI for communicating with the BB-8 over Bluetooth was rejected: `@abandonw
 
 ## Continuous integration (when a remote repository exists)
 
-On each push: `bun run typecheck`, `bun run lint`, and `bun test`. Heavy checks (`check:sim`, `check:replay`) may run in CI because they do not slow down local development, but are never mandatory on the local machine. No step requires hardware.
+On each push: `bun run typecheck`, `bun run lint`, `bun test`, and `bun run check:ml-bundle` (the generated `app/src/runtime/mlModels.generated.ts` matches `tools/ml/artifacts/`). Heavy checks (`check:sim`, `check:replay`) may run in CI because they do not slow down local development, but are never mandatory on the local machine. No step requires hardware.
 
 ## Manual test strategy
 

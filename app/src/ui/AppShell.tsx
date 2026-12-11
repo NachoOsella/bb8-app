@@ -22,7 +22,7 @@ export function AppShell() {
   const busy = useRuntimeSnapshot(snapshot => snapshot.mode !== 'manual' || snapshot.recording);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const close = useCallback(() => setSheet(null), []);
-  if ((sheet === 'map' || sheet === 'rooms' || sheet === 'setup') && !ready) setSheet(null); // robot-only sheets end with the connection
+  if ((sheet === 'map' || sheet === 'rooms' || sheet === 'setup' || sheet === 'personality') && !ready) setSheet(null); // robot-only sheets end with the connection
 
   return (
     <View style={styles.shell}>

@@ -1,13 +1,15 @@
 import {
-  AutonomyController, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
+  AutonomyController, BATTERY_LOW, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
 } from '../brain/behaviors';
-import type { Pose } from '../brain/map/params';
+import { MAP_PARAMS, type Pose } from '../brain/map/params';
+import { hasOccupiedWithin } from '../brain/map/raster';
 import { decodeRoomMap, encodeRoomMap } from '../brain/map/roomMap';
 import { CostMap } from '../brain/planning';
 import {
   Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
   type Rgb, type Scheduler, type SensorSample, type TimerHandle,
 } from '../controller';
+import type { ExpressionEvent, GestureName, Mood, RecipeName, Rgb3 } from '../expression';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
 import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360, wrapDeg } from '../shared/angles';
@@ -16,6 +18,7 @@ import { mmPerSecToMPerSec } from './adapters';
 import { BrainLoop } from './brainLoop';
 import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
+import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSettings } from './personality';
 import type { RoomStorage, RoomSummary } from './roomStorage';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
@@ -28,11 +31,16 @@ const JOYSTICK_LOG_INTERVAL_MS = 100;
 const TAIL_LIGHT = 255;
 const ROOM_NAME_MAX = 40;
 const AT_HOME_M = 0.05;
+const MOOD_PUBLISH_MS = 1000;
+// A collision's magnitude at which `ouch` is at its lowest (doc 10: lower for stronger hits).
+const HARD_HIT = 400;
 
 export type RuntimeOptions = {
   mapper?: LiveMapperKind;
   sessionStorage?: SessionStorage;
   roomStorage?: RoomStorage;
+  /** Where sounds play (ADR-027); omitted or null plays none. */
+  audio?: AudioOutput;
   appVersion?: string;
   phone?: { model: string | null; android: string | null };
   scheduler?: Scheduler;
@@ -122,6 +130,12 @@ export type RuntimeSnapshot = Readonly<{
   room: Readonly<{ id: string; name: string }> | null;
   roomBusy: boolean;
   roomError: string | null;
+  /** Sounds, light flashes and gestures (doc 10, ADR-027). */
+  expression: ExpressionSettings;
+  mood: Readonly<Mood>;
+  /** The gesture playing now, as `nod` or `nod:still`. */
+  gesture: string | null;
+  audioAvailable: boolean;
   latestSample: SensorSample | null;
   lastCollision: CollisionEvent | null;
   collisionCount: number;
@@ -161,6 +175,9 @@ export class Runtime {
   /** The phone's heading, clockwise from north, and what it was when BB-8 was aimed (ADR-025). */
   private phoneHeadingDeg: number | null = null;
   private phoneHeadingAtAim: number | null = null;
+  private readonly personality: Personality;
+  private moodPublishedAtMs = -Infinity;
+  private batteryLowSaid = false;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -191,6 +208,10 @@ export class Runtime {
     room: null,
     roomBusy: false,
     roomError: null,
+    expression: DEFAULT_EXPRESSION,
+    mood: { valence: 0, arousal: 0.2, confusion: 0 },
+    gesture: null,
+    audioAvailable: false,
     latestSample: null,
     lastCollision: null,
     collisionCount: 0,
@@ -213,6 +234,8 @@ export class Runtime {
     this.reconnector = new Reconnector(this.scheduler, deviceId => void this.tryConnect(deviceId),
       reconnecting => this.update({ reconnecting }));
     this.controller = new Bb8Controller(transport, this.scheduler);
+    this.personality = this.createPersonality(options.audio ?? null);
+    this.snapshot = { ...this.snapshot, audioAvailable: this.personality.audioAvailable };
     this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, (reason, cause) => {
       if (this.cancelBrain(reason)) void this.sendStop('brain');
       if (reason === 'brain-error') {
@@ -250,6 +273,8 @@ export class Runtime {
         });
         this.publishHeading();
         this.applyTailLight();
+        this.batteryLowSaid = false;
+        if (!keptMap) this.personality.react({ kind: 'connected' });
       } else {
         this.driveFrame = null;
         this.roomFrame = 0;
@@ -257,6 +282,7 @@ export class Runtime {
         this.aimBusy = false;
         this.savedAimLed = null;
         this.cancelBrain('disconnect');
+        this.personality.reset();
         this.telemetry.clearSensors();
         const previous = this.snapshot.connection;
         const unexpected = connection.kind === 'disconnected' &&
@@ -309,6 +335,11 @@ export class Runtime {
       if (this.snapshot.connection.kind === 'ready') {
         const { events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
         if (logBrain) this.logBrain(events, receivedAtMs);
+        this.personality.tick(receivedAtMs, this.liveMap.spread?.posM ?? 0);
+        if (receivedAtMs - this.moodPublishedAtMs >= MOOD_PUBLISH_MS) {
+          this.moodPublishedAtMs = receivedAtMs;
+          this.update({ mood: this.personality.mood });
+        }
       }
       this.scheduleTelemetry();
     });
@@ -320,7 +351,11 @@ export class Runtime {
       if (this.snapshot.connection.kind === 'ready') {
         const autonomy = this.autonomy;
         const side = autonomy?.controller.wallFollowSide;
-        const events = this.liveMap.onCollision(receivedAtMs, { fromWallFollow: side !== undefined, side });
+        const duringAnimation = this.personality.animating;
+        const events = this.liveMap.onCollision(receivedAtMs, { fromWallFollow: side !== undefined, side, duringAnimation });
+        if (!duringAnimation) {
+          this.personality.react({ kind: 'collision', strength: Math.min(1, Math.max(0.2, Math.max(data.magX, data.magY) / HARD_HIT)) });
+        }
         if (autonomy) {
           const pose = this.liveMap.pose;
           const hit = events.find(event => 'x' in event);
@@ -335,6 +370,10 @@ export class Runtime {
       this.telemetry.recordPower(state, voltage, receivedAtMs);
       this.log({ k: 'power', state, voltage }, receivedAtMs);
       if (state === POWER_CRITICAL && this.cancelBrain('critical-battery')) void this.sendStop('brain');
+      if ((state === BATTERY_LOW || state === POWER_CRITICAL) && !this.batteryLowSaid) {
+        this.batteryLowSaid = true;
+        this.personality.react({ kind: 'lowBattery' });
+      }
       this.update({ battery: this.controller.powerState ?? null });
     });
     this.removeTransportListener = transport.onStateChange(state => {
@@ -579,6 +618,7 @@ export class Runtime {
     this.reconnector.cancel();
     this.forgetMap();
     this.log({ k: 'intent', kind: 'disconnect' });
+    if (this.controller.state.kind === 'ready') this.personality.react({ kind: 'disconnecting' });
     this.cancelBrain('disconnect');
     await this.controller.disconnect();
     if (this.recording.busy) await this.finishRecording('disconnect');
@@ -628,6 +668,7 @@ export class Runtime {
   async beginAim(): Promise<void> {
     const connection = this.controller.state;
     if (this.disposed || connection.kind !== 'ready' || this.aimBusy || this.snapshot.aiming) return;
+    this.personality.cancel('aim');
     this.aimBusy = true;
     this.savedAimLed = this.snapshot.ledColor;
     this.log({ k: 'intent', kind: 'beginAim' });
@@ -793,6 +834,92 @@ export class Runtime {
     this.update({ headingDeg: this.controller.headingDeg, frameDeg: this.frameDeg() });
   }
 
+  /** Changes how BB-8 expresses itself: sounds, volume, light flashes and gestures after events. */
+  setExpression(change: Partial<ExpressionSettings>): void {
+    this.log({ k: 'intent', kind: 'setExpression', ...change });
+    this.personality.configure(change);
+  }
+
+  /** Plays one sound now, even when event sounds are off (the Expression sheet). */
+  playSound(recipe: RecipeName): void {
+    if (this.disposed) return;
+    this.log({ k: 'intent', kind: 'playSound', recipe });
+    this.personality.playSound(recipe);
+  }
+
+  /** Plays a gesture. It moves only when nothing else is driving and there is room (doc 10). */
+  playGesture(name: GestureName): void {
+    if (this.disposed || this.aimBusy || this.snapshot.aiming || this.controller.state.kind !== 'ready') return;
+    this.log({ k: 'intent', kind: 'playGesture', name });
+    this.personality.playGesture(name);
+  }
+
+  cancelGesture(): void {
+    this.log({ k: 'intent', kind: 'cancelGesture' });
+    this.personality.cancel('user');
+  }
+
+  private createPersonality(audio: AudioOutput): Personality {
+    const off: Rgb = { r: 0, g: 0, b: 0 };
+    const ready = () => !this.disposed && this.controller.state.kind === 'ready';
+    return new Personality({
+      scheduler: this.scheduler,
+      audio,
+      ready,
+      idle: () => ready() && !this.patrol && !this.autonomy && !this.aimBusy && !this.snapshot.aiming &&
+        this.driveFrame === null && this.snapshot.maxSpeed > 0,
+      roomToMove: cm => {
+        if (this.snapshot.lifted) return false;
+        if (cm <= 0) return true;
+        const pose = this.liveMap.pose;
+        return !hasOccupiedWithin(this.liveMap.grid, pose.x, pose.y, MAP_PARAMS.rRobot + cm / 100, MAP_PARAMS.tauOcc);
+      },
+      headingDeg: () => this.controller.headingDeg,
+      roll: (speed, headingDeg) => {
+        const nowMs = this.scheduler.now();
+        const clamped = Math.min(speed, this.snapshot.maxSpeed);
+        const heading = norm360(Math.round(headingDeg));
+        this.liveMap.setCommandedSpeed(clamped, nowMs);
+        this.log({ k: 'cmd', kind: 'roll', speed: clamped, heading, source: 'animation' }, nowMs);
+        this.controller.roll(clamped, heading);
+        this.publishHeading();
+      },
+      rotate: headingDeg => {
+        const heading = norm360(Math.round(headingDeg));
+        this.log({ k: 'cmd', kind: 'rotate', heading, source: 'animation' });
+        this.controller.rotateInPlace(heading);
+        this.publishHeading();
+      },
+      stop: () => {
+        this.liveMap.setCommandedSpeed(0);
+        this.log({ k: 'cmd', kind: 'stop', source: 'animation' });
+        void this.controller.stop().then(result => {
+          if (!result.ok && result.error.kind !== 'not-ready') this.report(result.error);
+        });
+      },
+      showLed: ([r, g, b]: Rgb3) => void this.controller.setMainLed({ r, g, b }),
+      // Back to the color chosen in Setup; with none chosen, the light goes off.
+      restoreLed: () => void this.controller.setMainLed(this.snapshot.ledColor ?? off),
+      log: event => this.log(event as SessionEvent),
+      changed: () => this.update({
+        expression: this.personality.settings, gesture: this.personality.gestureId,
+        audioAvailable: this.personality.audioAvailable, mood: this.personality.mood,
+      }),
+    });
+  }
+
+  private expressMapEvents(events: readonly unknown[]): void {
+    for (const event of events) {
+      const kind = (event as { kind?: unknown }).kind;
+      const reaction: ExpressionEvent | undefined = kind === 'NewObstacle' ? { kind: 'newObstacle' }
+        : kind === 'KnownObstacleHit' ? { kind: 'knownObstacleHit' }
+        : kind === 'Reanchored' ? { kind: 'reanchored' }
+        : kind === 'Lost' ? { kind: 'lost' }
+        : kind === 'Relocalized' ? { kind: 'relocalized' } : undefined;
+      if (reaction) this.personality.react(reaction);
+    }
+  }
+
   clearError(): void {
     this.update({ lastError: null, sessionError: null, roomError: null });
   }
@@ -806,6 +933,7 @@ export class Runtime {
     this.removeTransportListener();
     this.listeners.clear();
     this.cancelBrain('disconnect');
+    this.personality.reset();
     if (this.telemetryTimer !== undefined) this.scheduler.clearTimeout(this.telemetryTimer);
     await Promise.all([this.stopScan(), this.controller.dispose()]);
     await this.finishRecording('disconnect');
@@ -814,6 +942,7 @@ export class Runtime {
   startPatrol(): void {
     if (this.patrol || !this.canStartBrain()) return;
     this.cancelAutonomy('patrol');
+    this.personality.cancel('patrol');
     const heading = this.controller.headingDeg;
     this.patrol = { behavior: new PatrolBehavior(this.seed, heading), collision: false };
     this.log({ k: 'intent', kind: 'startPatrol', heading, seed: this.seed });
@@ -919,6 +1048,10 @@ export class Runtime {
             ? `WallFollow:${result.wallFollowSide}` : event.to === 'Manual' ? 'manual' : event.to;
           this.log({ k: 'behavior', name: behaviorName }, nowMs);
           this.telemetry.recordBehavior(behaviorName, nowMs);
+          if (event.reason === 'explorationComplete') this.personality.react({ kind: 'explorationDone' });
+          else if (event.to === 'Manual' && event.reason === 'succeeded' && event.from === 'GoTo') {
+            this.personality.react({ kind: 'goalReached' });
+          } else if (event.to === 'Manual' && event.reason === 'failed') this.personality.react({ kind: 'autonomyFailed' });
           if (event.to === 'Manual' && event.reason === 'failed') {
             failureText = event.from === 'GoTo' ? 'Could not reach target'
               : event.from === 'ReturnHome' ? 'Could not return home'
@@ -975,7 +1108,8 @@ export class Runtime {
   }
 
   private cancelBrain(reason: string): boolean {
-    return this.cancelPatrol(reason) || this.cancelAutonomy(reason);
+    const gesture = this.personality.cancel(reason);
+    return this.cancelPatrol(reason) || this.cancelAutonomy(reason) || gesture;
   }
 
   private cancelPatrol(reason: string): boolean {
@@ -1119,6 +1253,7 @@ export class Runtime {
   }
 
   private logBrain(events: readonly unknown[], atMs: number, mode = this.snapshot.mode): void {
+    this.expressMapEvents(events);
     if (!this.recording.name) return;
     const { plannedRoute, frontiers } = this.navigationOverlay();
     this.log({

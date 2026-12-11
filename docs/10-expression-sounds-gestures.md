@@ -121,6 +121,15 @@ Gestures move the robot and shake the accelerometer. While an animation is activ
 - Before starting, the brain checks that `maxDisplacementCm` fits in the known free space around the robot; if not, replace the gesture with a lights-and-sound-only version.
 - Long dances are allowed only in `Manual` or `Idle` mode, not while mapping.
 
+## Implemented in Phase 8 (ADR-027)
+
+- `expression/mood.ts`, `expression/synth/` (`score.ts`, `player.ts`, `recipes/`), `expression/animation.ts`, `expression/Expression.ts`; `runtime/personality.ts` runs them against the robot. The audio context is injected (`RuntimeOptions.audio`).
+- Only events the default runtime emits are used: connect, collision, `NewObstacle`, `KnownObstacleHit` (mood only), re-anchor, GoTo arrival, exploration complete, autonomy failure, low battery and disconnect; `Lost`/`Relocalized` only with the opt-in SLAM mapper. The event table is in ADR-027.
+- `headingDelta` in a gesture is relative to the heading when the gesture began, and every gesture ends facing there with `stop`. `nod` is two short pushes forward (the head bobs as the carriage starts and stops), not forward and back: rolling backwards would turn BB-8 around first. `bow` and dances are not implemented.
+- A sound arriving within 400 ms of the last one plays only if it ranks higher, and replaces it.
+- Light flashes restore the Setup color (or off). Gestures after events happen only when the robot has just stopped and the user is not driving.
+- The Expression screen of this doc is the **Personality** sheet, opened from Setup.
+
 ## Tests
 
 Under doc 12 policy, mood, recipes, and gestures **have no tests**; validate by listening and viewing them on the phone's Expression screen. Only these are critical:

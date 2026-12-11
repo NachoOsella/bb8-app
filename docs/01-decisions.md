@@ -267,3 +267,22 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Merge two saved maps offline:* the live map already merges day 2 into day 1 when day 2 starts from the same home.
 - **Consequences:** `BaselineMapper`, `ParticleFilter` and `LiveMap.reset` take an optional starting grid. Day 2 is only as good as the home placement: in `bun tools/checkSim.ts --rooms` an exact home keeps day 1's coverage and precision in all three rooms, while 2 cm and 2° off drops the cluttered room's precision from 0.72 to 0.44. Needs a [phone test](manual-tests/phase-7-rooms.md).
 - **Affected docs:** 02, 07, 09, 11, 13, `docs/manual-tests/phase-7-rooms.md`.
+
+## ADR-027 — Personality: event sounds, light flashes and short gestures
+
+- **Status:** Proposed (2026-12-10). Implements doc 10 for Phase 8; installs `react-native-audio-api` per ADR-017.
+- **Context:** Phase 8 asks for mood, synthesized sounds, colors and four basic gestures, tied to events the robot really produces. Live mapping is `BaselineMapper` by default (ADR-021), so SLAM's `Lost` and `Relocalized` happen only with the opt-in mapper. BB-8 has no speaker. BLE latency for fast gestures is not measured yet (Q8).
+- **Decision:**
+  - `expression/` is pure: mood, seven recipes that compose a `Score` from mood and a seeded RNG, a Web Audio player that takes any `AudioContext`-like object, gesture timelines and an `Expression` class that turns events into a sound, a light flash and, for two events, a gesture. `runtime/personality.ts` owns timers and calls the robot; the audio context is injected through `RuntimeOptions.audio`, so tests and the simulator play no sound.
+  - Events and reactions: connect → `boot` + green; collision → `ouch` + red, lower for a harder hit; new obstacle → `curious` + amber; re-anchor at home → `relief` + blue; GoTo arrival → `chirpHappy` + green + **nod**; exploration complete → `chirpHappy`; autonomy gives up → `confused` + violet + **shake no**; low battery → `sleepy`; disconnect → `sleepy`; with SLAM on, `Lost` → `confused` and `Relocalized` → `relief`. At most one event sound per 400 ms unless the new one ranks higher (`ouch` < `curious` < `confused`/`relief` < `chirpHappy`).
+  - Gestures (`lookAround`, `nod`, `shakeNo`, `shiver`) are timelines whose headings are relative to where BB-8 faced when the gesture began, and they end facing there, stopped. A gesture moves only when nothing else is driving (no finger, Patrol, autonomy or aim), BB-8 is not lifted and the map has no obstacle within its reach (`maxDisplacementCm`); otherwise it plays its sound and lights in place. Event gestures wait 300 ms for autonomy's STOP and are skipped if the user is driving again. Any joystick touch, STOP, Patrol, autonomy, Aim, room load or disconnect cancels a gesture, and a canceled gesture that moved ends with STOP.
+  - Collisions during a gesture are passed to the map as `duringAnimation` and ignored there, and they play no `ouch`.
+  - A light flash restores the color chosen in Setup, or turns the main light off when none was chosen. The tail light is left alone.
+  - Settings live in the runtime for the session: sounds (on), volume (80%), light flashes (on), gestures after autonomy (on). The **Personality** sheet, from Setup, changes them and plays every sound and gesture on request.
+- **Rejected alternatives:**
+  - *Samples or recordings:* ADR-012; every sound is synthesized here.
+  - *Gestures during autonomy or while driving:* they would fight the planner or the finger and shake the map.
+  - *`lookAround` at the start of Explore:* delays exploration and moves BB-8 while it maps; it stays a button.
+  - *Persist the settings:* not needed to try the feature; can be added with the other settings later.
+- **Consequences:** A new native module (`react-native-audio-api` 1.0.2), so the APK has to be rebuilt. Its Expo config plugin is not listed in `app.json`: its defaults add a media foreground service and permissions that short sounds in the foreground do not need. If audio fails at runtime, sounds turn off for the session and driving continues. Gestures rely on BLE latency that is not measured; the [phone test](manual-tests/phase-8-personality.md) records how they look.
+- **Affected docs:** 09, 10, 11, 13, `docs/manual-tests/phase-8-personality.md`.

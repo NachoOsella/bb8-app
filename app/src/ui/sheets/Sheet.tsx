@@ -7,10 +7,11 @@ import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { space } from '../theme';
 import { DiagnosticsBody, DiagnosticsSubtitle } from './Diagnostics';
 import { MapBody, MapSubtitle } from './Map';
+import { RoomsBody, RoomsSubtitle } from './Rooms';
 import { SessionsBody, SessionsSubtitle } from './Sessions';
 import { SetupBody, SetupSubtitle } from './Setup';
 
-export type SheetName = 'sessions' | 'setup' | 'diagnostics' | 'map';
+export type SheetName = 'sessions' | 'setup' | 'diagnostics' | 'map' | 'rooms';
 
 type SheetProps = { onOpen: (sheet: SheetName) => void; onClose: () => void };
 type Contents = { title: string; subtitle: ReactNode; body: (props: SheetProps) => ReactNode };
@@ -23,7 +24,8 @@ const SHEETS: Record<SheetName, Contents> = {
     body: ({ onOpen, onClose }) => <SetupBody onOpenDiagnostics={() => onOpen('diagnostics')} onClose={onClose} />,
   },
   diagnostics: { title: 'Diagnostics', subtitle: <DiagnosticsSubtitle />, body: () => <DiagnosticsBody /> },
-  map: { title: 'Map', subtitle: <MapSubtitle />, body: () => <MapBody /> },
+  map: { title: 'Map', subtitle: <MapSubtitle />, body: ({ onOpen }) => <MapBody onOpenRooms={() => onOpen('rooms')} /> },
+  rooms: { title: 'Rooms', subtitle: <RoomsSubtitle />, body: ({ onOpen }) => <RoomsBody onBack={() => onOpen('map')} /> },
 };
 
 /** Takes the place of a Faceplate's header. Android's Back closes the sheet too. */

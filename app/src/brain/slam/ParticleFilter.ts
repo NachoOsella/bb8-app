@@ -28,7 +28,8 @@ export class ParticleFilter {
   private lastLowLikAt?: number;
   private lost = false;
 
-  constructor(seed: number, params?: Partial<SlamParams>) {
+  /** With a loaded room map (doc 07 §10), every particle starts at home sharing it copy-on-write. */
+  constructor(seed: number, params?: Partial<SlamParams>, initialGrid?: ChunkedGrid) {
     this.params = { ...SLAM_PARAMS, ...params };
     const { N, res, lMin, lMax, initScaleStd } = this.params;
     if (!Number.isInteger(N) || N < 1) throw new RangeError('SLAM particle count must be a positive integer');
@@ -38,7 +39,7 @@ export class ParticleFilter {
       pose: HOME,
       scale: clampScale(1 + gaussian(this.rng) * initScaleStd, this.params),
       logWeight: 0,
-      map: new ChunkedGrid(i + 1, res, lMin, lMax),
+      map: initialGrid?.cloneForOwner(i + 1) ?? new ChunkedGrid(i + 1, res, lMin, lMax),
     }));
     this.best = this.particles[0]!;
     this.nextId = N + 1;

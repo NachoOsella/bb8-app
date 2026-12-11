@@ -195,9 +195,12 @@ export class LiveMap {
     return events;
   }
 
-  reset(seed: number): void {
+  /** Starts over at home, on an empty map or on a saved room's (doc 07 §10). */
+  reset(seed: number, initialGrid?: ChunkedGrid): void {
     this.paused = false;
-    this.mapper = this.kind === 'slam' ? new ParticleFilter(seed) : new BaselineMapper();
+    this.mapper = this.kind === 'slam'
+      ? new ParticleFilter(seed, undefined, initialGrid)
+      : new BaselineMapper(undefined, initialGrid);
     this.initialYawDeg = undefined;
     this.lastYawDeg = 0;
     this.lastBaselineOdometry = undefined;

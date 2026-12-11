@@ -54,7 +54,7 @@ const CELL_NAMES = { free: 'Free', occupied: 'Wall', unknown: 'Unknown' } as con
 const REPLY_SHOWN_MS = 3000;
 const THERE_M = 0.15; // as close as BB-8 gets to a target
 
-export function MapBody() {
+export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
   const runtime = useRuntime();
   const map = useRef<MapHandle>(null);
   const [following, setFollowing] = useState(true);
@@ -131,8 +131,9 @@ export function MapBody() {
               />
             ))}
             <View style={styles.apart}>
-              <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setQuestion({ kind: 'clear' })} />
+              <Chip label="Rooms" accessibilityLabel="Save or load a room's map" onPress={onOpenRooms} />
             </View>
+            <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setQuestion({ kind: 'clear' })} />
           </View>
           <ModeBadge />
         </View>

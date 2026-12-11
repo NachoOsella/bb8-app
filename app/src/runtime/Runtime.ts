@@ -2,6 +2,7 @@ import {
   AutonomyController, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
 } from '../brain/behaviors';
 import type { Pose } from '../brain/map/params';
+import { decodeRoomMap, encodeRoomMap } from '../brain/map/roomMap';
 import { CostMap } from '../brain/planning';
 import {
   Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
@@ -15,6 +16,7 @@ import { mmPerSecToMPerSec } from './adapters';
 import { BrainLoop } from './brainLoop';
 import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
+import type { RoomStorage, RoomSummary } from './roomStorage';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -24,10 +26,13 @@ const DEFAULT_MAX_SPEED = 50; // Slow, doc 06
 const TELEMETRY_INTERVAL_MS = 250;
 const JOYSTICK_LOG_INTERVAL_MS = 100;
 const TAIL_LIGHT = 255;
+const ROOM_NAME_MAX = 40;
+const AT_HOME_M = 0.05;
 
 export type RuntimeOptions = {
   mapper?: LiveMapperKind;
   sessionStorage?: SessionStorage;
+  roomStorage?: RoomStorage;
   appVersion?: string;
   phone?: { model: string | null; android: string | null };
   scheduler?: Scheduler;
@@ -111,6 +116,12 @@ export type RuntimeSnapshot = Readonly<{
   mode: RuntimeMode;
   sessions: readonly SessionSummary[];
   sessionError: string | null;
+  /** Saved room maps (doc 07 §10), newest first. */
+  rooms: readonly RoomSummary[];
+  /** The saved room the live map was loaded from or last saved as; null for a map not saved yet. */
+  room: Readonly<{ id: string; name: string }> | null;
+  roomBusy: boolean;
+  roomError: string | null;
   latestSample: SensorSample | null;
   lastCollision: CollisionEvent | null;
   collisionCount: number;
@@ -176,6 +187,10 @@ export class Runtime {
     recordingEvents: 0,
     sessions: [],
     sessionError: null,
+    rooms: [],
+    room: null,
+    roomBusy: false,
+    roomError: null,
     latestSample: null,
     lastCollision: null,
     collisionCount: 0,
@@ -218,6 +233,7 @@ export class Runtime {
         } else {
           this.seed = Date.now() >>> 0;
           this.liveMap.reset(this.seed);
+          this.update({ room: null });
         }
         const battery = this.controller.powerState ?? null;
         this.telemetry.startSession(nowMs, battery);
@@ -370,7 +386,103 @@ export class Runtime {
     this.log({ k: 'intent', kind: 'resetMap', seed: this.seed });
     this.liveMap.reset(this.seed);
     this.liveMap.setPaused(this.snapshot.lifted);
-    this.update({ ...this.liveMapState(), lastReanchorAtMs: null });
+    // A cleared map is a new, unsaved one; the saved room stays on disk.
+    this.update({ ...this.liveMapState(), lastReanchorAtMs: null, room: null });
+  }
+
+  async refreshRooms(): Promise<void> {
+    const storage = this.options.roomStorage;
+    if (!storage || this.disposed) return;
+    try {
+      this.update({ rooms: await storage.listRooms() });
+    } catch (cause) {
+      this.reportRoomError(cause);
+    }
+  }
+
+  /**
+   * Saves the live map. With a name, as a new room; without one, over the room it came from (doc 07 §10).
+   * The map frame is anchored at home, so saving works from anywhere.
+   */
+  async saveRoom(name?: string): Promise<void> {
+    const storage = this.options.roomStorage;
+    if (!storage || this.disposed || this.snapshot.roomBusy || this.snapshot.connection.kind !== 'ready') return;
+    const current = name === undefined ? this.snapshot.room : null;
+    const label = (name ?? current?.name ?? '').trim().slice(0, ROOM_NAME_MAX) ||
+      `Room ${this.snapshot.rooms.length + 1}`;
+    const wallMs = Date.now();
+    const roomId = current?.id ?? this.newRoomId(wallMs);
+    const createdAtMs = this.snapshot.rooms.find(room => room.id === roomId)?.createdAtMs ?? wallMs;
+    this.log({ k: 'intent', kind: 'saveRoom', roomId, name: label });
+    this.update({ roomBusy: true, roomError: null });
+    try {
+      await storage.saveRoom(encodeRoomMap(this.liveMap.grid, { roomId, name: label, createdAtMs, savedAtMs: wallMs }));
+      if (!this.disposed) this.update({ room: { id: roomId, name: label } });
+      await this.refreshRooms();
+    } catch (cause) {
+      this.reportRoomError(cause);
+    } finally {
+      if (!this.disposed) this.update({ roomBusy: false });
+    }
+  }
+
+  /**
+   * Replaces the live map with a saved room's and makes BB-8's spot home: the caller has put it at home,
+   * facing the way it faced there (doc 07 §10: always start from home).
+   */
+  async loadRoom(roomId: string): Promise<void> {
+    const storage = this.options.roomStorage;
+    const connection = this.controller.state;
+    if (!storage || this.disposed || this.snapshot.roomBusy || this.aimBusy || this.snapshot.aiming ||
+        connection.kind !== 'ready') return;
+    this.log({ k: 'intent', kind: 'loadRoom', roomId });
+    if (this.cancelBrain('loadRoom')) void this.sendStop('brain');
+    this.update({ roomBusy: true, roomError: null });
+    try {
+      const map = await storage.loadRoom(roomId);
+      const grid = decodeRoomMap(map, { nowMs: Date.now() });
+      if (this.disposed || this.controller.state !== connection) return;
+      if (this.cancelBrain('loadRoom')) void this.sendStop('brain');
+      const nowMs = this.scheduler.now();
+      this.seed = (this.seed + 1) >>> 0;
+      this.liveMap.reset(this.seed, grid);
+      this.log({ k: 'diag', what: 'room-loaded', detail: { roomId, name: map.meta.name, savedAtMs: map.meta.savedAtMs } }, nowMs);
+      this.log({ k: 'reanchor', source: 'button' }, nowMs);
+      this.update({
+        ...this.liveMapState(), ...NOT_LIFTED, lastReanchorAtMs: nowMs,
+        room: { id: roomId, name: map.meta.name },
+      });
+    } catch (cause) {
+      this.reportRoomError(cause);
+    } finally {
+      if (!this.disposed) this.update({ roomBusy: false });
+    }
+  }
+
+  /** Deletes a saved room. The live map stays, unsaved, if it came from it. */
+  async deleteRoom(roomId: string): Promise<void> {
+    const storage = this.options.roomStorage;
+    if (!storage || this.disposed || this.snapshot.roomBusy) return;
+    this.log({ k: 'intent', kind: 'deleteRoom', roomId });
+    try {
+      storage.deleteRoom(roomId);
+      if (this.snapshot.room?.id === roomId) this.update({ room: null });
+      await this.refreshRooms();
+    } catch (cause) {
+      this.reportRoomError(cause);
+    }
+  }
+
+  private newRoomId(wallMs: number): string {
+    const taken = new Set(this.snapshot.rooms.map(room => room.id));
+    const stem = `room-${wallMs.toString(36)}`;
+    let id = stem;
+    for (let suffix = 2; taken.has(id); suffix++) id = `${stem}-${suffix}`;
+    return id;
+  }
+
+  private reportRoomError(cause: unknown): void {
+    if (!this.disposed) this.update({ roomError: cause instanceof Error ? cause.message : String(cause) });
   }
 
   inspectCell(x: number, y: number): CellInspection | null {
@@ -682,7 +794,7 @@ export class Runtime {
   }
 
   clearError(): void {
-    this.update({ lastError: null, sessionError: null });
+    this.update({ lastError: null, sessionError: null, roomError: null });
   }
 
   async dispose(): Promise<void> {
@@ -921,7 +1033,11 @@ export class Runtime {
           batteryStart: battery ? { state: battery.state, voltageRaw: battery.voltageRaw } : null,
         },
         phone: this.options.phone ?? { model: null, android: null },
-        room: null,
+        room: this.snapshot.room ? {
+          id: this.snapshot.room.id,
+          startedAtHome: !this.snapshot.lifted &&
+            Math.hypot(this.liveMap.pose.x, this.liveMap.pose.y) <= AT_HOME_M,
+        } : null,
         config: {
           streaming: { N: n, M: m, pcnt, mask: maskHex(mask), mask2: maskHex(mask2) },
           collision: DEFAULT_COLLISION,
@@ -1041,6 +1157,7 @@ export class Runtime {
   private forgetMap(): void {
     this.keptMapDeviceId = undefined;
     this.liveMap.reset(this.seed);
+    this.update({ room: null });
   }
 
   private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice'> {

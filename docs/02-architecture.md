@@ -158,7 +158,7 @@ Runtime sends `stop` if the brain produces no output in 500 ms or throws an exce
 | Data | Location | Format |
 |---|---|---|
 | Recorded sessions | `Paths.document/recordings/` | Versioned NDJSON (doc 11) |
-| Maps per room | `Paths.document/maps/<roomId>/` | JSON metadata + log-odds grid in a separate binary file |
+| Maps per room | `Paths.document/maps/<roomId>/` | `meta.json` + `grid.bin` (`Int8` log-odds, ADR-026), written by `runtime/roomStorage.ts` |
 | Preferences | Key-value storage | JSON |
 
 Use the object-oriented `expo-file-system` API (`Paths`, `File`, `Directory`, `FileHandle`), current since Expo SDK 54; the old functional API (`documentDirectory`, `writeAsStringAsync`) exists only in `expo-file-system/legacy` and is not used. On Android, `Paths.document` is the app's private storage: sessions are retrieved with **Share** or `adb exec-out run-as` (doc 11 §1).

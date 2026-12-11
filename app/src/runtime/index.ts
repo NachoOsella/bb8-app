@@ -1,5 +1,6 @@
 import type { BleTransport } from '../transport/BleTransport';
 import { Runtime, type RuntimeOptions } from './Runtime';
+import { createRoomStorage } from './roomStorage';
 import { createSessionStorage } from './sessionStorage';
 
 export { Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, type Steering } from './Runtime';
@@ -7,6 +8,7 @@ export type { CellInspection, LiveMapDelta, LiveMapperKind, LocalizationEvent, M
 export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from '../brain/map/ChunkedGrid';
 export type { Pose } from '../brain/map/params';
 export type { SessionStorage } from './sessionStorage';
+export type { RoomStorage, RoomSummary } from './roomStorage';
 export type { DiagnosticsSnapshot } from './telemetry';
 export type { SessionStats, SessionSummary } from '../recorder/schema';
 export { aggregateHistoricalStats, type HistoricalStats } from '../recorder/stats';
@@ -31,6 +33,7 @@ export function createRuntime(transport?: BleTransport, options: RuntimeOptions 
   }, {
     ...options,
     sessionStorage: options.sessionStorage ?? createSessionStorage(),
+    roomStorage: options.roomStorage ?? createRoomStorage(),
     appVersion: options.appVersion ?? appConfig.expo.version,
     phone: options.phone ?? phone,
   });

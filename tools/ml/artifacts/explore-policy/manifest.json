@@ -1,0 +1,144 @@
+{
+  "format": "bb8-ml-model",
+  "formatVersion": 1,
+  "modelId": "explore-policy",
+  "modelVersion": "1.0.0",
+  "architecture": "explore-policy-v1",
+  "featureVersion": 1,
+  "weights": {
+    "file": "weights.bin",
+    "byteOrder": "little-endian",
+    "byteLength": 105884,
+    "sha256": "49e8596cde88d7749ebd2557a20050d3330043735b394dd828e2eac7f66a1c63"
+  },
+  "tensors": [
+    {
+      "name": "conv.weight",
+      "shape": [
+        3,
+        3,
+        3,
+        8
+      ],
+      "dtype": "float32",
+      "offsetBytes": 0,
+      "byteLength": 864
+    },
+    {
+      "name": "conv.bias",
+      "shape": [
+        8
+      ],
+      "dtype": "float32",
+      "offsetBytes": 864,
+      "byteLength": 32
+    },
+    {
+      "name": "fc1.weight",
+      "shape": [
+        402,
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 896,
+      "byteLength": 102912
+    },
+    {
+      "name": "fc1.bias",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 103808,
+      "byteLength": 256
+    },
+    {
+      "name": "fc2.weight",
+      "shape": [
+        64,
+        7
+      ],
+      "dtype": "float32",
+      "offsetBytes": 104064,
+      "byteLength": 1792
+    },
+    {
+      "name": "fc2.bias",
+      "shape": [
+        7
+      ],
+      "dtype": "float32",
+      "offsetBytes": 105856,
+      "byteLength": 28
+    }
+  ],
+  "metadata": {
+    "gates": {
+      "sim": "failed",
+      "real": "pending"
+    },
+    "actionSetVersion": 1,
+    "rewardVersion": 1,
+    "featureVersion": 1,
+    "training": {
+      "run": "v2",
+      "bestIteration": 90,
+      "valMeanReturn": 2.6584959030151367,
+      "iterations": 150,
+      "episodesPerIteration": 32,
+      "behaviorCloningEpisodes": 64,
+      "seed": 1,
+      "gitRevision": "a3946d265367ae0274141dcec49dd5f9f31ec7d4",
+      "slam": "BaselineMapper",
+      "predicted": "auto"
+    },
+    "simEvaluation": {
+      "episodes": 120,
+      "categories": 6,
+      "seed": 1,
+      "predicted": "model",
+      "mapCompleterSha256": "da80e189a60a2a4fe7c114e77ac3ae9a1d6ddfa0450ff0f5f90c9b69e9bd944f",
+      "checks": {
+        "coveragePerMinute": {
+          "ratio": 1.5436442699053072,
+          "need": ">= 1.15"
+        },
+        "coveragePerCollision": {
+          "ratio": 1.0102802986955792,
+          "need": ">= 1.1"
+        },
+        "ate": {
+          "ratio": 0.8362908767007845,
+          "need": "<= 1.05"
+        },
+        "returnHome": {
+          "value": 0.43333333333333335,
+          "need": ">= 0.95"
+        },
+        "coverageNonInferior": {
+          "ratio": 1.070863109760152,
+          "need": ">= 0.95"
+        },
+        "sample": {
+          "episodes": 120,
+          "categories": 6,
+          "need": ">= 100 episodes, >= 5 categories"
+        }
+      },
+      "classic": {
+        "coveragePerMinute": 0.08065837162437688,
+        "coveragePerCollision": 2.0068223311232822,
+        "ate": 0.2754161004346208,
+        "returnHome": 0.6333333333333333,
+        "wallCoverage": 0.6554537365209067
+      },
+      "rl": {
+        "coveragePerMinute": 0.1245078331778622,
+        "coveragePerCollision": 2.0274530641161883,
+        "ate": 0.23032797208998032,
+        "returnHome": 0.43333333333333335,
+        "wallCoverage": 0.7019012265946895
+      }
+    }
+  }
+}

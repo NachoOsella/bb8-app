@@ -1,0 +1,87 @@
+{
+  "datasetSplitSeeds": {
+    "train": {
+      "layoutSeedMin": 0,
+      "layoutSeedMax": 1999,
+      "layouts": 2000
+    },
+    "val": {
+      "layoutSeedMin": 1000000,
+      "layoutSeedMax": 1000399,
+      "layouts": 400
+    }
+  },
+  "sampleCounts": {
+    "train": 33144,
+    "val": 6557
+  },
+  "epochs": 20,
+  "batchSize": 64,
+  "lr": 0.002,
+  "weightDecay": 0.0001,
+  "posWeight": 1.0,
+  "augment": true,
+  "seed": 0,
+  "wallSeconds": 3529.0,
+  "bestEpoch": 19,
+  "bestValLoss": 0.11853013251814529,
+  "torchVersion": "2.15.0+cu132",
+  "numThreads": 4,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "runName": "v1",
+  "parameters": 31615,
+  "trainData": {
+    "samples": 33144,
+    "shards": 15,
+    "layouts": 2000,
+    "categories": {
+      "empty": 5706,
+      "box": 5309,
+      "l-shape": 5576,
+      "corridor": 6204,
+      "cluttered": 5285,
+      "table-legs": 5064
+    },
+    "layoutSeedMin": 0,
+    "layoutSeedMax": 1999
+  },
+  "valData": {
+    "samples": 6557,
+    "shards": 3,
+    "layouts": 400,
+    "categories": {
+      "cluttered": 1111,
+      "table-legs": 973,
+      "empty": 1094,
+      "box": 1104,
+      "l-shape": 1049,
+      "corridor": 1226
+    },
+    "layoutSeedMin": 1000000,
+    "layoutSeedMax": 1000399
+  },
+  "bestVal": {
+    "loss": 0.11853013251814529,
+    "scoredCells": 11488106,
+    "at05": {
+      "threshold": 0.5,
+      "precision": 0.7585255730363561,
+      "recall": 0.3802381115014612,
+      "fpr": 0.005989991071972617,
+      "tp": 205967,
+      "fp": 65569,
+      "positives": 541679,
+      "negatives": 10946427
+    },
+    "atPrecision90": {
+      "threshold": 0.874,
+      "precision": 0.9004432245145904,
+      "recall": 0.07388508692417466,
+      "fpr": 0.00040424149359421114,
+      "tp": 40022,
+      "fp": 4425,
+      "positives": 541679,
+      "negatives": 10946427
+    }
+  }
+}

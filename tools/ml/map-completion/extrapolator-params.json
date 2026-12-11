@@ -1,0 +1,29 @@
+{
+  "note": "Frozen on the validation split by evaluate.ts --select-threshold; used unchanged on the test split.",
+  "params": {
+    "reach": 24,
+    "radius": 3,
+    "minLinearity": 0.8,
+    "minNeighbors": 4
+  },
+  "rule": "no configuration reached precision 0.9; best F1",
+  "qualifiesAtGatePrecision": false,
+  "decisionThreshold": 0.39,
+  "validation": {
+    "layouts": 400,
+    "precision": 0.6133,
+    "recall": 0.5337,
+    "fpr": 0.0214,
+    "f1": 0.5708,
+    "tp": 355528,
+    "fp": 224131,
+    "tn": 10230402,
+    "hit": 289092,
+    "miss": 252587
+  },
+  "model": {
+    "modelId": "map-completer",
+    "modelVersion": "1.0.0",
+    "sha256": "da80e189a60a2a4fe7c114e77ac3ae9a1d6ddfa0450ff0f5f90c9b69e9bd944f"
+  }
+}

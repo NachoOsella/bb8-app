@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createExplorePolicy, createMapCompleter, decodeModelBundle, type ModelBundle } from './index';
+import { createDynamicsEstimator, createExplorePolicy, createMapCompleter, decodeModelBundle, type ModelBundle } from './index';
 
 // Critical Phase 9 test (doc 12, doc 18 §2.1): the pure-TypeScript forward pass reproduces the
 // PyTorch reference vectors written by tools/ml/common/reference.py, and repeats bit-identically.
@@ -10,6 +10,7 @@ type Forward = (input: Float32Array, output: Float32Array) => void;
 const MODELS: { id: string; build: (bundle: ModelBundle) => Forward }[] = [
   { id: 'map-completer', build: (bundle) => unwrap(createMapCompleter(bundle)).forward },
   { id: 'explore-policy', build: (bundle) => unwrap(createExplorePolicy(bundle)).forward },
+  { id: 'dynamics-estimator', build: (bundle) => unwrap(createDynamicsEstimator(bundle)).forward },
 ];
 
 function unwrap<T>(result: { ok: true; value: T } | { ok: false; error: string }): T {

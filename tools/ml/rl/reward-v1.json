@@ -1,0 +1,26 @@
+{
+  "format": "bb8-rl-reward",
+  "rewardVersion": 1,
+  "description": "Phase 9B reward v1 (doc 18 \u00a74). Simulator truth only. Summed per tick into the transition of the action that was running; the final transition takes the terminal terms.",
+  "wallCoverage": 10.0,
+  "freeCoverage": 2.0,
+  "poseErrorPerMeterSecond": 0.02,
+  "knownObstacleHit": 0.2,
+  "stationaryPerSecond": 0.02,
+  "stationaryWindowMs": 2000,
+  "stationaryMinTravelM": 0.02,
+  "homeBonus": 3.0,
+  "homeErrorScaleM": 0.3,
+  "notes": {
+    "wallCoverage": "times the gain in the fraction of true wall-surface cells with mapped occupancy (L > tauOcc) within one cell (checkAutonomy wallCoverage)",
+    "freeCoverage": "times the gain in confirmed-free mapped cells (L < frontierFreeMaxL) inside true free space, as a fraction of the true free cells",
+    "poseErrorPerMeterSecond": "penalty: true position error of the mapper pose (m) integrated over time (s)",
+    "knownObstacleHit": "penalty per hardware contact whose contact point was already mapped occupied",
+    "stationaryPerSecond": "penalty per second while exploring with less than stationaryMinTravelM true travel over the last stationaryWindowMs",
+    "homeBonus": "on reanchor at home before battery exhaustion: homeBonus * max(0, 1 - trueHomeError / homeErrorScaleM)",
+    "notHome": "penalty when the episode terminates away from home: battery critical or a failed ReturnHome (the time cap truncates without it)",
+    "timeCapMs": "episode truncation (16 min); battery runtime is 6 to 15 min so it rarely binds"
+  },
+  "notHome": 2.0,
+  "timeCapMs": 960000
+}

@@ -15,7 +15,7 @@ import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } fr
 import { norm360, wrapDeg } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 import { mmPerSecToMPerSec } from './adapters';
-import { BrainLoop } from './brainLoop';
+import { BrainLoop, type BrainLoopEndReason } from './brainLoop';
 import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSettings } from './personality';
@@ -64,6 +64,12 @@ type NavigationOverlay = {
 
 const NO_ROUTE: Readonly<NavigationOverlay> = { plannedRoute: [], frontiers: [], goToTarget: null };
 const NOT_LIFTED = { lifted: false, autonomyNotice: null } as const;
+/** Why the brain loop ended autonomy (ADR-031). */
+const BRAIN_STOP_TEXT: Record<BrainLoopEndReason, string> = {
+  'sensor-timeout': 'Stopped: BB-8 stopped sending sensor data',
+  'brain-timeout': 'Stopped: the phone fell behind',
+  'brain-error': 'Stopped: autonomy hit an error',
+};
 
 type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: number; safeRoute: boolean }
   | { kind: 'returnHome' };
@@ -267,11 +273,24 @@ export class Runtime {
     this.controller = new Bb8Controller(transport, this.scheduler);
     this.personality = this.createPersonality(options.audio ?? null);
     this.snapshot = { ...this.snapshot, audioAvailable: this.personality.audioAvailable };
-    this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, (reason, cause) => {
-      if (this.cancelBrain(reason)) void this.sendStop('brain');
-      if (reason === 'brain-error') {
-        this.log({ k: 'diag', what: reason, detail: cause instanceof Error ? cause.message : String(cause) });
-      }
+    this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, {
+      onStop: (reason, cause) => {
+        const nowMs = this.scheduler.now();
+        if (reason === 'brain-error') {
+          this.log({ k: 'diag', what: reason, detail: cause instanceof Error ? cause.message : String(cause) }, nowMs);
+        } else this.log({ k: 'diag', what: reason, detail: null }, nowMs);
+        if (!this.cancelBrain(reason)) return;
+        void this.sendStop('brain');
+        // Never silent (ADR-031): the Map says why BB-8 stopped.
+        this.update({ autonomyNotice: { text: BRAIN_STOP_TEXT[reason], atMs: nowMs } });
+      },
+      onLate: (kind, lateMs) => {
+        this.log({ k: 'diag', what: 'brain-late', detail: { kind, lateMs } });
+        const nav = this.autonomy;
+        if (nav) nav.lastMotion = undefined; // the next command goes out again, even when it is the same
+        // A dropped step would leave BB-8 on an old command: stop until the next step drives again.
+        if (kind === 'slow-step' && (nav || this.patrol)) void this.sendStop('brain');
+      },
     });
     this.controller.onStateChange(connection => {
       if (connection.kind === 'ready') {

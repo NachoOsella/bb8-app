@@ -4,3 +4,6 @@ android/
 ios/
 dist/
 coverage/
+tools/ml/runs/
+__pycache__/
+tools/ml/data/

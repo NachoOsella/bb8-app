@@ -36,13 +36,13 @@ One file per session: `recordings/<YYYYMMDD-HHMMSS>-<roomId|manual>.ndjson`. One
 | `sample` | `x`, `y` (cm), `vx`, `vy` (mm/s), `yaw` (°), `ax`, `ay`, `az` (g) | controller (decoded) |
 | `collision` | `ax`, `ay`, `az`, `axis`, `magX`, `magY`, `speed`, `robotTs` | controller |
 | `cmd` | `kind`, `speed`, `heading`, `source` (`joystick`/`brain`/`animation`) | runtime |
-| `intent` | `kind`, … (`goTo`, `explore`, `stop`, `saveRoom`, `loadRoom`, `deleteRoom`) | UI |
+| `intent` | `kind`, … (`goTo`, `explore`, `stop`, `saveRoom`, `loadRoom`, `deleteRoom`, `setExpression`, `playSound`, `playGesture`, `cancelGesture`) | UI |
 | `brain` | `pose`, `spread`, `mode`, `events` (2 Hz for samples; immediate on collision or re-anchor. Baseline spread is 0.) | runtime |
 | `power` | `state`, `voltage` | controller |
-| `diag` | `what`, `detail` (`room-loaded` names the room a map was loaded from) | any layer |
+| `diag` | `what`, `detail` (`room-loaded` names the room a map was loaded from; `sound`, `audio-error` and `animation-canceled` come from personality) | any layer |
 | `mark` | `label` (user's manual marks, e.g. "hit the chair") | UI |
 | `reanchor` | `source` (`button`/`returnHome`) | UI / runtime |
-| `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation) | runtime |
+| `behavior` | `name` (active behavior change; indicates which collisions happened during wall following or an animation, named `animation:<gesture>` or `animation:<gesture>:still`) | runtime |
 | `ml` | `modelId`, `modelVersion`, `weightsSha256`, `featureVersion`, `actionSetVersion`, selected `policy`/`action` | brain / runtime (Phase 9) |
 | `footer` | `reason` (`user`, `disconnect`, `error`), optional `eventCount` (excludes header/footer), optional `stats` (`SessionStats`: duration, active drive time, distance, speeds, area, collisions, marks, modes, battery, samples, BLE gaps) | runtime |
 

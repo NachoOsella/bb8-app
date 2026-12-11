@@ -1,5 +1,5 @@
 /**
- * Bundles the two canonical model artifacts into the app (doc 18 §2): reads
+ * Bundles the canonical model artifacts into the app (docs 18 §2, 20 §4): reads
  * tools/ml/artifacts/<modelId>/{manifest.json,weights.bin} and writes
  * app/src/runtime/mlModels.generated.ts with each manifest as JSON and its weights as base64.
  *
@@ -17,6 +17,7 @@ const OUTPUT = resolve(ROOT, 'app/src/runtime/mlModels.generated.ts');
 const MODELS = [
   { exportName: 'mapCompleter', dir: 'map-completer' },
   { exportName: 'explorePolicy', dir: 'explore-policy' },
+  { exportName: 'dynamicsEstimator', dir: 'dynamics-estimator' },
 ] as const;
 const LINE = 100; // base64 characters per source line, so the file diffs and lints sanely
 

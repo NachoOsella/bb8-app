@@ -13,6 +13,7 @@ import { CHUNK_SIZE } from '../../../app/src/brain/map/ChunkedGrid';
 import { extractMapFeatures, MAP_CROP, MAP_FEATURE_CHANNELS, mapCropOrigin } from '../../../app/src/brain/map/mlFeatures';
 import { PredictedLayer, type PredictedOccupancy, type PredictionMeta } from '../../../app/src/brain/map/predicted';
 import { contactPoint } from '../../../app/src/brain/map/raster';
+import { CorrectedOdometry } from '../../../app/src/brain/localization';
 import { createMapCompleter, decodeModelBundle, type MapCompleterModel } from '../../../app/src/brain/ml';
 import { CostMap, FrontierTracker, PLANNING_PARAMS } from '../../../app/src/brain/planning';
 import type { SensorSample } from '../../../app/src/protocol';
@@ -21,7 +22,8 @@ import { LOG_ODDS_SCALE } from '../../../app/src/shared/mapPalette';
 import { createRng } from '../../../app/src/shared/rng';
 import { MPS_PER_SPEED_UNIT } from '../../../app/src/shared/speed';
 import { Simulator, type SimEvent } from '../../../app/src/sim/Simulator';
-import type { TruthGrid } from '../../../app/src/sim/types';
+import type { SimNoiseParams, TruthGrid } from '../../../app/src/sim/types';
+import type { DriveDynamics } from '../../../app/src/shared/dynamics';
 import { generateRoom, mixSeed, randomNoise, type RoomCategory } from '../common/rooms';
 
 export const TICK_MS = 100;
@@ -101,6 +103,31 @@ export type EpisodeOptions = {
   /** Use the completer even if its manifest says untrained (timing runs only). */
   allowUntrainedCompleter?: boolean;
   maxDurationMs?: number;
+  /** "Better localization & return home" (doc 21): WallLineCorrector odometry and persistent ReturnHome. */
+  localization?: boolean;
+  /** Overrides on the episode's randomized noise (robustness runs, e.g. impactDirectionNoiseDeg). */
+  noise?: Partial<SimNoiseParams>;
+  /** Agent D's realistic dynamics (doc 20), e.g. randomDynamicsForSeed(episodeSeed); absent: ideal kinematics. */
+  dynamics?: DriveDynamics;
+};
+
+/** Doc 21 corrector summary for one episode (localization runs only). */
+export type LocalizationMetrics = {
+  active: boolean;
+  bias: number;
+  fittedBias: number;
+  /** The episode's true turn bias expressed like the estimate (b / (1 + b)). */
+  trueBias: number;
+  contacts: number;
+  inlierFraction: number | null;
+  inlierZ: number | null;
+  sigmaDeg: number;
+  reanchors: number;
+  refits: number;
+  historyBins: number;
+  /** Corrector CPU over the episode and the slowest single sample (ms, this machine). */
+  cpuMs: number;
+  maxStepMs: number;
 };
 
 export type EndReason = 'home' | 'battery' | 'returnFailed' | 'timeCap';
@@ -125,6 +152,10 @@ export type EpisodeMetrics = {
   ate: number;
   returnedHome: boolean;
   trueHomeError?: number;
+  /** When ReturnHome first started (ms), and the true distance from home when the episode ended (m). */
+  returnStartMs?: number;
+  finalTrueDistance: number;
+  localization?: LocalizationMetrics;
   decisions: number;
   fallbacks: number;
   actionCounts: number[];
@@ -148,7 +179,8 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const { layoutSeed, episodeSeed, reward, decide, completer } = options;
   const maxDurationMs = options.maxDurationMs ?? reward.timeCapMs;
   const room = generateRoom(layoutSeed);
-  const simulator = new Simulator(room, episodeSeed, randomNoise(episodeSeed));
+  const noise = { ...randomNoise(episodeSeed), ...options.noise };
+  const simulator = new Simulator(room, episodeSeed, noise, options.dynamics);
   const batteryRng = createRng(mixSeed(episodeSeed, BATTERY_STREAM));
   const batteryRuntimeMs = Math.round(BATTERY_MODEL.minRuntimeMs +
     (BATTERY_MODEL.maxRuntimeMs - BATTERY_MODEL.minRuntimeMs) * batteryRng());
@@ -159,6 +191,11 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const coverage = new CoverageCounter(truth, mapper);
   const predicted = completer && (!completer.untrained || options.allowUntrainedCompleter)
     ? new LazyPrediction(completer, mapper) : undefined;
+  const corrected = options.localization ? new CorrectedOdometry() : undefined;
+  let localizationMs = 0;
+  let localizationMaxMs = 0;
+  let returnStartMs: number | undefined;
+  let localizationAtEnd: Omit<LocalizationMetrics, 'trueBias' | 'cpuMs' | 'maxStepMs'> | undefined;
 
   const rewards: number[] = [];
   let pending = 0;
@@ -225,7 +262,9 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
       // The simulator streams no accelerometer, as in session.ts.
       batteryState, maxSpeed: MAX_SPEED, newObstacle,
       ...(predicted && { predicted }),
+      ...(corrected && { persistentReturnHome: true }),
     });
+    if (returnStartMs === undefined && controller.mode === 'returnHome') returnStartMs = t;
     impactDirRad = undefined;
     newObstacle = false;
     if (result.events?.some(event => event.kind === 'SoftCollision')) {
@@ -236,6 +275,10 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
       const { x, y } = simulator.truePose;
       trueHomeError = Math.hypot(x, y);
       mapper.reanchor(t);
+      if (corrected) {
+        localizationAtEnd = summarizeLocalization(corrected);
+        corrected.reanchor();
+      }
       returnedHome = true;
       endReason = 'home';
       terminalReward += reward.homeBonus * Math.max(0, 1 - trueHomeError / reward.homeErrorScaleM);
@@ -302,6 +345,11 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     wallCoveragePerMinute: surface && durationMs ? covered / surface / (durationMs / 60_000) : 0,
     exploreContacts, knownContacts, softContacts, dockingContacts,
     ate: errorTicks ? Math.sqrt(squaredError / errorTicks) : 0, returnedHome, trueHomeError,
+    returnStartMs, finalTrueDistance: Math.hypot(simulator.truePose.x, simulator.truePose.y),
+    ...(corrected && { localization: {
+      ...(localizationAtEnd ?? summarizeLocalization(corrected)), trueBias: noise.turnBias / (1 + noise.turnBias),
+      cpuMs: localizationMs, maxStepMs: localizationMaxMs,
+    } }),
     decisions: stats?.decisions ?? 0, fallbacks: stats?.fallbacks ?? 0, actionCounts: stats ? [...stats.actions] : [],
     predicted: predicted ? (completer?.untrained ? 'untrained-model' : 'model') : 'none',
     predictionRefreshes: predicted?.refreshes ?? 0,
@@ -327,6 +375,16 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
       const previous = lastOdometry;
       const theta = yaw == null ? (previous?.theta ?? mapper.pose.theta) : yawDegToThetaRad(yaw, initialYaw ?? yaw);
       const current = lastOdometry = { x: locatorX / 100, y: locatorY / 100, theta };
+      if (corrected) {
+        const started = performance.now();
+        const input = corrected.next(event.t, current);
+        const ms = performance.now() - started;
+        localizationMs += ms;
+        localizationMaxMs = Math.max(localizationMaxMs, ms);
+        if (input.kind === 'set') mapper.setPose(input.pose, event.t);
+        else mapper.step({ nowMs: event.t, odometry: input.odometry });
+        return;
+      }
       mapper.step({ nowMs: event.t, odometry: previous && {
         dx: current.x - previous.x, dy: current.y - previous.y, dTheta: wrapRad(current.theta - previous.theta),
       } });
@@ -335,6 +393,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     const { ax, ay } = event.collision;
     // The simulator reports the outward normal: +X to the robot's right, +Y forward.
     const relativeImpact = Math.atan2(ax, -ay);
+    corrected?.contact(relativeImpact);
     impactDirRad = wrapRad(mapper.pose.theta + relativeImpact);
     lastCollisionDirRad = impactDirRad;
     lastCollisionMs = event.t;
@@ -358,6 +417,11 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     const heading = 'headingDeg' in command ? Math.round(command.headingDeg) % 360 : 0;
     simulator.roll(command.kind === 'roll' ? command.speed : 0, heading, command.kind !== 'stop');
   }
+}
+
+function summarizeLocalization(corrected: CorrectedOdometry): Omit<LocalizationMetrics, 'trueBias' | 'cpuMs' | 'maxStepMs'> {
+  const { active, bias, contacts, inlierFraction, inlierZ, sigmaDeg, reanchors, refits, historyBins } = corrected.corrector.state;
+  return { active, bias, fittedBias: corrected.corrector.fittedBias, contacts, inlierFraction, inlierZ, sigmaDeg, reanchors, refits, historyBins };
 }
 
 /**

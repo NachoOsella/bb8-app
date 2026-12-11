@@ -2,6 +2,7 @@
 // Every draw comes from shared/rng with a seed derived from the layout seed, so a layout seed is a
 // complete, reproducible description of the room geometry. Splitting by seed range splits by layout.
 import { MAP_PARAMS } from '../../../app/src/brain/map/params';
+import { randomDynamics, type DriveDynamics } from '../../../app/src/shared/dynamics';
 import { createRng, type Rng } from '../../../app/src/shared/rng';
 import { RoomGeometry } from '../../../app/src/sim/geometry';
 import type { Obstacle, Room, SimNoiseParams, Vec2 } from '../../../app/src/sim/types';
@@ -43,6 +44,7 @@ export function mixSeed(seed: number, stream: number): number {
 
 const ROOM_STREAM = 1;
 const NOISE_STREAM = 2;
+const DYNAMICS_STREAM = 3;
 
 export function generateRoom(seed: number): Room & { category: RoomCategory } {
   if (!Number.isSafeInteger(seed) || seed < 0) throw new RangeError(`Layout seed must be a non-negative integer: ${seed}`);
@@ -66,6 +68,14 @@ export function randomNoise(seed: number): SimNoiseParams {
     wallSlip: uniform(rng, 0.05, 0.2),
     headCollisionRate: uniform(rng, 0, 0.02),
   };
+}
+
+/**
+ * Realistic drive dynamics for one simulated robot (doc 20 §2), deterministic in the seed. Pass the result
+ * as the Simulator's fourth constructor argument. `scale` > 1 widens every range (out-of-range tests).
+ */
+export function randomDynamicsForSeed(seed: number, scale = 1): DriveDynamics {
+  return randomDynamics(createRng(mixSeed(seed, DYNAMICS_STREAM)), scale);
 }
 
 type Draft = { bounds: Vec2[]; obstacles: Obstacle[] };

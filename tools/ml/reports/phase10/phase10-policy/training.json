@@ -1,0 +1,274 @@
+{
+  "runName": "coupled-v1",
+  "iterations": 50,
+  "iterationLimit": 200,
+  "stopReason": "validation_plateau",
+  "wallSeconds": 243.7,
+  "finalStage": 2,
+  "advancementLog": [
+    {
+      "iteration": 15,
+      "stage": 1,
+      "itersAtStage": 15,
+      "gate": {
+        "stage": 1,
+        "min_iters": 2,
+        "min_success_rate": 0.8,
+        "min_coverage": 0.3,
+        "min_actual_home_rate": 0.0
+      },
+      "measured": {
+        "successRate": 0.8333333333333334,
+        "meanCoverage": 0.5758281607233583,
+        "actualHomeRate": 1.0
+      },
+      "advanced": true,
+      "fromStage": 1,
+      "toStage": 2
+    }
+  ],
+  "best": {
+    "score": 8.19723742455244,
+    "iteration": 20,
+    "stage": 2,
+    "val": {
+      "episodes": 30,
+      "meanReturn": 5.863904091219108,
+      "successRate": 0.4666666666666667,
+      "meanDecisions": 12.866666666666667,
+      "meanCoverage": 0.45952665854544533,
+      "meanPrecision": 0.8373516015142408,
+      "meanAte": 0.07094552677098805,
+      "meanContacts": 81.76666666666667,
+      "actualHomeRate": 0.9333333333333333,
+      "returnedRate": 1.0,
+      "actionTypeHistogram": {
+        "TracePerimeter": 91,
+        "InvestigateOpening": 104,
+        "ConfirmCorner": 0,
+        "BridgeWallGap": 0,
+        "ExploreInterior": 161,
+        "InspectObstacle": 0,
+        "CloseLoop": 0,
+        "RecoverLocalization": 0,
+        "ReturnToZone": 0,
+        "ReturnHome": 30
+      },
+      "availableActionTypeHistogram": {
+        "TracePerimeter": 334,
+        "InvestigateOpening": 249,
+        "ConfirmCorner": 43,
+        "BridgeWallGap": 57,
+        "ExploreInterior": 351,
+        "InspectObstacle": 220,
+        "CloseLoop": 174,
+        "RecoverLocalization": 51,
+        "ReturnToZone": 4,
+        "ReturnHome": 386
+      },
+      "byStage": {
+        "1": {
+          "episodes": 3.0,
+          "successRate": 1.0,
+          "meanReturn": 12.390752474466959,
+          "meanCoverage": 0.8152697169827055,
+          "actualHomeRate": 1.0
+        },
+        "2": {
+          "episodes": 3.0,
+          "successRate": 1.0,
+          "meanReturn": 6.278986533482869,
+          "meanCoverage": 0.5894091700425189,
+          "actualHomeRate": 0.6666666666666666
+        },
+        "3": {
+          "episodes": 3.0,
+          "successRate": 1.0,
+          "meanReturn": 10.894718805948893,
+          "meanCoverage": 0.7263675361872103,
+          "actualHomeRate": 1.0
+        },
+        "4": {
+          "episodes": 3.0,
+          "successRate": 0.6666666666666666,
+          "meanReturn": 9.462737560272217,
+          "meanCoverage": 0.650737740233506,
+          "actualHomeRate": 1.0
+        },
+        "5": {
+          "episodes": 3.0,
+          "successRate": 0.3333333333333333,
+          "meanReturn": 6.385150114695231,
+          "meanCoverage": 0.4935446465729169,
+          "actualHomeRate": 1.0
+        },
+        "6": {
+          "episodes": 3.0,
+          "successRate": 0.3333333333333333,
+          "meanReturn": 4.7260072231292725,
+          "meanCoverage": 0.40648862514945167,
+          "actualHomeRate": 1.0
+        },
+        "7": {
+          "episodes": 3.0,
+          "successRate": 0.0,
+          "meanReturn": 4.455485264460246,
+          "meanCoverage": 0.3554629508735789,
+          "actualHomeRate": 1.0
+        },
+        "8": {
+          "episodes": 3.0,
+          "successRate": 0.3333333333333333,
+          "meanReturn": 3.4799277782440186,
+          "meanCoverage": 0.3575318113772455,
+          "actualHomeRate": 0.6666666666666666
+        },
+        "9": {
+          "episodes": 3.0,
+          "successRate": 0.0,
+          "meanReturn": 0.6925266285737356,
+          "meanCoverage": 0.11030036846953546,
+          "actualHomeRate": 1.0
+        },
+        "10": {
+          "episodes": 3.0,
+          "successRate": 0.0,
+          "meanReturn": -0.12725147108236948,
+          "meanCoverage": 0.09015401956578428,
+          "actualHomeRate": 1.0
+        }
+      },
+      "compositeScore": 8.19723742455244,
+      "seconds": 7.52
+    }
+  },
+  "behaviorCloning": {
+    "episodes": 60,
+    "steps": 992,
+    "accuracy": 0.3245967741935484,
+    "crossEntropy": 1.549092351068412,
+    "lastBatchCe": 1.5210014581680298,
+    "criticMse": 9.586725234985352,
+    "teacherActionTypeHistogram": {
+      "TracePerimeter": 86,
+      "InvestigateOpening": 89,
+      "ConfirmCorner": 3,
+      "BridgeWallGap": 0,
+      "ExploreInterior": 738,
+      "InspectObstacle": 5,
+      "CloseLoop": 2,
+      "RecoverLocalization": 9,
+      "ReturnToZone": 0,
+      "ReturnHome": 60
+    },
+    "rollout": {
+      "episodes": 60,
+      "meanReturn": 3.0941868516306084,
+      "successRate": 0.3,
+      "meanDecisions": 16.533333333333335,
+      "meanCoverage": 0.31671917108630215,
+      "meanPrecision": 0.716518194514397,
+      "meanAte": 0.08457582264942622,
+      "meanContacts": 51.083333333333336,
+      "actualHomeRate": 0.9,
+      "returnedRate": 1.0,
+      "actionTypeHistogram": {
+        "TracePerimeter": 86,
+        "InvestigateOpening": 89,
+        "ConfirmCorner": 3,
+        "BridgeWallGap": 0,
+        "ExploreInterior": 738,
+        "InspectObstacle": 5,
+        "CloseLoop": 2,
+        "RecoverLocalization": 9,
+        "ReturnToZone": 0,
+        "ReturnHome": 60
+      },
+      "availableActionTypeHistogram": {
+        "TracePerimeter": 596,
+        "InvestigateOpening": 380,
+        "ConfirmCorner": 125,
+        "BridgeWallGap": 52,
+        "ExploreInterior": 933,
+        "InspectObstacle": 579,
+        "CloseLoop": 267,
+        "RecoverLocalization": 194,
+        "ReturnToZone": 2,
+        "ReturnHome": 992
+      },
+      "byStage": {
+        "1": {
+          "episodes": 6.0,
+          "successRate": 1.0,
+          "meanReturn": 10.338594198226929,
+          "meanCoverage": 0.6607290992906506,
+          "actualHomeRate": 1.0
+        },
+        "2": {
+          "episodes": 6.0,
+          "successRate": 0.6666666666666666,
+          "meanReturn": 9.027245461940765,
+          "meanCoverage": 0.6359642767933619,
+          "actualHomeRate": 1.0
+        },
+        "3": {
+          "episodes": 6.0,
+          "successRate": 0.5,
+          "meanReturn": 5.779452880223592,
+          "meanCoverage": 0.47310506973902217,
+          "actualHomeRate": 1.0
+        },
+        "4": {
+          "episodes": 6.0,
+          "successRate": 0.16666666666666666,
+          "meanReturn": 2.0860636134942374,
+          "meanCoverage": 0.23384157779111547,
+          "actualHomeRate": 1.0
+        },
+        "5": {
+          "episodes": 6.0,
+          "successRate": 0.16666666666666666,
+          "meanReturn": 6.44898521900177,
+          "meanCoverage": 0.44607697918741396,
+          "actualHomeRate": 1.0
+        },
+        "6": {
+          "episodes": 6.0,
+          "successRate": 0.3333333333333333,
+          "meanReturn": 3.642007494966189,
+          "meanCoverage": 0.463685332655621,
+          "actualHomeRate": 0.8333333333333334
+        },
+        "7": {
+          "episodes": 6.0,
+          "successRate": 0.16666666666666666,
+          "meanReturn": -0.18259305755297342,
+          "meanCoverage": 0.12593575977989308,
+          "actualHomeRate": 0.8333333333333334
+        },
+        "8": {
+          "episodes": 6.0,
+          "successRate": 0.0,
+          "meanReturn": -1.754035343726476,
+          "meanCoverage": 0.04668012374967839,
+          "actualHomeRate": 0.8333333333333334
+        },
+        "9": {
+          "episodes": 6.0,
+          "successRate": 0.0,
+          "meanReturn": -0.028097627063592274,
+          "meanCoverage": 0.055322431017362395,
+          "actualHomeRate": 0.8333333333333334
+        },
+        "10": {
+          "episodes": 6.0,
+          "successRate": 0.0,
+          "meanReturn": -4.415754323204358,
+          "meanCoverage": 0.025851060858901664,
+          "actualHomeRate": 0.6666666666666666
+        }
+      }
+    },
+    "wallSeconds": 15.17
+  }
+}

@@ -12,10 +12,9 @@ tooling, and pure-TypeScript runtime inference for:
    wall probability, wall tangent orientation, corners, openings, isolated obstacles, and
    calibrated uncertainty.
 
-> **Status:** Code, schemas, parity tests, and runnable CPU PyTorch tooling are implemented.
-> **No Phase 10 training run has been executed, no trained Phase 10 weights are bundled, and
-> nothing has run on the real BB-8 or phone.** Shipped Phase 9 v1 models and artifacts remain
-> unchanged.
+> **Status:** [Offline training and results](26-phase10-training-record.md). Research weights were
+> trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android
+> inference run has been measured. Shipped Phase 9 models and artifacts remain unchanged.
 
 ## 1. Layer boundaries and safety invariants
 
@@ -341,9 +340,9 @@ against the same extrapolator; this does not grant a gate or activate either mod
 
 ## 7. Limitations and open items
 
-- **No training run executed yet:** Neither `phase10-policy` nor `map-completer-v2` has trained
-  weights, measured simulator gate results, or real-robot evidence. Both fail closed until trained
-  and gated.
+- **Release boundaries:** Both models have offline results, but the wall-only map gate is not a
+  complete multitask or joint-robot qualification. Both models fail closed without real gates.
+  The history and failed cases are in [doc 26](26-phase10-training-record.md).
 - **Checks without optimization:** temporary randomly initialized CPU models were exported outside the
   repository and checked against PyTorch reference vectors. Maximum reported relative errors were
   below 1e-7 for both models. This verifies inference parity only.

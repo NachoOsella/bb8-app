@@ -6,10 +6,12 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
-**2026-12-12 — Phase 10 experimental code.** See [autonomy](23-autonomy.md),
-[offline learning](24-training.md), [evaluation](25-mission-evaluation.md) and
-[phone checklist](manual-tests/phase-10.md). The new models have not been trained or deployed.
-Classic remains the default. Quantitative release targets and physical robot checks remain open.
+**2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
+[autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and
+[phone checklist](manual-tests/phase-10.md). Both research models were trained, verified for
+TypeScript parity, and retained offline. The map met the wall-only precision gate but the
+corner, doorway and obstacle heads remain unvalidated. Recurrent PPO plateaued at stage 2.
+Neither model is activated; Classic remains the default. Phone checks are still open.
 
 As of 2026-12-11:
 

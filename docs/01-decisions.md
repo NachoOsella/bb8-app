@@ -373,3 +373,10 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   measured and estimated state. Training, held-out evaluation and phone acceptance remain separate work.
   Geometric guesses never write the occupancy grid or invalidate an A* route.
 - **Affected docs:** 08, 09, 13, 15, 18, 23–25, and the Phase 10 manual test.
+
+**2026-12-12 training decision:** Keep Map v2 and the GRU as offline research artifacts.
+The wall-only Map v2 result passes its test, but the other geometry heads remain unqualified.
+The coupled GRU plateaued at curriculum stage 2. On 120 paired missions it made more contacts
+and completed fewer connected layouts than the deterministic Phase 10 ranker, without an
+established final coverage or true-return gain. Preserve Classic as default and leave the runtime
+gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offline evidence.

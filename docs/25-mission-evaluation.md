@@ -1,7 +1,8 @@
 # 25 — Phase 10 simulator and evaluation
 
 See [robot behavior](23-autonomy.md), [training](24-training.md), [manual acceptance](manual-tests/phase-10.md)
-and ADR-032. No Phase 10 training results or hardware claims accompany this change.
+and ADR-032. See the [training record](26-phase10-training-record.md) for measurements;
+there is no Phase 10 hardware acceptance evidence.
 
 ## 1. Reproducible checks
 
@@ -35,6 +36,12 @@ Use `--variants classic-raw,classic,heuristic,v1,gru` to select available varian
 variants require their corresponding flags), and `--seed-start INDEX` to split large runs without
 repeating seeds. Per-mission wall coverage is sampled at 30, 60, 90, 120 and 180 s; a finished
 mission carries its final coverage forward, without counting additional progress.
+
+The JSON includes paired confidence intervals using whole seed clusters, since several stages
+reuse a layout. Use `python tools/ml/phase10/summarize.py REPORTS --out SUMMARY` to join disjoint
+stage or seed windows before calculating overall intervals. With a frozen model pair,
+`--ablate map,memory` adds diagnostics with hints removed or state reset each decision; these
+are not alternate release configurations.
 
 These reports never write a gate. Review paired episode differences by stage and worst seeds before
 drawing conclusions. Do not replace the Phase 9 and doc 21 gates with a short curriculum run. A result

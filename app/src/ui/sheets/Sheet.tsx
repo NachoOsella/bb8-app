@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
 import { BackButton, CloseButton, TopBar } from '../components/TopBar';
 import { DiagnosticsBody, DiagnosticsSubtitle } from './Diagnostics';
@@ -65,15 +65,18 @@ export function SheetHeader({ sheet, onBack, onClose, gamepad }: HeaderProps) {
   const { title, subtitle } = SHEETS[sheet];
   const parent = PARENT[sheet];
   const inner = useInnerBack();
-  const back = inner ? inner.onBack : onBack;
+  const back = useRef(onBack);
+  back.current = inner ? inner.onBack : onBack;
 
+  // Registered once, while the sheet is open, and never again: React Native asks the newest handler
+  // first, so a panel inside the body that registers later (Map options) always closes before the sheet.
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      back();
+      back.current();
       return true;
     });
     return () => listener.remove();
-  }, [back]);
+  }, []);
 
   return (
     <TopBar

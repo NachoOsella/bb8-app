@@ -8,9 +8,9 @@ new scoring) and the Phase 11E hypothesis changes cannot be switched off inside 
 planner, so a switch-based baseline would not be the same planner.
 
 - Tools only: never import these from `app/`. They do not ship.
-- Do not edit them. Everything outside `brain/autonomy/` they depend on (planning, behaviors, map,
-  simulator) is unchanged since `ee3f506`; if that stops being true, `heuristic-p10` drifts and
-  must be re-checked against a worktree of `ee3f506` (doc 25, "Ablations").
+- Do not edit them. After changes to shared planning, behaviors, map or simulation, recheck
+  `heuristic-p10` against `ee3f506` (doc 25 §6.2). Shared `ReturnHome` retains the 6 cm
+  default here. Only the new planner opts into precise docking.
 - `SawtoothTrace.ts` is unchanged since `ee3f506`, so the app's copy is imported.
 
 Regenerate (from the repository root):

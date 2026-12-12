@@ -13,10 +13,9 @@ policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041)
 benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
 Later the same day: geometry hints are applied at evidence points on phone and simulator, the
 recovery ladder sees real telemetry age, loop closure has a capped offline correction, and
-`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. A first small paired run
-(36 validation missions) found the Phase 11 planner covering less than `heuristic-p10`
-(−0.13 coverage, −0.13 zones + home) with slightly better true home arrival
-([doc 25 §6.5](25-mission-evaluation.md#65-first-paired-comparison-small-and-pending-benchmark)).
+`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. Wave 6A recovered the initial coverage
+loss on three validation blocks, with higher contact counts and one fewer actual home arrival
+on the second block ([doc 25 §6.6](25-mission-evaluation.md#66-wave-6a-diagnosis-and-paired-validation)).
 Phase 13B is in code; its phone check is pending.
 
 **2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
@@ -221,7 +220,7 @@ Everything in Phase 11 runs only inside the Phase 10 opt-in.
 | 12C | `TruthLayout`, separated seeds, 8 families (ADR-041) | ✓ | ✓ | — | — |
 | 13A | Physical calibration sessions A–D ([protocol](manual-tests/phase-13a-calibration.md)) | protocol only | — | — | — |
 | 13B | Visible intelligence: intent line, cue line, hypothesis layer, decision diagnostics, viewer decision markers, cue gate (ADR-042; [doc 09](09-map-ui.md), [doc 10](10-expression-sounds-gestures.md#phase-13b-expression-synchronized-to-autonomy-decisions)) | ✓ | — | — | phone check pending ([manual test](manual-tests/phase-13b-visible-autonomy.md)); perception study not started |
-| Eval | Frozen pre-Phase-11 baseline `heuristic-p10` and single-feature ablations (ADR-043, [doc 25 §6.2](25-mission-evaluation.md#62-variants)) | ✓ | ✓ (matches `ee3f506` on 18/18 missions) | small paired run: Phase 11 below `heuristic-p10` on coverage (doc 25 §6.5) | — |
+| Eval | Frozen pre-Phase-11 baseline `heuristic-p10` and single-feature ablations (ADR-043, [doc 25 §6.2](25-mission-evaluation.md#62-variants)) | ✓ | ✓ (matches `ee3f506` on 18/18 missions) | coverage recovered, contact and return gates open (doc 25 §6.6) | — |
 
 **Next:** explain the coverage loss against `heuristic-p10` with the funnel and taxonomy before any
 other Phase 11 change; the full paired benchmark Classic vs `heuristic-p10` vs `heuristic` (with the ablations) on

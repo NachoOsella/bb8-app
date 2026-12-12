@@ -203,7 +203,12 @@ git worktree add /tmp/ee3f506 ee3f506 && (cd /tmp/ee3f506/app && bun install --f
 git worktree remove /tmp/ee3f506
 ```
 
-On 2026-12-12, stages 1, 4, 7, 8, 9, 10 × seeds 1200–1202 matched in all 18 missions.
+After the opt-in docking change, all 1,510 decision features and masks across stages
+1, 4, 7, 8, 9, 10 × seeds 1200–1217 matched the original `ee3f506` planner. The evaluation
+metrics changed with ADR-041. Comparing to the old x-coordinate rule, 52 missions differed
+in zone entry times and one (9/1210) also differed in entered count, zone fraction and score.
+Under today's common evaluator, all 108 frozen planner metric rows matched their pre-change
+values exactly.
 
 ### 6.3 Doorway funnel and causal failure taxonomy
 
@@ -290,7 +295,7 @@ Reading, with only 6 seeds per stage:
 
 This is not the benchmark the phase needs: the full comparison is Classic vs `heuristic-p10` vs
 `heuristic` and the ablations on validation seeds of stages 1–18 with the funnel and taxonomy, with
-`--test` kept closed until a candidate is frozen. Nothing was tuned on these seeds.
+`--test` kept closed until a candidate is frozen. This initial run preceded the development work in §6.6.
 
 ### 6.6 Wave 6A diagnosis and paired validation
 
@@ -354,3 +359,42 @@ declarations with [Phase 13A session C](manual-tests/phase-13a-calibration.md).
 Over the 108 pairs coverage rose .067 [.037, .097] and actual home rose .019 [−.046, .083].
 The second block still missed P10 by one true return and one extra false arrival. Both
 blocks show more contacts. These results leave the release gate open.
+
+Because 1206–1217 was inspected during development, we froze the changes and ran another
+72 validation pairs on 1218–1229. Coverage rose .371 → .471 (+.100 [.055, .147]), zones + home
+.542 → .667 (multi-room +.188 [.062, .312]), actual home .958 → .972 (+.014 [−.028, .056])
+and false home fell .042 → .028 (−.014 [−.056, .028]). Contacts rose 72.9 → 117.3
+(+44.4 [34.2, 55.8]) and stalls .167 → .458 (+.292 [.042, .556]). No further tuning followed.
+
+**Passages.** On 1200–1205 the 42 truth portals with evidence rose from 10 to 28, selected
+from 7 to 18, crossed from 9 to 27 and recorded in memory from 0 to 4. Primary
+`MISS_STRUCTURE` fell 22 → 12 while `CROSS_UNRECORDED` rose 2 → 7. On stages 7–10 there were
+17 `ReturnToZone` proposals in 505 decisions (15 kept, none selected). On 1206–1217 there
+were 112 in 1,152 decisions (94 kept, 4 selected). Disabling graph routing changed three
+missions on that block, with a mean coverage difference of .002 [0, .005] in favor of
+disabling it, no change in actual or false home. No graph home route won. Only 100 of the
+1,657 decisions had a non-home active zone. Route C needs a connected passage chain,
+validated free legs and a competitive ETA against the known and breadcrumb plans. Simulator
+crossings alone cannot establish those conditions. The trace does not distinguish each rejection.
+
+**Rejected trials.** After strict A* escape failed, allowing one positive-clearance cardinal
+step at equal clearance for exploration proposals gained .057 coverage [.037, .078] but lost
+a true arrival (−.028 [−.083, 0], stage 10 seed 1201, six stalls). Allowing up to three
+gained .090 [.058, .123] but lost two true arrivals and added 31.5 contacts per mission.
+Q34 remains open. On this same development block, ending a trace after two consecutive
+known contacts instead of four reduced contacts from 105 to 90, but coverage fell .407 → .372
+and actual home .917 → .861. Shortening the trace timeout to 30 s or increasing straight-wall
+sample spacing also lost true arrivals. None of those changes shipped.
+
+Reproduce each block with the corresponding start and count. Use `4ed3453` for the before rows.
+
+```sh
+for pair in 1200:6 1206:12 1218:12; do
+  start=${pair%:*}
+  bun tools/ml/phase10/evaluate.ts --workers 7 --stages 1,4,7,8,9,10 \
+    --episodes "${pair#*:}" --seed-start "$start" --variants heuristic-p10,heuristic \
+    --out "$OUT/wave6a-$start.json"
+  python3 tools/ml/phase10/summarize.py "$OUT/wave6a-$start.json" \
+    --reference heuristic-p10 --out "$OUT/wave6a-$start-summary.json"
+done
+```

@@ -29,8 +29,8 @@ candidates with Lookahead-2, zone graph, diagnostic loop closure, robust structu
 ladder; ADR-034–ADR-039) run only inside the Phase 10 opt-in. The Phase 12 spatial policy v2,
 DAgger and the 12C polygon-truth scenarios are offline tooling with no trained weights (ADR-040,
 ADR-041; `bun tools/ml/phase10/check_phase12c.ts`). `evaluate.ts --variants heuristic-p10` runs the
-frozen pre-Phase-11 planner (ADR-043); a first small paired run found the Phase 11 planner covering
-less than it (doc 25 §6.5). No full benchmark or robot session has been run. Phase 13B (intent line,
+frozen pre-Phase-11 planner (ADR-043); Wave 6A restored coverage on three validation blocks, with more
+contacts and mixed true return (doc 25 §6.6). No full benchmark or robot session has been run. Phase 13B (intent line,
 hypothesis layer, cue gate ADR-042) is in code, phone check pending. The Phase 13A calibration protocol is in
 [docs/manual-tests/phase-13a-calibration.md](docs/manual-tests/phase-13a-calibration.md)
 ([roadmap](docs/13-roadmap.md#phases-1113--explore-understand-and-return)).

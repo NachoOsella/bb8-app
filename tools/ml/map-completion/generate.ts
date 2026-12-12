@@ -14,6 +14,7 @@ import { mkdir, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { MAP_FEATURE_VERSION } from '../../../app/src/brain/map/mlFeatures';
+import { scenario } from '../phase10/scenarios';
 import { isSplit, layoutSeed, type Split } from '../common/rooms';
 import { CELLS, INPUT_FLOATS, SAMPLE_BYTES, SAMPLER, layoutSamples, type LayoutStats, type SampleMeta } from './samples';
 
@@ -25,11 +26,12 @@ const TIMING_TAG = '@timing ';
 
 type Range = { start: number; end: number };
 type ShardJob = Range & { shard: number };
+type Profile = 'phase9' | 'phase10-connected-v1';
 export type ShardHeader = {
   format: typeof DATASET_FORMAT; version: typeof DATASET_VERSION; featureVersion: number; split: Split; count: number;
   arrays: { name: string; dtype: string; shape: number[]; offsetBytes: number; byteLength: number }[];
   samples: (Omit<SampleMeta, 'alignment'> & { alignment: number })[];
-  generator: { samplerVersion: number; sampler: typeof SAMPLER; shard: number; layouts: [number, number]; stats: LayoutStats & { layouts: number } };
+  generator: { profile?: Profile; samplerVersion: number; sampler: typeof SAMPLER; shard: number; layouts: [number, number]; stats: LayoutStats & { layouts: number } };
 };
 
 function parseRange(text: string): Range {
@@ -56,7 +58,7 @@ function shardName(shard: number): string {
  * Generates one shard in this process. Returns its header (count 0 → nothing written) and the CPU
  * seconds spent; timing stays out of the header so shard files are byte-identical across runs.
  */
-export async function writeShard(split: Split, job: ShardJob, dir: string): Promise<{ header: ShardHeader; seconds: number }> {
+export async function writeShard(split: Split, job: ShardJob, dir: string, profile: Profile = 'phase9'): Promise<{ header: ShardHeader; seconds: number }> {
   const started = performance.now();
   const inputs: Uint8Array[] = [];
   const targets: Uint8Array[] = [];
@@ -64,13 +66,16 @@ export async function writeShard(split: Split, job: ShardJob, dir: string): Prom
   const samples: ShardHeader['samples'] = [];
   const total: LayoutStats & { layouts: number } = { layouts: 0, episodes: 0, snapshots: 0, kept: 0, noScored: 0, misaligned: 0, simMs: 0 };
   for (let index = job.start; index < job.end; index++) {
+    // Keep both doorway counts without removing any of the six original layout families.
+    const connected = profile === 'phase10-connected-v1' && index % 7 < 2
+      ? scenario({ seed: index, stage: index % 7 === 0 ? 7 : 8, split }).room : undefined;
     const stats = layoutSamples(layoutSeed(split, index), sample => {
       inputs.push(new Uint8Array(sample.inputs.slice().buffer));
       targets.push(sample.targets.slice());
       masks.push(sample.mask.slice());
       const { inputs: _i, targets: _t, mask: _m, alignment, ...meta } = sample;
       samples.push({ ...meta, alignment: Math.round(alignment * 1000) / 1000 });
-    });
+    }, SAMPLER.minAlignment, connected);
     total.layouts++;
     for (const key of ['episodes', 'snapshots', 'kept', 'noScored', 'misaligned', 'simMs'] as const) total[key] += stats[key];
   }
@@ -85,7 +90,7 @@ export async function writeShard(split: Split, job: ShardJob, dir: string): Prom
       { name: 'mask', dtype: 'uint8', shape: [count, 64, 64], offsetBytes: inputBytes + count * CELLS, byteLength: count * CELLS },
     ],
     samples,
-    generator: { samplerVersion: SAMPLER.version, sampler: SAMPLER, shard: job.shard, layouts: [job.start, job.end], stats: total },
+    generator: { ...(profile !== 'phase9' && { profile }), samplerVersion: SAMPLER.version, sampler: SAMPLER, shard: job.shard, layouts: [job.start, job.end], stats: total },
   };
   if (count === 0) return { header, seconds };
   const base = join(dir, shardName(job.shard));
@@ -99,20 +104,24 @@ export async function writeShard(split: Split, job: ShardJob, dir: string): Prom
   return { header, seconds };
 }
 
-async function existing(dir: string, job: ShardJob): Promise<ShardHeader | undefined> {
+async function existing(dir: string, job: ShardJob, profile: Profile): Promise<ShardHeader | undefined> {
   const file = Bun.file(join(dir, `${shardName(job.shard)}.json`));
   if (!await file.exists()) return;
   const header = await file.json() as ShardHeader;
   const [start, end] = header.generator?.layouts ?? [];
-  return header.generator?.samplerVersion === SAMPLER.version && start === job.start && end === job.end ? header : undefined;
+  return (header.generator?.profile ?? 'phase9') === profile && header.generator?.samplerVersion === SAMPLER.version && start === job.start && end === job.end ? header : undefined;
 }
 
 /** Refuses to mix shards of another sharding (or sampler) whose layouts overlap this run: they would duplicate layouts. */
-async function checkStaleShards(dir: string, range: Range, jobs: readonly ShardJob[]): Promise<void> {
+async function checkStaleShards(dir: string, range: Range, jobs: readonly ShardJob[], profile: Profile): Promise<void> {
   const stale: string[] = [];
   for await (const name of new Bun.Glob('shard-*.json').scan({ cwd: dir })) {
     const header = await Bun.file(join(dir, name)).json() as Partial<ShardHeader>;
     const [start, end] = header.generator?.layouts ?? [-1, -1];
+    if ((header.generator?.profile ?? 'phase9') !== profile) {
+      stale.push(name + ' (different layout profile)');
+      continue;
+    }
     if (end <= range.start || start >= range.end) continue;
     const planned = jobs.some(job => name === `${shardName(job.shard)}.json` && job.start === start && job.end === end);
     if (!planned || header.generator?.samplerVersion !== SAMPLER.version) stale.push(`${name} (layouts ${start}:${end})`);
@@ -129,17 +138,19 @@ async function main(): Promise<void> {
     options: {
       split: { type: 'string' }, layouts: { type: 'string' }, out: { type: 'string', default: 'tools/ml/data/map-completion' },
       workers: { type: 'string', default: '1' }, 'shard-size': { type: 'string', default: '2000' },
-      resume: { type: 'boolean' }, 'child-shard': { type: 'string' }, help: { type: 'boolean' },
+      profile: { type: 'string', default: 'phase9' }, resume: { type: 'boolean' }, 'child-shard': { type: 'string' }, help: { type: 'boolean' },
     },
   });
   if (values.help || !values.split || !values.layouts) {
     console.log('bun tools/ml/map-completion/generate.ts --split train|val|test --layouts 0:4000 ' +
-      '[--out tools/ml/data/map-completion] [--workers 4] [--shard-size 2000] [--resume]');
+      '[--out tools/ml/data/map-completion] [--workers 4] [--shard-size 2000] [--profile phase9|phase10-connected-v1] [--resume]');
     return;
   }
   if (!isSplit(values.split)) throw new Error('Expected --split train, val or test');
   if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) throw new Error('This generator writes native Float32; it needs a little-endian host');
   const split = values.split;
+  const profile = values.profile;
+  if (profile !== 'phase9' && profile !== 'phase10-connected-v1') throw new Error('Unknown layout profile');
   const range = parseRange(values.layouts);
   const workers = Math.max(1, Math.floor(Number(values.workers)));
   const shardSize = Math.floor(Number(values['shard-size']));
@@ -153,7 +164,7 @@ async function main(): Promise<void> {
   if (child !== undefined) {
     const job = jobs.find(({ shard }) => shard === Number(child));
     if (!job) throw new Error(`Shard ${child} is not in --layouts ${values.layouts}`);
-    const { header, seconds } = await writeShard(split, job, dir);
+    const { header, seconds } = await writeShard(split, job, dir, profile);
     const { stats } = header.generator;
     console.log(`${split} ${shardName(job.shard)}: layouts ${job.start}–${job.end - 1}, ${header.count} samples ` +
       `(${stats.snapshots} snapshots, ${stats.noScored} without scored cells, ${stats.misaligned} misaligned) in ${seconds.toFixed(1)} s`);
@@ -161,12 +172,12 @@ async function main(): Promise<void> {
     return;
   }
 
-  await checkStaleShards(dir, range, jobs);
+  await checkStaleShards(dir, range, jobs, profile);
   const started = performance.now();
   const headers: ShardHeader[] = [];
   const pending: ShardJob[] = [];
   for (const job of jobs) {
-    const done = values.resume ? await existing(dir, job) : undefined;
+    const done = values.resume ? await existing(dir, job, profile) : undefined;
     if (done) headers.push(done);
     else pending.push(job);
   }
@@ -180,7 +191,7 @@ async function main(): Promise<void> {
     for (let job = queue.shift(); job; job = queue.shift()) {
       for (const stale of ['.json', '.bin']) await rm(join(dir, shardName(job.shard) + stale), { force: true });
       const proc = Bun.spawn([process.execPath, import.meta.path, '--split', split, '--layouts', values.layouts!, '--out', values.out!,
-        '--shard-size', String(shardSize), '--child-shard', String(job.shard)], { stdout: 'pipe', stderr: 'inherit' });
+        '--shard-size', String(shardSize), '--profile', profile, '--child-shard', String(job.shard)], { stdout: 'pipe', stderr: 'inherit' });
       for (const line of (await new Response(proc.stdout).text()).split('\n')) {
         if (line.startsWith(TIMING_TAG)) cpuSeconds += (JSON.parse(line.slice(TIMING_TAG.length)) as { seconds: number }).seconds;
         else if (line) console.log(line);

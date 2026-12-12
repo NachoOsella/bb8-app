@@ -33,6 +33,7 @@ REPO_ROOT = PHASE10_DIR.parents[2]
 if str(PHASE10_DIR) not in sys.path:
     sys.path.insert(0, str(PHASE10_DIR))
 
+from checkpoints import save_checkpoint  # noqa: E402
 from export import export_phase10_model, load_exported_phase10, write_phase10_reference  # noqa: E402
 from map_v2_data import (  # noqa: E402
     MapV1ShardDataset,
@@ -618,9 +619,9 @@ def train(args: argparse.Namespace) -> None:
             'wallSeconds': wall_s,
             'args': vars(args),
         }
-        torch.save(ckpt, run_dir / 'last.pt')
+        save_checkpoint(ckpt, run_dir / 'last.pt')
         if improved:
-            torch.save(ckpt, run_dir / 'best.pt')
+            save_checkpoint(ckpt, run_dir / 'best.pt')
         (run_dir / 'log.json').write_text(json.dumps({
             'args': vars(args),
             'train': train_info,

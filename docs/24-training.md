@@ -8,7 +8,7 @@ tooling, and pure-TypeScript runtime inference for:
    from a privileged teacher followed by recurrent PPO with an asymmetric privileged critic and a
    10-stage curriculum.
 2. **Map Completer v2** (`map-completer-v2`): a multitask U-Net trained from existing v1 map
-   completion shards (`bb8-ml-mapcomp-dataset` v1) with sparse-contact augmentation, predicting
+   completion shards (`bb8-ml-mapcomp-dataset` v1) with sparse-contact augmentation and an optional connected-room sampling profile, predicting
    wall probability, wall tangent orientation, corners, openings, isolated obstacles, and
    calibrated uncertainty.
 
@@ -273,6 +273,11 @@ bun tools/ml/map-completion/generate.ts --split val   --layouts 0:400  --out too
 bun tools/ml/map-completion/generate.ts --split test  --layouts 0:400  --out tools/ml/data/map-completion --workers 4
 bun tools/ml/map-completion/generate.ts --split train --layouts 0:2000 --out tools/ml/data/map-completion --workers 4
 
+# For Phase 10, add a share of two- and three-zone layouts, without changing the Phase 9 profile.
+# Use a new output directory; --resume checks the sampler profile and layout boundaries.
+bun tools/ml/map-completion/generate.ts --split train --layouts 0:120 \
+  --profile phase10-connected-v1 --out tools/ml/data/phase10-connected --workers 4 --resume
+
 # Inspect derived multitask label rates on a split (read-only):
 .venv-ml/bin/python tools/ml/phase10/map_v2_data.py \
   --data-dir tools/ml/data/map-completion --split val --inspect 64
@@ -314,6 +319,17 @@ refitting calibration or changing model gates:
 ```sh
 .venv-ml/bin/python tools/ml/phase10/train_map_v2.py --evaluate tools/ml/artifacts/map-completer-v2 --val-split test
 ```
+
+When resuming policy training, keep all training flags and the exact map directory from the original
+command and add `--resume`. Policy trainer contract v2 gives the frozen BC regularizer its own
+recurrent history rather than reusing the PPO actor's history. The trainers replace completed
+checkpoints atomically. Logs report PPO advantages, value explained variance, and the number of
+decisions where each action type was legal as well as the selection counts.
+
+Compare frozen Map v2, Phase 9 and the line extrapolator on identical dense held-out shards with
+`bun tools/ml/map-completion/evaluate.ts --split test --data DATA --phase10-map MODEL --out REPORT`
+and repeat without `--phase10-map` for Phase 9. Map v2 compares its frozen threshold and calibration
+against the same extrapolator; this does not grant a gate or activate either model.
 
 ## 7. Limitations and open items
 

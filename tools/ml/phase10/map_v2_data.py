@@ -70,7 +70,17 @@ def _open_shard(header_path: Path) -> Shard:
         raise SystemExit(f'{where}: unsupported dataset format/version')
     if header.get('featureVersion') != FEATURE_VERSION:
         raise SystemExit(f'{where}: featureVersion {header.get("featureVersion")} != {FEATURE_VERSION}')
+    split = header_path.parent.name
+    base = {'train': 0, 'val': 1_000_000, 'test': 2_000_000}.get(split)
+    if base is None or header.get('split') != split:
+        raise SystemExit(f'{where}: split header does not match its directory')
     count = int(header['count'])
+    samples = header.get('samples', [])
+    if len(samples) != count or any(
+        not isinstance(row.get('layoutSeed'), int) or not base <= row['layoutSeed'] < base + 1_000_000
+        for row in samples
+    ):
+        raise SystemExit(f'{where}: missing or out-of-split layout seeds')
     arrays = header.get('arrays', [])
     if [a.get('name') for a in arrays] != [e[0] for e in EXPECTED_ARRAYS]:
         raise SystemExit(f'{where}: unexpected array layout')
@@ -97,7 +107,7 @@ def _open_shard(header_path: Path) -> Shard:
         offset += expected_len
     if size != offset:
         raise SystemExit(f'{where}: {bin_path.name} is {size} bytes, header describes {offset}')
-    return Shard(header_path, count, views['inputs'], views['targets'], views['mask'], header.get('samples', []))
+    return Shard(header_path, count, views['inputs'], views['targets'], views['mask'], samples)
 
 
 class MapV1ShardDataset:

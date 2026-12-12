@@ -47,6 +47,7 @@ if str(PHASE10_DIR) not in sys.path:
     sys.path.insert(0, str(PHASE10_DIR))
 
 from bridge_client import BridgeFrame, BridgePool, BridgeWorker  # noqa: E402
+from checkpoints import save_checkpoint  # noqa: E402
 from curriculum import CurriculumManager, EpisodeSpec, NUM_STAGES  # noqa: E402
 from export import export_phase10_model, write_phase10_reference  # noqa: E402
 from models import (  # noqa: E402
@@ -109,6 +110,7 @@ class SequenceChunk:
     step_mask: np.ndarray      # float32 [L] (1 = real step, 0 = padding)
     h_actor_0: np.ndarray      # float32 [H]
     h_critic_0: np.ndarray     # float32 [H]
+    h_anchor_0: np.ndarray     # float32 [H], from the frozen BC actor's own history
 
 
 def masked_log_softmax_and_entropy(logits: torch.Tensor, mask: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -351,6 +353,7 @@ def build_ppo_chunks(
     tau_sec: float,
     gae_lambda: float,
     seq_len: int,
+    bc_anchor: Phase10PolicyGRU | None = None,
 ) -> tuple[list[SequenceChunk], int]:
     """Compute time-discounted GAE per episode and slice into boundary-safe BPTT chunks."""
     actor.eval()
@@ -373,10 +376,15 @@ def build_ppo_chunks(
             h_critic = critic.init_hidden(1)
             actor_h_hist = np.zeros((T, POLICY_GRU_HIDDEN), dtype=np.float32)
             critic_h_hist = np.zeros((T, POLICY_GRU_HIDDEN), dtype=np.float32)
+            anchor_h_hist = np.zeros_like(actor_h_hist)
+            h_anchor = bc_anchor.init_hidden(1) if bc_anchor is not None else None
             values = np.zeros((T,), dtype=np.float32)
             for t in range(T):
                 actor_h_hist[t] = h_actor.squeeze(0).numpy()
                 critic_h_hist[t] = h_critic.squeeze(0).numpy()
+                if bc_anchor is not None and h_anchor is not None:
+                    anchor_h_hist[t] = h_anchor.squeeze(0).numpy()
+                    _, h_anchor = bc_anchor.step(feat_t[:, t], mask_t[:, t], h_anchor)
                 _, h_actor = actor.step(feat_t[:, t], mask_t[:, t], h_actor)
                 val_t, h_critic = critic.step(feat_t[:, t], mask_t[:, t], priv_t[:, t], h_critic)
                 values[t] = float(val_t.item())
@@ -432,6 +440,7 @@ def build_ppo_chunks(
                     step_mask=sm_buf,
                     h_actor_0=actor_h_hist[start].copy(),
                     h_critic_0=critic_h_hist[start].copy(),
+                    h_anchor_0=anchor_h_hist[start].copy(),
                 ))
 
     return chunks, total_steps
@@ -451,6 +460,7 @@ def _stack_chunks(chunks: list[SequenceChunk], indices: list[int]) -> dict[str, 
         'step_mask': torch.from_numpy(np.stack([c.step_mask for c in batch], axis=0)),
         'h_actor_0': torch.from_numpy(np.stack([c.h_actor_0 for c in batch], axis=0)),
         'h_critic_0': torch.from_numpy(np.stack([c.h_critic_0 for c in batch], axis=0)),
+        'h_anchor_0': torch.from_numpy(np.stack([c.h_anchor_0 for c in batch], axis=0)),
     }
 
 
@@ -618,6 +628,7 @@ def ppo_update(
         'clipFraction': 0.0,
         'bcKl': 0.0,
     }
+    explained: list[float] = []
     updates = 0
     kl_stopped = False
 
@@ -645,7 +656,7 @@ def ppo_update(
             bc_kl_loss = torch.tensor(0.0)
             if bc_anchor_actor is not None and args.bc_kl_coef > 0.0:
                 with torch.no_grad():
-                    ref_logits, _ = bc_anchor_actor.forward_sequence(mb['features'], mb['mask'], mb['h_actor_0'], sm)
+                    ref_logits, _ = bc_anchor_actor.forward_sequence(mb['features'], mb['mask'], mb['h_anchor_0'], sm)
                     ref_lp, _ = masked_log_softmax_and_entropy(ref_logits, mb['mask'])
                 valid = mb['mask'] > 0.5
                 cur_p = torch.where(valid, torch.exp(log_probs), torch.zeros_like(log_probs))
@@ -674,6 +685,12 @@ def ppo_update(
                 stats['approxKl'] += float(approx_kl)
                 stats['clipFraction'] += float(clip_frac)
                 stats['bcKl'] += float(bc_kl_loss.item())
+                valid_steps = sm > 0.5
+                targets = mb['returns'][valid_steps]
+                variance = targets.var(unbiased=False).item()
+                if variance > 1e-8:
+                    residual = targets - values[valid_steps]
+                    explained.append(1.0 - residual.var(unbiased=False).item() / variance)
             updates += 1
             if args.target_kl > 0.0 and approx_kl > 1.5 * args.target_kl:
                 kl_stopped = True
@@ -681,6 +698,10 @@ def ppo_update(
 
     out = {k: v / max(1, updates) for k, v in stats.items()}
     out['updates'] = float(updates)
+    out['advantageMean'] = adv_mean
+    out['advantageStd'] = adv_std
+    if explained:
+        out['explainedVariance'] = sum(explained) / len(explained)
     out['klStopped'] = 1.0 if kl_stopped else 0.0
     return out
 
@@ -693,8 +714,11 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
     if not episodes:
         return {'episodes': 0}
     action_type_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
+    available_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
     for ep in episodes:
         for t_idx, slot in enumerate(ep.actions.tolist()):
+            candidates = ep.features[t_idx, GLOBAL_DIM:].reshape(CANDIDATE_SLOTS, CANDIDATE_DIM)
+            available_hist += np.any(candidates[ep.mask[t_idx] > 0, :ACTION_COUNT] > 0.5, axis=0)
             base = GLOBAL_DIM + slot * CANDIDATE_DIM
             one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
             if one_hot.max() > 0.5:
@@ -726,6 +750,7 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
         'actualHomeRate': _mean_metric('actualHome'),
         'returnedRate': _mean_metric('returned'),
         'actionTypeHistogram': {name: int(c) for name, c in zip(ACTIONS, action_type_hist)},
+        'availableActionTypeHistogram': {name: int(c) for name, c in zip(ACTIONS, available_hist)},
         'byStage': by_stage,
     }
 
@@ -800,7 +825,7 @@ def train(args: argparse.Namespace) -> None:
         map_hash = hashlib.sha256((folder / 'weights.bin').read_bytes()).hexdigest()
         if json.loads((folder / 'manifest.json').read_text())['weights']['sha256'] != map_hash:
             raise ValueError('Map v2 weights do not match the manifest')
-    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 2, 'bridgeVersion': 1,
+    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 2, 'bridgeVersion': 1, 'trainerVersion': 2,
                 'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
@@ -831,7 +856,11 @@ def train(args: argparse.Namespace) -> None:
     bc_summary: dict[str, Any] | None = None
 
     last_ckpt = run_dir / 'last.pt'
-    if args.resume and last_ckpt.exists():
+    if args.resume and not last_ckpt.exists():
+        raise FileNotFoundError(f'No checkpoint to resume: {last_ckpt}')
+    if not args.resume and last_ckpt.exists():
+        raise FileExistsError(f'Use --resume or a new run name: {last_ckpt}')
+    if args.resume:
         state = torch.load(last_ckpt, map_location='cpu', weights_only=False)
         if state.get('contract') != contract:
             raise ValueError('Resume requires the original geometry weights and rollout contract')
@@ -875,7 +904,7 @@ def train(args: argparse.Namespace) -> None:
             bc_eps = collect_episodes(pool, bc_specs, actor, mode='teacher', gen=gen, teacher_lookahead=args.bc_lookahead)
             bc_fit = run_behavior_cloning(args, actor, critic, actor_opt, critic_opt, bc_eps, gen)
             bc_summary = {**bc_fit, 'rollout': summarize_episodes(bc_eps), 'wallSeconds': round(time.perf_counter() - t_bc, 2)}
-            torch.save({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary}, run_dir / 'bc.pt')
+            save_checkpoint({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary}, run_dir / 'bc.pt')
             if args.bc_kl_coef > 0.0:
                 bc_anchor = Phase10PolicyGRU()
                 bc_anchor.load_state_dict(actor.state_dict())
@@ -898,6 +927,7 @@ def train(args: argparse.Namespace) -> None:
                 tau_sec=args.discount_tau,
                 gae_lambda=args.gae_lambda,
                 seq_len=args.seq_len,
+                bc_anchor=bc_anchor,
             )
             update_stats = ppo_update(args, actor, critic, actor_opt, critic_opt, chunks, gen, bc_anchor)
             update_s = time.perf_counter() - t_upd
@@ -937,7 +967,7 @@ def train(args: argparse.Namespace) -> None:
 
                 if best['score'] is None or val_score > best['score']:
                     best = {'score': val_score, 'iteration': iteration, 'stage': curriculum.stage, 'val': entry['fullVal']}
-                    torch.save({
+                    save_checkpoint({
                         'actor': actor.state_dict(),
                         'critic': critic.state_dict(),
                         'iteration': iteration,
@@ -959,7 +989,7 @@ def train(args: argparse.Namespace) -> None:
             with log_path.open('a') as f:
                 f.write(json.dumps(entry) + '\n')
 
-            torch.save({
+            save_checkpoint({
                 'actor': actor.state_dict(),
                 'critic': critic.state_dict(),
                 'contract': contract, 'generator': gen.get_state(),

@@ -69,8 +69,7 @@ export function episodePlans(layoutSeed: number): EpisodePlan[] {
 
 /** Runs every episode of a layout and calls onSample for each kept snapshot, in deterministic order. */
 export function layoutSamples(layoutSeed: number, onSample: (sample: Sample) => void,
-  minAlignment: number = SAMPLER.minAlignment): LayoutStats {
-  const room = generateRoom(layoutSeed);
+  minAlignment: number = SAMPLER.minAlignment, room = generateRoom(layoutSeed)): LayoutStats {
   const inputs = new Float32Array(INPUT_FLOATS);
   const targets = new Uint8Array(CELLS);
   const mask = new Uint8Array(CELLS);

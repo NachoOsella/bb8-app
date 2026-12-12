@@ -9,9 +9,10 @@ import type { DragHandle } from '../components/fingerTracker';
 import { Joystick } from '../components/Joystick';
 import { MARK_CAPTION_HEIGHT, MARK_KEYS_HEIGHT, MarkRow } from '../components/MarkRow';
 import { Notice } from '../components/Notice';
-import { Segmented, type SegmentOption } from '../components/Segmented';
+import { Segmented } from '../components/Segmented';
 import { TASK_CARD_HEIGHT, TASK_CARD_MIN_HEIGHT, TaskCard } from '../components/TaskCard';
 import { MenuButton, TopBar } from '../components/TopBar';
+import { TOP_SPEEDS } from '../format';
 import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
@@ -24,13 +25,6 @@ type Props = {
   onBack: () => void;
   onClose: () => void;
 };
-
-/** What the driver chooses, in words; the speed caps behind them are in Diagnostics. */
-const TOP_SPEEDS: readonly SegmentOption<number>[] = [
-  { value: 50, label: 'Slow' },
-  { value: 85, label: 'Medium' },
-  { value: 140, label: 'Fast' },
-];
 
 /**
  * Mounted only while the robot is ready; unmounting stops it. Re-rendering it re-renders the

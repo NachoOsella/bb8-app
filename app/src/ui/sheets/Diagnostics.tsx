@@ -4,7 +4,7 @@ import type { PacketTrace, Phase10TopCandidateSummary } from '../../runtime';
 import { SectionHeading } from '../components/SectionHeading';
 import { SpeedTrace, type Trace } from '../components/SpeedTrace';
 import { Body, Caption, Heading, Label, Small } from '../components/Type';
-import { connectionStatus, measure, plural, powerStatus } from '../format';
+import { connectionStatus, measure, plural, powerStatus, TOP_SPEEDS } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, control, EDGE, fonts, maxFontSize, radius, space, type } from '../theme';
 
@@ -42,8 +42,6 @@ export function DiagnosticsBody() {
   );
 }
 
-/** Top speed steps behind Drive's Slow / Medium / Fast (doc 06): the raw values live here now. */
-const SPEED_STEPS = [{ name: 'Slow', value: 50 }, { name: 'Medium', value: 85 }, { name: 'Fast', value: 140 }] as const;
 
 function Link() {
   const connection = useRuntimeSnapshot(snapshot => snapshot.connection);
@@ -54,7 +52,7 @@ function Link() {
   const rssi = useRuntimeSnapshot(snapshot => snapshot.connectedDevice?.rssi ?? null);
   const maxSpeed = useRuntimeSnapshot(snapshot => snapshot.maxSpeed);
   const status = connectionStatus(connection);
-  const step = SPEED_STEPS.find(({ value }) => value === maxSpeed);
+  const step = TOP_SPEEDS.find(({ value }) => value === maxSpeed);
 
   return (
     <View style={styles.block}>
@@ -67,9 +65,9 @@ function Link() {
         value={battery ? `${measure(battery.voltage, 2)} V, ${powerStatus(battery).label}` : '–'}
         color={battery ? powerStatus(battery).color : undefined}
       />
-      <Value name="Top speed" value={step ? `${maxSpeed} (${step.name})` : String(maxSpeed)} />
+      <Value name="Top speed" value={step ? `${maxSpeed} (${step.label})` : String(maxSpeed)} />
       <Caption style={styles.caption}>
-        Raw speed caps: {SPEED_STEPS.map(({ name, value }) => `${name} ${value}`).join(', ')}, of 255.
+        Raw speed caps: {TOP_SPEEDS.map(({ label, value }) => `${label} ${value}`).join(', ')}, of 255.
       </Caption>
     </View>
   );

@@ -1,4 +1,11 @@
 import { norm360 } from '../../shared/angles';
+import {
+  Phase10Explore,
+  type Phase10Decide,
+  type Phase10Stats,
+  type Phase10Status,
+  type SawtoothTrace,
+} from '../autonomy';
 import type { Waypoint } from '../planning';
 import { Explore } from './Explore';
 import { GoTo } from './GoTo';
@@ -10,10 +17,19 @@ import { BATTERY_CRITICAL, BATTERY_LOW, LiftedDetector, SoftCollisionDetector } 
 import type { ExploreActionName } from './rlObservation';
 import type { AutonomyMode, BehaviorCommand, BehaviorContext, BehaviorName, BehaviorResult, BrainEvent, WallFollowSide } from './types';
 
-const MODES = { Explore: 'explore', RlExplore: 'explore', WallFollow: 'wallFollow', GoTo: 'goTo', ReturnHome: 'returnHome', Relocalize: 'relocalize' } as const;
+const MODES = {
+  Explore: 'explore',
+  RlExplore: 'explore',
+  Phase10Explore: 'explore',
+  WallFollow: 'wallFollow',
+  GoTo: 'goTo',
+  ReturnHome: 'returnHome',
+  Relocalize: 'relocalize',
+} as const;
 
-type Navigation = Explore | RlExplore | GoTo | ReturnHome;
+type Navigation = Explore | RlExplore | Phase10Explore | GoTo | ReturnHome;
 type ActiveBehavior = Navigation | Relocalize | WallFollow;
+type ActiveWallFollower = WallFollow | SawtoothTrace;
 type Transition = Omit<Extract<BrainEvent, { kind: 'BehaviorChanged' }>, 't'>;
 
 export class AutonomyController {
@@ -25,11 +41,18 @@ export class AutonomyController {
   private resetSoftCollision = false;
   private stopPending = false;
   private liftedLatch = false;
-  private lastWallFollow?: WallFollow;
+  private lastWallFollow?: ActiveWallFollower;
   private rlExplore?: RlExplore;
+  private phase10Explore?: Phase10Explore;
 
   get mode(): AutonomyMode {
-    return this.active ? MODES[this.active.name] : 'idle';
+    if (!this.active) return 'idle';
+    if (this.active.name === 'Phase10Explore') {
+      if (this.active.status.stage === 'return') return 'returnHome';
+      if (this.active.activeTrace) return 'wallFollow';
+      return 'explore';
+    }
+    return MODES[this.active.name];
   }
 
   get behaviorName(): BehaviorName {
@@ -50,10 +73,21 @@ export class AutonomyController {
     return this.rlExplore?.stats;
   }
 
-  /** The active wall follower, including one run by RlExplore for a WallFollow action. */
-  private get activeWallFollow(): WallFollow | undefined {
+  /** Live Phase 10 autonomy HUD snapshot (undefined when Phase 10 is not active or has not run). */
+  get phase10Status(): Phase10Status | undefined {
+    return this.phase10Explore?.status;
+  }
+
+  /** Decision counters of the latest Phase 10 exploration, kept after it ends. */
+  get phase10Stats(): Readonly<Phase10Stats> | undefined {
+    return this.phase10Explore?.stats;
+  }
+
+  /** The active wall follower, including one run by RlExplore or Phase10Explore's SawtoothTrace. */
+  private get activeWallFollow(): ActiveWallFollower | undefined {
     return this.active?.name === 'WallFollow' ? this.active
-      : this.active?.name === 'RlExplore' ? this.active.wallFollow : undefined;
+      : this.active?.name === 'RlExplore' ? this.active.wallFollow
+      : this.active?.name === 'Phase10Explore' ? this.active.activeTrace : undefined;
   }
 
   get plannedRoute(): readonly Waypoint[] | undefined {
@@ -61,8 +95,10 @@ export class AutonomyController {
   }
 
   get frontiers(): readonly Waypoint[] {
-    const explore = this.active?.name === 'Explore' || this.active?.name === 'RlExplore' ? this.active
-      : this.suspended?.name === 'Explore' || this.suspended?.name === 'RlExplore' ? this.suspended : undefined;
+    const explore = this.active?.name === 'Explore' || this.active?.name === 'RlExplore' || this.active?.name === 'Phase10Explore'
+      ? this.active
+      : this.suspended?.name === 'Explore' || this.suspended?.name === 'RlExplore' || this.suspended?.name === 'Phase10Explore'
+        ? this.suspended : undefined;
     return explore?.frontiers ?? [];
   }
 
@@ -78,8 +114,26 @@ export class AutonomyController {
     return this.liftedLatch;
   }
 
-  /** Classic Explore by default; with a decider, RlExplore picks high-level actions (doc 18 §4). */
-  startExplore(options?: { decide?: ExploreDecider }): void {
+  /**
+   * Classic Explore by default.
+   * - `{ phase10: true, phase10Decide? }`: experimental Phase 10 autonomy (doc 23), heuristic fallback.
+   * - `{ decide }`: Phase 9B RlExplore (doc 18 §4).
+   */
+  startExplore(options?: {
+    decide?: ExploreDecider;
+    phase10?: boolean;
+    phase10Decide?: Phase10Decide;
+    phase10BudgetMs?: number;
+  }): void {
+    if (options?.phase10) {
+      this.phase10Explore = new Phase10Explore({
+        decide: options.phase10Decide,
+        budgetMs: options.phase10BudgetMs,
+      });
+      this.start(this.phase10Explore);
+      return;
+    }
+    this.phase10Explore = undefined;
     if (!options?.decide) {
       this.start(new Explore());
       return;
@@ -93,6 +147,10 @@ export class AutonomyController {
   }
 
   startReturnHome(): void {
+    if (this.active?.name === 'Phase10Explore') {
+      this.active.requestReturn();
+      return;
+    }
     this.start(new ReturnHome());
   }
 
@@ -141,6 +199,7 @@ export class AutonomyController {
     const motionContext: BehaviorContext = {
       ...ctx,
       collision: touching,
+      softContact: softContact && !ctx.collision,
       impactDirRad: ctx.collision && Number.isFinite(ctx.impactDirRad) ? ctx.impactDirRad : ctx.pose.theta,
     };
 
@@ -161,6 +220,15 @@ export class AutonomyController {
     if (result.status !== 'running') {
       if ((behavior.name === 'Explore' || behavior.name === 'RlExplore') && result.status === 'succeeded') {
         this.changeBehavior(new ReturnHome(), 'explorationComplete');
+      } else if (behavior.name === 'Phase10Explore' && result.status === 'succeeded') {
+        // Phase10Explore handles its own guarded ReturnHome (breadcrumbs or direct) and emits ReanchorRequested.
+        const returned = events.some(e => e.kind === 'ReanchorRequested') || behavior.status.stage === 'return';
+        if (returned) {
+          this.suspended = undefined;
+          this.changeBehavior(undefined, 'succeeded');
+        } else {
+          this.changeBehavior(new ReturnHome(), 'explorationComplete');
+        }
       } else if ((behavior.name === 'Relocalize' || behavior.name === 'WallFollow') && result.status === 'succeeded') {
         this.resumeNavigation(behavior.name === 'WallFollow');
       } else {
@@ -191,7 +259,7 @@ export class AutonomyController {
     const suspended = this.suspended;
     this.suspended = undefined;
     if (suspended?.name === 'Explore') suspended.resetNavigation(afterWallFollow);
-    if (suspended?.name === 'RlExplore') suspended.resetNavigation();
+    if (suspended?.name === 'RlExplore' || suspended?.name === 'Phase10Explore') suspended.resetNavigation();
     // A corrected pose invalidates the old route and any partially completed docking maneuver.
     const resumed = suspended?.name === 'GoTo' ? new GoTo(suspended.target, { safeRoute: suspended.safeRoute })
       : suspended?.name === 'ReturnHome' ? new ReturnHome() : suspended;

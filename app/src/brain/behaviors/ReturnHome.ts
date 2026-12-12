@@ -37,8 +37,14 @@ export class ReturnHome implements Behavior {
   private direct?: DirectApproach;
   private persistentSince?: number;
   private relaxedCostMap?: CostMap;
+  private dockedByWallsFlag = false;
   /** Failures retried in persistent mode (evaluation and recordings). */
   retries = 0;
+
+  /** True only when docking completed via two orthogonal home-wall contacts (physical evidence). */
+  get dockedByWalls(): boolean {
+    return this.dockedByWallsFlag;
+  }
 
   get plannedRoute(): readonly Waypoint[] | undefined {
     return this.approach?.plannedRoute;
@@ -60,6 +66,7 @@ export class ReturnHome implements Behavior {
     this.dockStartedAt = undefined;
     this.firstImpact = undefined;
     this.probeHeading = undefined;
+    this.dockedByWallsFlag = false;
     this.direct = { until: ctx.nowMs + DIRECT_MS, phase: 'go', phaseUntil: 0, side: this.retries % 2 ? 1 : -1, impact: 0 };
     return { command: { kind: 'stop' }, status: 'running' };
   }
@@ -126,7 +133,10 @@ export class ReturnHome implements Behavior {
         this.probeHeading = impact + (Math.sin(towardHome - impact) >= 0 ? Math.PI / 2 : -Math.PI / 2);
       } else {
         const separation = Math.abs(wrapRad(impact - this.firstImpact));
-        if (separation >= Math.PI / 4 && separation <= 3 * Math.PI / 4) return this.arrive(ctx.nowMs);
+        if (separation >= Math.PI / 4 && separation <= 3 * Math.PI / 4) {
+          this.dockedByWallsFlag = true;
+          return this.arrive(ctx.nowMs);
+        }
       }
     }
     return {

@@ -1,8 +1,15 @@
 import { wrapRad } from '../../shared/angles';
 import type { ChunkedGrid } from '../map/ChunkedGrid';
 import { MAP_PARAMS, type Pose } from '../map/params';
-import { PLANNING_PARAMS, type Waypoint } from '../planning';
+import { PLANNING_PARAMS, type CostMap, type Waypoint } from '../planning';
 import { distance } from '../behaviors/motion';
+import type { PassageTracker } from './PassageTracker';
+import {
+  ZoneGraph,
+  type ZoneNode,
+  type ZoneObservePoseResult,
+  type ZoneRoute,
+} from './ZoneGraph';
 import {
   clamp01,
   PHASE10_PARAMS,
@@ -54,6 +61,9 @@ export type TrustedBreadcrumb = Readonly<{
 
 export type ReferenceKind = 'home' | 'corner' | 'wall';
 
+/** Explicit verification source separating action completion, raw contact, and independent evidence (Section 6.1). */
+export type ReferenceVerificationSource = 'action' | 'contact' | 'evidence';
+
 export type ReliableReference = {
   readonly id: number;
   readonly kind: ReferenceKind;
@@ -84,25 +94,25 @@ const HOME_WAYPOINT: Waypoint = { x: 0, y: 0 };
 // Approximate conservative gyro drift rate per radian turned when no corrector is active (~1.1% per rad).
 const UNCORRECTED_DRIFT_PER_RAD_DEG = 0.65;
 const CORRECTED_RESIDUAL_DRIFT_PER_RAD_DEG = 0.08;
-const ZONE_MERGE_RADIUS_M = 1.4;
 
 /**
  * Pure, deterministic, strictly bounded session memory for Phase 10 autonomy.
  * Tracks visits, contacts, failures, loops, unexpected obstacles, trusted breadcrumbs,
- * reliable references, zones, travel/turn/drift history, and corrected localization confidence.
+ * reliable references, zones (backed by ZoneGraph & PassageTracker), travel/turn/drift history,
+ * coordinate frame epoch, and corrected localization confidence.
  *
  * Reset whenever a new map begins or the robot re-anchors at home.
  */
 export class SessionMemory {
+  readonly zoneGraph: ZoneGraph;
+  readonly passageTracker: PassageTracker;
+
   private readonly visits = new Map<string, VisitRecord>();
   private readonly contacts: ContactRecord[] = [];
   private readonly failures: FailedAttempt[] = [];
   private readonly unexpectedObstacles: UnexpectedObstacle[] = [];
   private readonly breadcrumbs: TrustedBreadcrumb[] = [];
   private readonly references: ReliableReference[] = [];
-  private readonly zones: ZoneRecord[] = [];
-  // At most one passage per unordered pair of zones. Revisiting a passage refreshes its location.
-  private readonly passages = new Map<string, { a: number; b: number; point: Waypoint }>();
   private readonly loopWindow: LoopSample[] = [];
 
   private gridRef?: ChunkedGrid;
@@ -120,14 +130,15 @@ export class SessionMemory {
   private contactConsistencyValue = 1;
   private estimatedTurnDriftDegValue = 0;
   private loopRateValue = 0;
-  private activeZoneIdValue = 0;
   private nextReferenceId = 1;
-  private nextZoneId = 1;
   private loopRecoveryCount = 0;
   private perimeterClosedFlag = false;
   private lastCorrectorReanchors = 0;
+  private frameEpochValue = 0;
 
   constructor(readonly params: Phase10Params = PHASE10_PARAMS) {
+    this.zoneGraph = new ZoneGraph({ maxZones: this.params.maxZones });
+    this.passageTracker = this.zoneGraph.passages;
     this.initBaseline(0);
   }
 
@@ -139,8 +150,6 @@ export class SessionMemory {
     this.unexpectedObstacles.length = 0;
     this.breadcrumbs.length = 0;
     this.references.length = 0;
-    this.zones.length = 0;
-    this.passages.clear();
     this.loopWindow.length = 0;
 
     this.gridRef = grid;
@@ -158,13 +167,25 @@ export class SessionMemory {
     this.contactConsistencyValue = 1;
     this.estimatedTurnDriftDegValue = 0;
     this.loopRateValue = 0;
-    this.activeZoneIdValue = 0;
     this.nextReferenceId = 1;
-    this.nextZoneId = 1;
     this.loopRecoveryCount = 0;
     this.perimeterClosedFlag = false;
     this.lastCorrectorReanchors = 0;
+    this.frameEpochValue = 0;
+    this.zoneGraph.reset(nowMs, 0);
     this.initBaseline(nowMs);
+  }
+
+  /** Monotonic coordinate-frame epoch incremented on SLAM/wall-line re-anchoring or loop corrections. */
+  get frameEpoch(): number {
+    return this.frameEpochValue;
+  }
+
+  /** Increments frame epoch and notifies ZoneGraph / PassageTracker to invalidate stale coordinates. */
+  incrementFrameEpoch(nowMs = this.lastStepAtMs ?? 0): number {
+    this.frameEpochValue++;
+    this.zoneGraph.onEpochChange(this.frameEpochValue, nowMs);
+    return this.frameEpochValue;
   }
 
   /** Ensures memory automatically resets if the live grid instance changed (new map). */
@@ -224,15 +245,20 @@ export class SessionMemory {
       this.recomputeLoopRate();
     }
 
-    // Track wall-line corrector re-anchors as reference verifications
+    // Track corroborated wall-line corrector re-anchors as independent reference verifications
     if (input.localization && input.localization.reanchors > this.lastCorrectorReanchors) {
       this.lastCorrectorReanchors = input.localization.reanchors;
-      this.lastReferenceVerifiedAtMs = input.localization.lastReanchorAtMs ?? nowMs;
-      this.lastDistanceAtReferenceM = this.traveledM;
+      const corroborated =
+        input.localization.active &&
+        (input.localization.inlierFraction === null || input.localization.inlierFraction >= 0.5);
+      if (corroborated) {
+        this.lastReferenceVerifiedAtMs = input.localization.lastReanchorAtMs ?? nowMs;
+        this.lastDistanceAtReferenceM = this.traveledM;
+      }
     }
 
-    // Update active zone proximity
-    this.updateActiveZone(pose);
+    // Record visit sample in the active zone (without forcing geodesic sync when costMap is absent)
+    this.zoneGraph.recordVisit(pose, nowMs);
 
     // Update drift and corrected localization confidence
     this.updateLocalizationConfidence(input);
@@ -292,15 +318,11 @@ export class SessionMemory {
     for (const c of recent) if (c.consistent) ok++;
     this.contactConsistencyValue = recent.length > 0 ? ok / recent.length : 1;
 
-    // A known consistent hit near a reliable reference refreshes reference verification
+    // A known consistent hit near a reliable reference counts as 'contact' evidence (not full high-trust re-anchor)
     if (input.known && consistent) {
       const ref = this.findNearestReference({ x: hitX, y: hitY }, 0.30);
       if (ref) {
-        ref.touches++;
-        ref.lastVerifiedAtMs = input.nowMs;
-        ref.confidence = clamp01(ref.confidence + 0.1);
-        this.lastReferenceVerifiedAtMs = input.nowMs;
-        this.lastDistanceAtReferenceM = this.traveledM;
+        this.markReferenceVerified(ref.id, input.nowMs, 0.10, 'contact');
       }
     }
 
@@ -410,108 +432,150 @@ export class SessionMemory {
     return created;
   }
 
-  /** Marks that localization was actively verified at `referenceId` (e.g. reference touch or loop close). */
-  markReferenceVerified(referenceId: number | undefined, nowMs: number, boost = 0.25): void {
+  /**
+   * Records reference verification with strict ID validation and source separation (Section 6.1):
+   * - Never bumps confidence or `lastReferenceVerifiedAtMs` if `referenceId` is missing or unknown.
+   * - `'action'`: generic action completion — does NOT refresh high-trust verification or bump confidence.
+   * - `'contact'`: raw physical contact near a known reference — modest touch/confidence increment only.
+   * - `'evidence'`: independent physical evidence or corroborated wall-line re-anchor — refreshes
+   *   `lastReferenceVerifiedAtMs`, `lastDistanceAtReferenceM`, and high-trust confidence floor.
+   */
+  markReferenceVerified(
+    referenceId: number | undefined,
+    nowMs: number,
+    boost = 0.25,
+    source: ReferenceVerificationSource = 'action',
+  ): boolean {
+    if (referenceId === undefined) return false;
+    const ref = this.references.find(r => r.id === referenceId);
+    if (!ref) return false;
+
+    if (source === 'action') {
+      return false;
+    }
+
+    if (source === 'contact') {
+      ref.touches++;
+      ref.confidence = clamp01(ref.confidence + 0.06);
+      const modestBoost = Math.min(0.08, Math.max(0, boost * 0.3));
+      this.confidenceValue = clamp01(this.confidenceValue + modestBoost);
+      return true;
+    }
+
+    ref.touches++;
+    ref.lastVerifiedAtMs = nowMs;
+    ref.confidence = clamp01(ref.confidence + 0.15);
     this.lastReferenceVerifiedAtMs = nowMs;
     this.lastDistanceAtReferenceM = this.traveledM;
-    this.confidenceValue = clamp01(Math.max(this.confidenceValue + boost, 0.72));
-    if (referenceId !== undefined) {
-      const ref = this.references.find(r => r.id === referenceId);
-      if (ref) {
-        ref.touches++;
-        ref.lastVerifiedAtMs = nowMs;
-        ref.confidence = clamp01(ref.confidence + 0.15);
-      }
-    }
+    this.confidenceValue = clamp01(Math.max(this.confidenceValue + Math.max(0, boost), 0.72));
+    return true;
   }
 
-  /** Registers a discovered connected zone (after crossing/verifying an opening) or returns an existing nearby one. */
-  registerZone(anchor: Waypoint, nowMs: number, entered = false): { zone: ZoneRecord; created: boolean } {
-    const existing = this.zones.find(z => distance(z.anchor, anchor) <= ZONE_MERGE_RADIUS_M);
-    if (existing) {
-      if (entered) {
-        existing.entered = true;
-        existing.verified = true;
-        if (existing.status === 'pending') existing.status = 'active';
-      }
-      return { zone: existing, created: false };
-    }
-    if (this.zones.length >= this.params.maxZones) {
-      // Reuse the closest existing zone if capped
-      let nearest = this.zones[0]!;
-      let minD = distance(nearest.anchor, anchor);
-      for (let i = 1; i < this.zones.length; i++) {
-        const d = distance(this.zones[i]!.anchor, anchor);
-        if (d < minD) {
-          minD = d;
-          nearest = this.zones[i]!;
-        }
-      }
-      return { zone: nearest, created: false };
-    }
-    const zone: ZoneRecord = {
-      id: this.nextZoneId++,
-      anchor: { x: anchor.x, y: anchor.y },
-      discoveredAtMs: nowMs,
-      entered,
-      verified: entered,
-      frontierCount: 1,
-      visitedCells: entered ? 1 : 0,
-      status: entered ? 'active' : 'pending',
-    };
-    this.zones.push(zone);
-    return { zone, created: true };
+  /** Observes pose through ZoneGraph / PassageTracker to detect doorway crossings independent of action name. */
+  observeZonePose(pose: Readonly<Pose>, nowMs: number, costMap?: CostMap): ZoneObservePoseResult {
+    return this.zoneGraph.observePose(pose, nowMs, costMap, this.frameEpochValue);
   }
 
-  crossOpening(from: number, passage: Waypoint, destination: Waypoint, nowMs: number): boolean {
-    const { zone, created } = this.registerZone(destination, nowMs, true);
-    if (zone.id === from || distance(zone.anchor, destination) > ZONE_MERGE_RADIUS_M) return false;
-    const a = Math.min(from, zone.id);
-    const b = Math.max(from, zone.id);
-    this.passages.set(a + '/' + b, { a, b, point: { x: passage.x, y: passage.y } });
-    this.activeZoneIdValue = zone.id;
-    return created;
+  /** Registers a discovered connected zone via ZoneGraph or returns an existing geodesically connected one. */
+  registerZone(
+    anchor: Waypoint,
+    nowMs: number,
+    entered = false,
+    costMap?: CostMap,
+  ): { zone: ZoneRecord; created: boolean } {
+    const res = this.zoneGraph.registerZone(anchor, nowMs, { entered, costMap });
+    if (res.zone) {
+      return { zone: this.toZoneRecord(res.zone), created: res.created };
+    }
+    // Saturated: never invent a fake connection; return nearest existing zone view for legacy callers.
+    const all = this.zoneGraph.allZones;
+    let nearest = all[0]!;
+    let minD = distance(nearest.anchors[0] ?? HOME_WAYPOINT, anchor);
+    for (let i = 1; i < all.length; i++) {
+      const candidate = all[i]!;
+      const d = distance(candidate.anchors[0] ?? HOME_WAYPOINT, anchor);
+      if (d < minD) {
+        minD = d;
+        nearest = candidate;
+      }
+    }
+    return { zone: this.toZoneRecord(nearest), created: false };
   }
 
-  /** Minimum-hop passage chain. Geometric planning still validates every waypoint. */
-  passagesTo(destination: number): Waypoint[] {
-    const routes = new Map<number, Waypoint[]>([[this.activeZoneIdValue, []]]);
-    for (const [zone, route] of routes) {
-      if (zone === destination) return route;
-      for (const { a, b, point } of this.passages.values()) {
-        const next = a === zone ? b : b === zone ? a : undefined;
-        if (next !== undefined && !routes.has(next)) routes.set(next, [...route, point]);
-      }
+  crossOpening(
+    from: number,
+    passage: Waypoint,
+    destination: Waypoint,
+    nowMs: number,
+    costMap?: CostMap,
+  ): boolean {
+    const dx = destination.x - passage.x;
+    const dy = destination.y - passage.y;
+    const len = Math.hypot(dx, dy);
+    const normal = len > 1e-4 ? { x: dx / len, y: dy / len } : { x: 1, y: 0 };
+
+    const upserted = this.zoneGraph.upsertPassage({
+      center: { x: passage.x, y: passage.y },
+      normal,
+      spanM: 0.60,
+      zoneA: from,
+      nowMs,
+      epoch: this.frameEpochValue,
+      positiveEvidence: true,
+    });
+
+    const reg = this.zoneGraph.registerZone(destination, nowMs, {
+      costMap,
+      entered: true,
+      throughPassageId: upserted.passage.id,
+    });
+    if (!reg.zone || reg.zone.id === from) return false;
+
+    if (upserted.flipped) {
+      this.passageTracker.linkPassageZones(upserted.passage.id, reg.zone.id, from);
+    } else {
+      this.passageTracker.linkPassageZones(upserted.passage.id, from, reg.zone.id);
     }
-    return [];
+    this.zoneGraph.setActiveZone(reg.zone.id, nowMs);
+    return reg.created;
   }
 
-  /** Updates zone frontier counts and marks zones complete when explored with zero remaining frontiers. */
-  updateZoneCompletion(frontiers: readonly Waypoint[]): void {
-    for (const zone of this.zones) {
-      zone.frontierCount = 0;
-    }
-    for (const f of frontiers) {
-      let best = this.zones[0];
-      let bestD = Infinity;
-      for (const z of this.zones) {
-        const d = distance(z.anchor, f);
-        if (d < bestD) {
-          bestD = d;
-          best = z;
-        }
-      }
-      if (best) best.frontierCount++;
-    }
-    for (const zone of this.zones) {
-      if (zone.entered && zone.frontierCount === 0 && zone.visitedCells >= 3) {
-        zone.status = 'complete';
-      } else if (!zone.entered && zone.frontierCount > 0) {
-        zone.status = 'pending';
-      } else if (zone.entered && zone.frontierCount > 0 && zone.id !== this.activeZoneIdValue) {
-        zone.status = 'pending';
-      }
-    }
+  /** Weighted Dijkstra passage chain via ZoneGraph (distinct edges & failure penalties preserved). */
+  passagesTo(destination: number, nowMs = this.lastStepAtMs ?? 0, costMap?: CostMap): Waypoint[] {
+    return this.zoneGraph.passagesTo(destination, nowMs, costMap).map(pt => ({ x: pt.x, y: pt.y }));
+  }
+
+  /** Multi-route weighted Dijkstra passage chains via ZoneGraph (for HomeRoutePlan Route C and ReturnToZone). */
+  planZoneRoutesTo(
+    destination: number,
+    nowMs = this.lastStepAtMs ?? 0,
+    costMap?: CostMap,
+    startPose?: Waypoint,
+    maxAlternatives = 2,
+  ): readonly ZoneRoute[] {
+    return this.zoneGraph.planZoneRoute(this.zoneGraph.activeZoneId, destination, {
+      nowMs,
+      costMap,
+      startPose,
+      maxAlternatives,
+    });
+  }
+
+  /** Updates zone frontier counts, pending passages, and exhaustion state via ZoneGraph. */
+  updateZoneCompletion(
+    frontiers: readonly Waypoint[],
+    costMap?: CostMap,
+    nowMs = this.lastStepAtMs ?? 0,
+    cooldownTargets?: readonly Waypoint[],
+    newOpenings?: readonly Waypoint[],
+  ): void {
+    this.zoneGraph.evaluateZones({
+      nowMs,
+      frontiers,
+      costMap,
+      cooldownTargets,
+      newOpenings,
+    });
   }
 
   markLoopRecovery(): void {
@@ -589,15 +653,15 @@ export class SessionMemory {
   }
 
   get activeZoneId(): number {
-    return this.activeZoneIdValue;
+    return this.zoneGraph.activeZoneId;
   }
 
   get pendingZones(): readonly ZoneRecord[] {
-    return this.zones.filter(z => z.status === 'pending');
+    return this.zoneGraph.pendingZones.map(z => this.toZoneRecord(z));
   }
 
   get allZones(): readonly ZoneRecord[] {
-    return this.zones;
+    return this.zoneGraph.allZones.map(z => this.toZoneRecord(z));
   }
 
   get recentContacts(): readonly ContactRecord[] {
@@ -649,16 +713,6 @@ export class SessionMemory {
       lastVerifiedAtMs: nowMs,
       confidence: 1,
     });
-    this.zones.push({
-      id: 0,
-      anchor: { ...HOME_WAYPOINT },
-      discoveredAtMs: nowMs,
-      entered: true,
-      verified: true,
-      frontierCount: 1,
-      visitedCells: 1,
-      status: 'active',
-    });
     this.breadcrumbs.push({
       x: HOME_WAYPOINT.x,
       y: HOME_WAYPOINT.y,
@@ -666,6 +720,26 @@ export class SessionMemory {
       confidence: 1,
       distanceFromStartM: 0,
     });
+  }
+
+  private toZoneRecord(node: ZoneNode): ZoneRecord {
+    const status: ZoneStatus =
+      node.state === 'exhausted'
+        ? 'complete'
+        : node.state === 'active'
+          ? 'active'
+          : 'pending';
+    const anchor = node.anchors[0] ?? HOME_WAYPOINT;
+    return {
+      id: node.id,
+      anchor: { x: anchor.x, y: anchor.y },
+      discoveredAtMs: node.discoveredAtMs,
+      entered: node.entered,
+      verified: node.entered,
+      frontierCount: node.pendingFrontiers,
+      visitedCells: node.visitedBins,
+      status,
+    };
   }
 
   private visitCoords(x: number, y: number): { cx: number; cy: number; key: string } {
@@ -699,8 +773,6 @@ export class SessionMemory {
       if (oldestKey !== undefined) this.visits.delete(oldestKey);
     }
     this.visits.set(key, { cx, cy, count: 1, firstAtMs: nowMs, lastAtMs: nowMs });
-    const activeZone = this.zones.find(z => z.id === this.activeZoneIdValue);
-    if (activeZone) activeZone.visitedCells++;
     return 0;
   }
 
@@ -738,24 +810,6 @@ export class SessionMemory {
     if (this.breadcrumbs.length > this.params.maxBreadcrumbs) {
       // Keep origin breadcrumb at index 0, thin index 1
       this.breadcrumbs.splice(1, 1);
-    }
-  }
-
-  private updateActiveZone(pose: Readonly<Pose>): void {
-    let best = this.zones[0];
-    let bestD = Infinity;
-    for (const z of this.zones) {
-      const d = distance(z.anchor, pose);
-      if (d < bestD) {
-        bestD = d;
-        best = z;
-      }
-    }
-    if (best && bestD <= ZONE_MERGE_RADIUS_M) {
-      this.activeZoneIdValue = best.id;
-      best.entered = true;
-      best.verified = true;
-      if (best.status === 'pending') best.status = 'active';
     }
   }
 

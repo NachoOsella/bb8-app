@@ -12,6 +12,7 @@ import {
 } from '../../shared/phase10';
 import type { PlanSuccess, Waypoint } from '../planning';
 import type { WallFollowSide } from '../behaviors/types';
+import type { GeometryHints } from './GeometryHints';
 
 export {
   PHASE10_ACTION_COUNT,
@@ -74,6 +75,12 @@ export type Phase10HypothesisCounts = Readonly<{
   obstacles: number;
 }>;
 
+export type Phase10TopCandidateSummary = Readonly<{
+  action: Phase10Action;
+  score: number;
+  dropReason?: string;
+}>;
+
 /** Read-only HUD / diagnostics snapshot published via RuntimeSnapshot. */
 export type Phase10Status = Readonly<{
   stage: Phase10Stage;
@@ -87,6 +94,12 @@ export type Phase10Status = Readonly<{
   loopRecoveries: number;
   usedPolicy: boolean;
   hypotheses: Phase10HypothesisCounts;
+  topCandidates?: readonly Phase10TopCandidateSummary[];
+  returnReason?: string | null;
+  intentSummary?: string;
+  frameEpoch?: number;
+  activeZoneId?: number;
+  recoveryLevel?: number;
 }>;
 
 export type Phase10Stats = {
@@ -103,6 +116,7 @@ export type CandidateDropReason =
   | 'duplicate'
   | 'cooldown'
   | 'unreachable'
+  | 'unsafe'
   | 'budget'
   | 'must-return'
   | 'truncated';
@@ -165,6 +179,10 @@ export type Phase10ExploreOptions = {
   onDecision?: DecisionObserver;
   useUnifiedHomePlan?: boolean;
   missionId?: string;
+  useLookahead?: boolean;
+  useEvidencePoints?: boolean;
+  loopClosureMode?: 'diagnostic' | 'boundedCorrection';
+  geometryHints?: GeometryHints;
 };
 
 /** Concrete reachable candidate produced by CandidatePlanner and exposed to heuristic or Phase10Decide. */

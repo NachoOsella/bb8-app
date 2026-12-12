@@ -7,6 +7,7 @@ import { LOG_ODDS_SCALE } from '../../../app/src/shared/mapPalette';
 import { loadRewardConfig, runEpisode, type EpisodeView, type EpisodeOptions } from '../rl/env';
 import { scenario, type Scenario } from './scenarios';
 
+export const REWARD_VERSION = 3;
 const reward = loadRewardConfig();
 const clip = (x: number) => Math.max(0, Math.min(1, x));
 
@@ -50,11 +51,12 @@ export function bestCandidate(features: ArrayLike<number>, mask: ArrayLike<numbe
 
 /** Fast privileged teacher: raycast each heading in simulator truth, checking for unmapped surfaces,
  * early obstruction, pose drift and true remaining battery. Used only to label offline actions. */
-function teacher(view: EpisodeView, features: Float32Array, mask: Uint8Array, coverage: number) {
+function teacher(view: EpisodeView, features: Float32Array, mask: Uint8Array, coverage: number,
+  passage?: { x: number; y: number; gap: number }) {
   const { simulator, truth, mapper, batteryRuntimeMs } = view;
   const { x, y, theta } = simulator.truePose;
   const lost = Math.hypot(x - mapper.pose.x, y - mapper.pose.y) > .18;
-  const urgent = batteryRuntimeMs * .85 - simulator.nowMs < 15_000 + 10_000 * Math.hypot(x, y);
+  const urgent = features[6]! < .025 || batteryRuntimeMs * .85 - simulator.nowMs < 15_000 + 10_000 * Math.hypot(x, y);
   let best = -1;
   let value = -Infinity;
   for (let k = 0; k < mask.length; k++) {
@@ -62,6 +64,7 @@ function teacher(view: EpisodeView, features: Float32Array, mask: Uint8Array, co
     const o = 16 + k * 24;
     const angle = theta + Math.atan2(features[o + 11]!, features[o + 12]!);
     let gain = 0;
+    let clearM = 3;
     for (let d = truth.res; d < 3; d += truth.res) {
       const i = Math.floor((x + Math.cos(angle) * d) / truth.res);
       const j = Math.floor((y + Math.sin(angle) * d) / truth.res);
@@ -70,13 +73,24 @@ function teacher(view: EpisodeView, features: Float32Array, mask: Uint8Array, co
       if (u < 0 || v < 0 || u >= truth.width || v >= truth.height) break;
       const l = mapper.grid.get(i, j);
       if (truth.cells[v * truth.width + u]) {
+        clearM = d;
         gain += l <= mapper.params.tauOcc ? .45 : -.3;
         break;
       }
       if (Math.abs(l) < .15) gain += .005;
     }
-    const score = features[o + 9] ? (urgent || coverage >= .9 ? 10 : -10)
-      : features[o + 23]! + gain + (lost && features[o + 7] ? 1 : 0);
+    // Privileged guidance only. Aiming through a known simulator doorway beats a
+    // furniture gap, but repeated failed approaches and obstructed rays lose priority.
+    const alignment = passage ? Math.cos(angle - Math.atan2(passage.y - y, passage.x + .2 - x)) : 0;
+    const doorDistance = passage ? Math.hypot(passage.x + .2 - x, passage.y - y) : 0;
+    const reachesDoor = passage && clearM >= Math.min(3, doorDistance)
+      && doorDistance * Math.sqrt(Math.max(0, 1 - alignment ** 2)) < passage.gap / 2;
+    const towardDoor = passage && x < passage.x + .15
+      ? Math.max(0, alignment) ** 4 * (reachesDoor ? (features[o + 1] ? 1.2 : .65) : .15) : 0;
+    const reference = features[o + 7] || features[o + 6];
+    const score = features[o + 9] ? (urgent || (!passage && coverage >= .9) ? 10 : -10)
+      : features[o + 23]! + gain + towardDoor + (lost && reference ? 1.2 : 0)
+        - .8 * features[o + 19]! - .35 * features[o + 20]! - .25 * features[o + 17]!;
     if (score > value) { value = score; best = k; }
   }
   return best;
@@ -121,6 +135,12 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   const milestonesS = [30, 60, 90, 120, 180];
   const coverageByTime: Record<string, number> = {};
   let entered = 1;
+  let forcedReserve = 0;
+  let forcedNoOptions = 0;
+  let voluntaryReturn = 0;
+  let returnDecisionS = -1;
+  let secondZoneS = -1;
+  let thirdZoneS = -1;
   let perimeterClosed = false;
   let departed = false;
   let decisions = 0;
@@ -134,7 +154,11 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     if (t > 0) errorIntegral += Math.hypot(mapper.pose.x - x, mapper.pose.y - y) * .1;
     turns += Math.abs(wrapRad(theta - lastHeading));
     lastHeading = theta;
-    if (world.zones > 1) entered = Math.max(entered, 1 + Math.floor((x + world.width / 2 - .15) / world.width));
+    if (world.zones > 1) {
+      entered = Math.max(entered, 1 + Math.floor((x + world.width / 2 - .15) / world.width));
+      if (entered >= 2 && secondZoneS < 0) secondZoneS = t / 1000;
+      if (entered >= 3 && thirdZoneS < 0) thirdZoneS = t / 1000;
+    }
     if (Math.hypot(x - checkpoint.x, y - checkpoint.y) > .12) {
       if (stallActive) recoveries++;
       stallActive = false;
@@ -165,10 +189,15 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     const actualHome = returned && home <= .15;
     const zoneFraction = entered / world.zones;
     const progress = clip(q.coverage / .6) * clip(q.precision / .8);
+    const allZones = entered === world.zones;
+    const zonesAndHome = allZones && actualHome && departed;
+    // One-time progress via differences of a running score. Extra credit for reaching
+    // the last connected room and bringing that exploration back to the true base.
     const score = 12 * q.coverage + 2 * q.free + 2 * (entered - 1) + Number(perimeterClosed)
-      - .009 * q.falseWalls - .018 * contacts - .065 * view.knownContacts
-      - .012 * errorIntegral - .003 * turns - .035 * stuck - .001 * t / 1000
-      + (done ? actualHome && departed ? 5 * progress - 2 * (1 - progress) : -3 - Number(returned) : 0);
+      + (entered >= 3 ? 2 : 0) + (world.zones > 1 && zonesAndHome ? 3 * progress : 0)
+      - .009 * q.falseWalls - .025 * contacts - .10 * view.knownContacts - .35 * stalls
+      - .012 * errorIntegral - .003 * turns - .055 * stuck - .001 * t / 1000
+      + (done ? actualHome && departed ? 5 * progress - 2 * (1 - progress) : -3 - 2 * Number(returned) : 0);
     const success = q.coverage >= [.25,.35,.5,.5,.5,.45,.4,.4,.35,.3][spec.stage - 1]!
       && q.precision >= .65 && zoneFraction === 1 && (spec.stage < 9 || actualHome);
     const result = {
@@ -176,7 +205,9 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
       privileged: [q.coverage, q.precision, q.free, clip(home / 10), clip(1 - t / batteryRuntimeMs),
         clip(Math.hypot(mapper.pose.x - x, mapper.pose.y - y)), zoneFraction, clip(stuck / 30)],
       dt: (t - previousMs) / 1000, reward: score - previousScore, done, success,
-      metrics: { ...q, contacts, turns, stuck, stalls, recoveries, first80, entered, zoneFraction, home,
+      metrics: { ...q, forcedReserve, forcedNoOptions, voluntaryReturn, returnDecisionS, secondZoneS, thirdZoneS,
+        departedHome: Number(departed && actualHome), falseHome: Number(returned && !actualHome), allZones: Number(allZones), zonesAndHome: Number(zonesAndHome),
+        contacts, turns, stuck, stalls, recoveries, first80, entered, zoneFraction, home,
         actualHome: Number(actualHome), returned: Number(returned), decisions, score, elapsed: t / 1000 },
     };
     previousMs = t;
@@ -192,8 +223,15 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
       const step = frame(view, false);
       step.features = Array.from(features);
       step.mask = Array.from(mask);
-      step.teacher = options.lookahead ? lookahead(config, view.simulator.nowMs, prefix, mask) : teacher(view, features, mask, step.metrics.coverage!);
+      step.teacher = options.lookahead ? lookahead(config, view.simulator.nowMs, prefix, mask, world.width, world.zones)
+        : teacher(view, features, mask, step.metrics.coverage!, world.passages[entered - 1]);
       const action = options.choose?.(step) ?? bestCandidate(features, mask);
+      if (features[16 + 24 * action + 9]) {
+        returnDecisionS = view.simulator.nowMs / 1000;
+        if (mask.reduce((sum, bit) => sum + bit, 0) > 1) voluntaryReturn = 1;
+        else if (features[6] === 0) forcedReserve = 1;
+        else forcedNoOptions = 1;
+      }
       decisions++;
       prefix.push(action);
       return action;
@@ -218,18 +256,22 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
 
 /** Counterfactual teacher. Reconstruct the same state from the seed and exact prefix, branch on
  * each legal action, then follow the heuristic for 30 simulated seconds. No mutable state is shared. */
-function lookahead(config: EpisodeOptions, t: number, prefix: number[], mask: Uint8Array) {
+function lookahead(config: EpisodeOptions, t: number, prefix: number[], mask: Uint8Array, width: number, zones: number) {
   let best = -1;
   let bestScore = -Infinity;
   for (let i = 0; i < mask.length; i++) {
     if (!mask[i]) continue;
     let index = 0;
-    const { metrics: m } = runEpisode({ ...config, maxDurationMs: t + 30_000, onTick: undefined,
+    let reached = 1;
+    const { metrics: m } = runEpisode({ ...config, maxDurationMs: t + 30_000,
+      onTick: ({ simulator }) => {
+        if (zones > 1) reached = Math.max(reached, 1 + Math.floor((simulator.truePose.x + width / 2 - .15) / width));
+      },
       start: controller => controller.startExplore({ phase10: true, phase10Decide: (features: Float32Array, legal: Uint8Array) => {
         const k = index++;
         return k < prefix.length ? prefix[k]! : k === prefix.length ? i : bestCandidate(features, legal);
       } }) });
-    const score = 12 * m.wallCoverage - .03 * m.exploreContacts - .08 * m.knownContacts - m.ate
+    const score = 12 * m.wallCoverage + 2 * (reached - 1) + (reached >= 3 ? 2 : 0) - .025 * m.exploreContacts - .10 * m.knownContacts - m.ate
       + (m.returnedHome && m.finalTrueDistance <= .15 && m.wallCoverage >= .5 ? 3 : m.endReason === 'timeCap' ? 0 : -2);
     if (score > bestScore) { bestScore = score; best = i; }
   }

@@ -27,7 +27,7 @@ class EpisodeSpec:
     seed: int
     stage: int
     split: str
-    source: str  # 'current' | 'earlier' | 'hard' | 'val' | 'bc'
+    source: str  # current, earlier, hard, connected, guided, val, bc
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,8 @@ class CurriculumManager:
         self.hard_pool_capacity = int(hard_pool_capacity)
         self.hard_evict_streak = int(hard_evict_streak)
         self.gates = {g.stage: g for g in (gates or default_stage_gates())}
+        self.connected_cursor = 0
+        self.preview_cursor = 0
         self.iters_at_stage = 0
         self.next_train_seed = [0] * (NUM_STAGES + 1)
         self.hard_pool: dict[tuple[int, int], HardSeedEntry] = {}
@@ -108,13 +110,31 @@ class CurriculumManager:
 
     def sample_train_batch(self, count: int) -> list[EpisodeSpec]:
         """Sample `count` training episodes mixing current stage, earlier stages, and hard seeds."""
-        eligible_hard = [entry for entry in self.hard_pool.values() if entry.stage <= self.stage]
-        n_hard = min(len(eligible_hard), int(round(count * self.hard_ratio))) if eligible_hard else 0
-        n_earlier = int(round(count * self.earlier_ratio)) if self.stage > 1 else 0
-        n_earlier = min(n_earlier, count - n_hard)
+        if count < 1:
+            raise ValueError('Expected a positive batch size')
+        # Keep a current-stage slot even for tiny smoke batches. Rotate instead of sampling
+        # randomly so every enabled connected stage gets both guided and free exploration.
+        connected = min(count - 1, max(1, round(count / 3))) if self.max_stage >= 7 else 0
+        specs: list[EpisodeSpec] = []
+        for _ in range(connected):
+            cycle, offset = divmod(self.connected_cursor, self.max_stage - 6)
+            stage = 7 + offset
+            source = 'guided' if stage >= 8 and cycle % 2 else 'connected'
+            specs.append(EpisodeSpec(self._draw_fresh_seed(stage), stage, 'train', source))
+            self.connected_cursor += 1
+        # A stalled easy stage should not hide furniture, corridors or chair legs either.
+        preview = min(count - connected - 1, round(count / 6)) if self.stage < min(6, self.max_stage) else 0
+        for _ in range(preview):
+            stage = self.stage + 1 + self.preview_cursor % (min(6, self.max_stage) - self.stage)
+            specs.append(EpisodeSpec(self._draw_fresh_seed(stage), stage, 'train', 'preview'))
+            self.preview_cursor += 1
+        count -= connected + preview
+        eligible_hard = list(self.hard_pool.values())
+        n_hard = min(count - 1, len(eligible_hard), round(count * self.hard_ratio))
+        n_earlier = round(count * self.earlier_ratio) if self.stage > 1 else 0
+        n_earlier = min(n_earlier, count - n_hard - 1)
         n_current = count - n_hard - n_earlier
 
-        specs: list[EpisodeSpec] = []
         # 1. Hard training seeds weighted by failure count (replay hardest failures more often).
         if n_hard > 0:
             weights = np.array([max(1, e.failures) for e in eligible_hard], dtype=np.float64)
@@ -258,6 +278,8 @@ class CurriculumManager:
             'hard_pool_capacity': self.hard_pool_capacity,
             'hard_evict_streak': self.hard_evict_streak,
             'iters_at_stage': self.iters_at_stage,
+            'preview_cursor': self.preview_cursor,
+            'connected_cursor': self.connected_cursor,
             'next_train_seed': list(self.next_train_seed),
             'hard_pool': [asdict(e) for e in self.hard_pool.values()],
             'advancement_log': list(self.advancement_log),
@@ -272,6 +294,8 @@ class CurriculumManager:
         self.hard_pool_capacity = int(state['hard_pool_capacity'])
         self.hard_evict_streak = int(state['hard_evict_streak'])
         self.iters_at_stage = int(state['iters_at_stage'])
+        self.preview_cursor = int(state['preview_cursor'])
+        self.connected_cursor = int(state['connected_cursor'])
         self.next_train_seed = [int(v) for v in state['next_train_seed']]
         self.hard_pool = {}
         for item in state.get('hard_pool', []):

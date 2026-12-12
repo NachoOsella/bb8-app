@@ -89,6 +89,14 @@ class EpisodeTrajectory:
     metrics: dict[str, Any]
 
     @property
+    def guided_steps(self) -> int:
+        if self.spec.source != 'guided':
+            return 0
+        # Three-zone training roll-ins stop on entering zone two or at the decision cap.
+        return next((i for i in range(min(8, self.length)) if self.privileged[i, 6] >= 0.5),
+                    min(8, self.length))
+
+    @property
     def length(self) -> int:
         return int(self.actions.shape[0])
 
@@ -305,6 +313,15 @@ def collect_episodes(
                 chosen_actions = act_t.tolist()
                 chosen_lps = lp_t.tolist()
 
+            # Warm up the real map, breadcrumb trail and hidden state without teleportation.
+            # Teacher transitions never enter PPO losses or advantage normalization.
+            if mode == 'sample':
+                for i, slot in enumerate(active):
+                    if (slot.spec.source == 'guided' and len(slot.actions) < 8
+                            and slot.frame.privileged[6] < 0.5):
+                        chosen_actions[i] = slot.frame.teacher
+                        chosen_lps[i] = 0.0
+
             # Dispatch all step commands before waiting on stdout so workers simulate in parallel.
             for idx_s, (slot, act, lp) in enumerate(zip(active, chosen_actions, chosen_lps)):
                 slot.features.append(slot.frame.features)
@@ -401,7 +418,8 @@ def build_ppo_chunks(
             returns = advantages + values
 
             # Slice strictly within this episode (never crossing trajectory boundaries).
-            for start in range(0, T, seq_len):
+            # Start after the teacher prefix with its reconstructed hidden state detached.
+            for start in range(ep.guided_steps, T, seq_len):
                 end = min(start + seq_len, T)
                 n = end - start
                 f_buf = np.zeros((seq_len, FEATURE_DIM), dtype=np.float32)
@@ -542,12 +560,14 @@ def run_behavior_cloning(
             logits, _ = actor.forward_sequence(f_t, m_t, None, sm_t)
             log_probs, _ = masked_log_softmax_and_entropy(logits, m_t)
             nll = -log_probs.gather(-1, a_t.unsqueeze(-1)).squeeze(-1)
-            ce_loss = (nll * sm_t).sum() / denom
+            choices = sm_t * (m_t.sum(-1) > 1)
+            ce_loss = (nll * choices).sum() / choices.sum().clamp(min=1.0)
 
             actor_opt.zero_grad(set_to_none=True)
             ce_loss.backward()
             nn.utils.clip_grad_norm_(actor.parameters(), args.max_grad_norm)
-            actor_opt.step()
+            if choices.any():
+                actor_opt.step()
 
             values, _ = critic.forward_sequence(f_t, m_t, p_t, None, sm_t)
             v_loss = (((values - r_t) ** 2) * sm_t).sum() / denom
@@ -576,10 +596,13 @@ def run_behavior_cloning(
             logits, _ = actor.forward_sequence(f_t, m_t)
             lp, _ = masked_log_softmax_and_entropy(logits, m_t)
             pred, _ = argmax_masked_action(logits.squeeze(0), m_t.squeeze(0))
-            correct += int((pred == a_t.squeeze(0)).sum().item())
+            choices = m_t.squeeze(0).sum(-1) > 1
+            correct += int(((pred == a_t.squeeze(0)) & choices).sum().item())
             ce_sum += float((-lp.gather(-1, a_t.unsqueeze(-1)).squeeze(-1)).sum().item())
-            total += ep.length
+            total += int(choices.sum())
             for t_idx, slot in enumerate(ep.actions.tolist()):
+                if not choices[t_idx]:
+                    continue
                 base = GLOBAL_DIM + slot * CANDIDATE_DIM
                 one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
                 if one_hot.max() > 0.5:
@@ -588,6 +611,7 @@ def run_behavior_cloning(
     return {
         'episodes': len(episodes),
         'steps': total_steps,
+        'choiceSteps': total,
         'accuracy': correct / max(1, total),
         'crossEntropy': ce_sum / max(1, total),
         'lastBatchCe': last_ce,
@@ -609,8 +633,8 @@ def ppo_update(
     """Run clipped recurrent PPO updates over trajectory-boundary-safe BPTT chunks."""
     if not chunks:
         return {}
-    # Normalize advantages over all valid (non-padded) steps globally across the batch.
-    all_adv = np.concatenate([c.advantages[c.step_mask > 0.5] for c in chunks])
+    # Keep forced actions in GAE and critic fitting, never in actor statistics.
+    all_adv = np.concatenate([c.advantages[(c.step_mask > 0.5) & (c.mask.sum(-1) > 1)] for c in chunks])
     adv_mean = float(all_adv.mean()) if len(all_adv) > 0 else 0.0
     adv_std = float(all_adv.std()) if len(all_adv) > 1 else 1.0
     if adv_std < 1e-8:
@@ -639,19 +663,20 @@ def ppo_update(
         for start in range(0, len(order), args.minibatch_chunks):
             mb = _stack_chunks(chunks, order[start:start + args.minibatch_chunks])
             sm = mb['step_mask']
-            denom = sm.sum().clamp(min=1.0)
+            choices = sm * (mb['mask'].sum(-1) > 1)
+            denom = choices.sum().clamp(min=1.0)
 
             logits, _ = actor.forward_sequence(mb['features'], mb['mask'], mb['h_actor_0'], sm)
             log_probs, entropy = masked_log_softmax_and_entropy(logits, mb['mask'])
             new_lp = log_probs.gather(-1, mb['actions'].unsqueeze(-1)).squeeze(-1)
-            log_ratio = (new_lp - mb['old_log_probs']) * sm
+            log_ratio = (new_lp - mb['old_log_probs']) * choices
             ratio = torch.exp(torch.clamp(log_ratio, -20.0, 20.0))
 
             adv = mb['advantages']
             surr1 = ratio * adv
             surr2 = torch.clamp(ratio, 1.0 - args.clip, 1.0 + args.clip) * adv
-            policy_loss = -(torch.minimum(surr1, surr2) * sm).sum() / denom
-            mean_entropy = (entropy * sm).sum() / denom
+            policy_loss = -(torch.minimum(surr1, surr2) * choices).sum() / denom
+            mean_entropy = (entropy * choices).sum() / denom
 
             bc_kl_loss = torch.tensor(0.0)
             if bc_anchor_actor is not None and args.bc_kl_coef > 0.0:
@@ -661,24 +686,25 @@ def ppo_update(
                 valid = mb['mask'] > 0.5
                 cur_p = torch.where(valid, torch.exp(log_probs), torch.zeros_like(log_probs))
                 kl_per_step = (cur_p * torch.where(valid, log_probs - ref_lp, torch.zeros_like(log_probs))).sum(dim=-1)
-                bc_kl_loss = (kl_per_step * sm).sum() / denom
+                bc_kl_loss = (kl_per_step * choices).sum() / denom
 
             total_actor_loss = policy_loss - args.entropy_coef * mean_entropy + args.bc_kl_coef * bc_kl_loss
             actor_opt.zero_grad(set_to_none=True)
             total_actor_loss.backward()
             nn.utils.clip_grad_norm_(actor.parameters(), args.max_grad_norm)
-            actor_opt.step()
+            if choices.any():
+                actor_opt.step()
 
             values, _ = critic.forward_sequence(mb['features'], mb['mask'], mb['privileged'], mb['h_critic_0'], sm)
-            value_loss = 0.5 * (((values - mb['returns']) ** 2) * sm).sum() / denom
+            value_loss = 0.5 * (((values - mb['returns']) ** 2) * sm).sum() / sm.sum()
             critic_opt.zero_grad(set_to_none=True)
             value_loss.backward()
             nn.utils.clip_grad_norm_(critic.parameters(), args.max_grad_norm)
             critic_opt.step()
 
             with torch.no_grad():
-                approx_kl = (((mb['old_log_probs'] - new_lp) * sm).sum() / denom).item()
-                clip_frac = ((((ratio - 1.0).abs() > args.clip).float() * sm).sum() / denom).item()
+                approx_kl = (((ratio - 1 - log_ratio) * choices).sum() / denom).item()
+                clip_frac = ((((ratio - 1.0).abs() > args.clip).float() * choices).sum() / denom).item()
                 stats['policyLoss'] += float(policy_loss.item())
                 stats['valueLoss'] += float(value_loss.item())
                 stats['entropy'] += float(mean_entropy.item())
@@ -716,7 +742,10 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
     action_type_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
     available_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
     for ep in episodes:
+        guided = ep.guided_steps
         for t_idx, slot in enumerate(ep.actions.tolist()):
+            if t_idx < guided or ep.mask[t_idx].sum() < 2:
+                continue
             candidates = ep.features[t_idx, GLOBAL_DIM:].reshape(CANDIDATE_SLOTS, CANDIDATE_DIM)
             available_hist += np.any(candidates[ep.mask[t_idx] > 0, :ACTION_COUNT] > 0.5, axis=0)
             base = GLOBAL_DIM + slot * CANDIDATE_DIM
@@ -732,6 +761,8 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
         sub = [e for e in episodes if e.spec.stage == stage]
         by_stage[str(stage)] = {
             'episodes': float(len(sub)),
+            'allZonesRate': float(np.mean([e.metrics['zoneFraction'] == 1 for e in sub])),
+            'zonesAndHomeRate': float(np.mean([e.metrics['zonesAndHome'] for e in sub])),
             'successRate': float(np.mean([float(e.success) for e in sub])),
             'meanReturn': float(np.mean([e.total_return for e in sub])),
             'meanCoverage': float(np.mean([float(e.metrics.get('coverage', 0.0)) for e in sub])),
@@ -742,6 +773,13 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
         'episodes': len(episodes),
         'meanReturn': float(np.mean([e.total_return for e in episodes])),
         'successRate': float(np.mean([float(e.success) for e in episodes])),
+        'guidedSteps': sum(e.guided_steps for e in episodes),
+        'choiceSteps': sum(int((e.mask[e.guided_steps:].sum(-1) > 1).sum()) for e in episodes),
+        'forcedReserveRate': _mean_metric('forcedReserve'),
+        'forcedNoOptionsRate': _mean_metric('forcedNoOptions'),
+        'falseHomeRate': _mean_metric('falseHome'),
+        'departedHomeRate': _mean_metric('departedHome'),
+        'meanStalls': _mean_metric('stalls'),
         'meanDecisions': float(np.mean([e.length for e in episodes])),
         'meanCoverage': _mean_metric('coverage'),
         'meanPrecision': _mean_metric('precision'),
@@ -792,7 +830,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     # Recurrent PPO + time-based GAE
     p.add_argument('--iterations', type=int, default=200)
     p.add_argument('--episodes-per-iter', type=int, default=24)
-    p.add_argument('--discount-tau', type=float, default=60.0, help='time-discount constant tau in seconds: gamma=exp(-dt/tau)')
+    p.add_argument('--discount-tau', type=float, default=150.0, help='time-discount constant tau in seconds: gamma=exp(-dt/tau)')
     p.add_argument('--gae-lambda', type=float, default=0.95)
     p.add_argument('--seq-len', type=int, default=32, help='BPTT chunk length (never crosses episode boundaries)')
     p.add_argument('--minibatch-chunks', type=int, default=16)
@@ -827,8 +865,10 @@ def train(args: argparse.Namespace) -> None:
         map_hash = hashlib.sha256((folder / 'weights.bin').read_bytes()).hexdigest()
         if json.loads((folder / 'manifest.json').read_text())['weights']['sha256'] != map_hash:
             raise ValueError('Map v2 weights do not match the manifest')
-    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 2, 'bridgeVersion': 1, 'trainerVersion': 2,
+    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 3, 'bridgeVersion': 1, 'trainerVersion': 3,
                 'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
+    if args.val_every > 0 and min(args.stage_val_episodes, args.full_val_episodes_per_stage) < 1:
+        raise ValueError('Validation requires at least one episode per stage')
     if args.val_patience < 0 or (args.val_patience and args.val_every <= 0):
         raise ValueError('--val-patience requires a positive --val-every')
     started = time.perf_counter()
@@ -915,7 +955,7 @@ def train(args: argparse.Namespace) -> None:
             bc_eps = collect_episodes(pool, bc_specs, actor, mode='teacher', gen=gen, teacher_lookahead=args.bc_lookahead)
             bc_fit = run_behavior_cloning(args, actor, critic, actor_opt, critic_opt, bc_eps, gen)
             bc_summary = {**bc_fit, 'rollout': summarize_episodes(bc_eps), 'wallSeconds': round(time.perf_counter() - t_bc, 2)}
-            save_checkpoint({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary}, run_dir / 'bc.pt')
+            save_checkpoint({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary, 'contract': contract}, run_dir / 'bc.pt')
             if args.bc_kl_coef > 0.0:
                 bc_anchor = Phase10PolicyGRU()
                 bc_anchor.load_state_dict(actor.state_dict())
@@ -971,7 +1011,12 @@ def train(args: argparse.Namespace) -> None:
                 full_val_specs = curriculum.full_val_specs(args.full_val_episodes_per_stage)
                 full_val_eps = collect_episodes(pool, full_val_specs, actor, mode='argmax', gen=gen)
                 full_val_summary = summarize_episodes(full_val_eps)
-                val_score = float(full_val_summary.get('meanReturn', 0.0)) + 5.0 * float(full_val_summary.get('successRate', 0.0))
+                # Rank by mission outcomes independent of reward shaping. Keep hard rooms visible.
+                hard = [m['zonesAndHomeRate'] for k, m in full_val_summary['byStage'].items() if int(k) >= 8]
+                val_score = (4 * full_val_summary['meanCoverage'] + 2 * full_val_summary['meanPrecision']
+                             + 4 * full_val_summary['departedHomeRate'] - 2 * full_val_summary['falseHomeRate']
+                             + 2 * full_val_summary['successRate'] + (2 * float(np.mean(hard)) if hard else 0)
+                             - 0.015 * full_val_summary['meanContacts'] - 0.4 * full_val_summary['meanStalls'])
 
                 entry['stageVal'] = stage_val_summary
                 entry['curriculumDecision'] = advance_decision

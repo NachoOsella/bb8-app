@@ -93,7 +93,17 @@ export type DecisionInfo = {
 };
 export type EpisodeDecider = (observation: Float32Array, info: DecisionInfo) => number;
 
+export type EpisodeView = {
+  simulator: Simulator; mapper: BaselineMapper; coverage: CoverageCounter; truth: TruthGrid;
+  batteryRuntimeMs: number; exploreContacts: number; knownContacts: number; softContacts: number;
+  returning: boolean;
+};
+
 export type EpisodeOptions = {
+  room?: ReturnType<typeof generateRoom>;
+  faults?: { blackoutMs: number; missingEvery: number; changeAtMs: number };
+  onTick?: (view: EpisodeView) => void;
+  start?: (controller: AutonomyController, view: () => EpisodeView) => void;
   layoutSeed: number;
   episodeSeed: number;
   reward: RewardConfig;
@@ -178,7 +188,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const started = performance.now();
   const { layoutSeed, episodeSeed, reward, decide, completer } = options;
   const maxDurationMs = options.maxDurationMs ?? reward.timeCapMs;
-  const room = generateRoom(layoutSeed);
+  const room = options.room ?? generateRoom(layoutSeed);
   const noise = { ...randomNoise(episodeSeed), ...options.noise };
   const simulator = new Simulator(room, episodeSeed, noise, options.dynamics);
   const batteryRng = createRng(mixSeed(episodeSeed, BATTERY_STREAM));
@@ -187,8 +197,8 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const mapper = new BaselineMapper();
   const controller = new AutonomyController();
   const costMap = new CostMap();
-  const truth = simulator.truth().grid;
-  const coverage = new CoverageCounter(truth, mapper);
+  let truth = simulator.truth().grid;
+  let coverage = new CoverageCounter(truth, mapper);
   const predicted = completer && (!completer.untrained || options.allowUntrainedCompleter)
     ? new LazyPrediction(completer, mapper) : undefined;
   const corrected = options.localization ? new CorrectedOdometry() : undefined;
@@ -214,7 +224,8 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     rewards.push(0);
     return action;
   });
-  controller.startExplore(decider ? { decide: decider } : undefined);
+  if (options.start) options.start(controller, view);
+  else controller.startExplore(decider ? { decide: decider } : undefined);
 
   // SimAutonomy-equivalent sensor bookkeeping (tools/sim/autonomy.ts).
   let lastSample: SensorSample | undefined;
@@ -238,9 +249,23 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const window: { t: number; x: number; y: number }[] = [];
   let terminalReward = 0;
 
+  function view(): EpisodeView {
+    return { simulator, mapper, coverage, truth, batteryRuntimeMs, exploreContacts, knownContacts, softContacts,
+      returning: returnStartMs !== undefined };
+  }
+
+  let changed = false;
+  let collisionIndex = 0;
+  const { faults } = options;
   observe({ t: 0, kind: 'sample', sample: simulator.sample() });
   for (; ;) {
     t = simulator.nowMs;
+    if (faults && !changed && t >= faults.changeAtMs && simulator.placeCircle(0, 0.65, 0.14)) {
+      changed = true;
+      truth = simulator.truth().grid;
+      coverage = new CoverageCounter(truth, mapper);
+    }
+    options.onTick?.(view());
     if (t >= maxDurationMs) break;
     const fraction = Math.max(0, 1 - t / batteryRuntimeMs);
     const batteryState = fraction <= BATTERY_MODEL.criticalFraction ? BATTERY_CRITICAL
@@ -299,6 +324,8 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
         if (mode === 'returnHome') dockingContacts++;
         else exploreContacts++;
       }
+      if (faults && ((event.kind === 'collision' && ++collisionIndex % faults.missingEvery === 0) ||
+          (event.t >= faults.blackoutMs && event.t < faults.blackoutMs + 800))) continue;
       observe(event);
     }
 

@@ -345,3 +345,19 @@ export class SpatialObservationV2Builder {
     this.graphSummary[3] = zones > 1 ? clamp01(linked / (zones - 1)) : 0;
   }
 }
+
+/** Zero-copy view of a packed observation as model input (the 0/1 masks are copied into bytes). */
+export function unpackSpatialObservationV2(packed: Float32Array): SpatialPolicyInput {
+  if (packed.length !== SPATIAL_V2_PACKED_LEN) throw new Error(`packed v2 observation needs ${SPATIAL_V2_PACKED_LEN} floats`);
+  const L = SPATIAL_V2_PACKED_LAYOUT;
+  const view = ([start, len]: readonly [number, number]) => packed.subarray(start, start + len);
+  return {
+    spatialPatch: view(L.spatial),
+    globalFeatures: view(L.global),
+    candidateFeatures: view(L.candidates),
+    candidateMask: Uint8Array.from(view(L.candidateMask)),
+    graphNeighbors: view(L.graph),
+    graphMask: Uint8Array.from(view(L.graphMask)),
+    graphSummary: view(L.graphSummary),
+  };
+}

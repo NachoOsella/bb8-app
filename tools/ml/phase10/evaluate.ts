@@ -3,12 +3,15 @@ import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
 import { createRng } from '../../../app/src/shared/rng';
 import { argmax } from '../../../app/src/brain/ml';
+import { createSpatialPolicyState, resetSpatialPolicyState } from '../../../app/src/brain/ml/phase10Index';
+import { unpackSpatialObservationV2 } from '../../../app/src/brain/autonomy/spatialObservationV2';
 import { loadCompleter } from '../rl/env';
 import { loadPolicy } from '../rl/worker';
-import { offlineMap, offlinePolicy } from './models';
+import { offlineMap, offlinePolicy, offlineSpatialPolicy } from './models';
 import { MAX_SCENARIO_STAGE } from './scenarios';
 import {
   REWARD_VERSION,
+  bestCandidate,
   mission,
   type CausalFailureCode,
   type DoorwayFunnelSummary,
@@ -26,6 +29,7 @@ const { values } = parseArgs({
     out: { type: 'string' },
     test: { type: 'boolean' },
     policy: { type: 'string' },
+    'spatial-policy': { type: 'string' },
     map: { type: 'string' },
     'previous-policy': { type: 'string' },
     'previous-map': { type: 'string' },
@@ -82,7 +86,8 @@ const variants: Record<string, () => MissionOptions> = {
 
 const map = values.map ? offlineMap(values.map) : undefined;
 const model = values.policy ? offlinePolicy(values.policy) : undefined;
-if (map && !model) throw new Error('--map requires --policy');
+const spatial = values['spatial-policy'] ? offlineSpatialPolicy(values['spatial-policy']) : undefined;
+if (map && !model && !spatial) throw new Error('--map requires --policy or --spatial-policy');
 const ablations = values.ablate?.split(',') ?? [];
 if (ablations.some(name => (name !== 'map' && name !== 'memory') || !model || (name === 'map' && !map))) {
   throw new Error('Ablations need the frozen model pair: --ablate map,memory');
@@ -104,6 +109,33 @@ if (model) {
   variants.gru = () => gru(true, true);
   if (ablations.includes('map')) variants['gru-no-map'] = () => gru(false, true);
   if (ablations.includes('memory')) variants['gru-reset-memory'] = () => gru(true, false);
+}
+
+// Spatial Policy v2: the bridge builds the same packed observation the trainer saw and the
+// pure-TypeScript model decides. A failed step keeps the hidden state and falls back to the heuristic.
+let spatialFallbacks = 0;
+if (spatial) {
+  const meta = spatial.manifest.metadata ?? {};
+  const trainedMap = meta.mapV2Sha256 ?? null;
+  if (trainedMap !== null && map?.manifest.weights.sha256 !== trainedMap) {
+    throw new Error('Provide the exact geometry model used for spatial policy training (--map)');
+  }
+  const orientation = meta.patchOrientation === 'world' ? 'world' : 'robot';
+  const state = createSpatialPolicyState();
+  const logits = new Float32Array(12);
+  variants['spatial-v2'] = () => {
+    resetSpatialPolicyState(state);
+    return {
+      map: trainedMap !== null ? map : undefined,
+      observationV2: orientation,
+      choose: frame => {
+        const result = spatial.step(unpackSpatialObservationV2(frame.obsV2!), state, logits);
+        if (result.ok) return result.value.action;
+        spatialFallbacks++;
+        return bestCandidate(frame.features, frame.mask);
+      },
+    };
+  };
 }
 
 const previous = values['previous-policy'] ? offlinePolicy(values['previous-policy']) : undefined;
@@ -304,6 +336,8 @@ if (values.out) {
     split,
     seedStart,
     policyHash: model?.manifest.weights.sha256,
+    spatialPolicyHash: spatial?.manifest.weights.sha256,
+    spatialPolicyFallbacks: spatial ? spatialFallbacks : undefined,
     mapHash: map?.manifest.weights.sha256,
     impactNoiseDeg,
     maxDurationMs,

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { loadPhase10MapCompleter, loadPhase10Policy } from '../../../app/src/brain/ml/phase10Index';
+import { loadPhase10MapCompleter, loadPhase10Policy, loadPhase10SpatialPolicy } from '../../../app/src/brain/ml/phase10Index';
 
 function read(dir: string): [unknown, Uint8Array] {
   return [JSON.parse(readFileSync(resolve(dir, 'manifest.json'), 'utf8')), readFileSync(resolve(dir, 'weights.bin'))];
@@ -14,6 +14,11 @@ export function offlineMap(dir: string) {
 }
 export function offlinePolicy(dir: string) {
   const result = loadPhase10Policy(...read(dir));
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+}
+export function offlineSpatialPolicy(dir: string) {
+  const result = loadPhase10SpatialPolicy(...read(dir));
   if (!result.ok) throw new Error(result.error);
   return result.value;
 }

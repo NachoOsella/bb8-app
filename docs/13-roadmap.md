@@ -11,6 +11,13 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
 67 critical tests (< 1 s), `check:phase10`, `check:sim` and `check:ml-bundle` pass. No paired
 benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
+Later the same day: geometry hints are applied at evidence points on phone and simulator, the
+recovery ladder sees real telemetry age, loop closure has a capped offline correction, and
+`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. A first small paired run
+(36 validation missions) found the Phase 11 planner covering less than `heuristic-p10`
+(−0.13 coverage, −0.13 zones + home) with slightly better true home arrival
+([doc 25 §6.5](25-mission-evaluation.md#65-first-paired-comparison-small-and-pending-benchmark)).
+Phase 13B is in code; its phone check is pending.
 
 **2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
 [autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and
@@ -206,18 +213,22 @@ Everything in Phase 11 runs only inside the Phase 10 opt-in.
 | 11A | Unified `HomeRoutePlan` and per-action budget (ADR-034) | ✓ | ✓ | — | — |
 | 11B | 32-proposal pool, swept-disk info gain, hysteresis, Lookahead-2 (ADR-035) | ✓ | ✓ | — | — |
 | 11C | `PassageTracker` + `ZoneGraph` (ADR-036) | ✓ | ✓ | — | — |
-| 11D | Loop closure, diagnostic by default; arrival honesty (ADR-037) | ✓ (diagnostic; no pose correction) | ✓ | — | — |
-| 11E | Robust wall fits, evidence points (ADR-038) | ✓ (evidence path not wired to runtime or `mission.ts`) | ✓ | — | — |
-| 11F | `RecoveryLadder` (ADR-039) | ✓ | ✓ | — | — |
+| 11D | Loop closure, diagnostic by default; capped `boundedCorrection` (0.15 m, translation only) through the wall-line localization path; arrival honesty (ADR-037) | ✓ (correction needs independent review) | ✓ (no closure applied in 24 missions) | — | — |
+| 11E | Robust wall fits, evidence points applied by `Phase10Explore` on phone and simulator (ADR-038) | ✓ | ✓ | — | — |
+| 11F | `RecoveryLadder` with real telemetry age (ADR-039) | ✓ | ✓ | — | — |
 | 12A | Spatial policy v2 contract, TS inference, PyTorch mirror, export (ADR-040) | ✓ (v2 builder, trainer, DAgger warm start and evaluator variant; smoke runs only) | — | — | — |
 | 12B | DAgger, selective tutor, PPO diagnostics (ADR-040) | ✓ | diagnostics only | — | — |
 | 12C | `TruthLayout`, separated seeds, 8 families (ADR-041) | ✓ | ✓ | — | — |
 | 13A | Physical calibration sessions A–D ([protocol](manual-tests/phase-13a-calibration.md)) | protocol only | — | — | — |
-| 13B | Visible intelligence: HUD, expression, viewer | Phase 13B: see [doc 09](09-map-ui.md) | | | |
+| 13B | Visible intelligence: intent line, cue line, hypothesis layer, decision diagnostics, viewer decision markers, cue gate (ADR-042; [doc 09](09-map-ui.md), [doc 10](10-expression-sounds-gestures.md#phase-13b-expression-synchronized-to-autonomy-decisions)) | ✓ | — | — | phone check pending ([manual test](manual-tests/phase-13b-visible-autonomy.md)); perception study not started |
+| Eval | Frozen pre-Phase-11 baseline `heuristic-p10` and single-feature ablations (ADR-043, [doc 25 §6.2](25-mission-evaluation.md#62-variants)) | ✓ | ✓ (matches `ee3f506` on 18/18 missions) | small paired run: Phase 11 below `heuristic-p10` on coverage (doc 25 §6.5) | — |
 
-**Next:** paired benchmark Classic vs `heuristic-legacy` (H0) vs `heuristic` (H1) on validation seeds of
-stages 1–18; independent review of the brain-adjacent changes (`LoopClosure`, `HomeRoutePlan`,
-`SessionMemory`); the rooms-v3 retrain ([doc 24](24-training.md)); Phase 13A sessions A and B on the robot.
+**Next:** explain the coverage loss against `heuristic-p10` with the funnel and taxonomy before any
+other Phase 11 change; the full paired benchmark Classic vs `heuristic-p10` vs `heuristic` (with the ablations) on
+validation seeds of stages 1–18; independent review of the brain-adjacent changes (`LoopClosure`
+and its bounded correction through `CorrectedOdometry`, `HomeRoutePlan`, `SessionMemory`); the A*
+start-escape saddle (Q34); the rooms-v3 retrain with evidence-point hints ([doc 24](24-training.md));
+the 13B phone check; Phase 13A sessions A and B on the robot.
 
 **Phase 11–12 acceptance:** a Phase 11 change becomes eligible for the Phase 10 default path only after a
 paired benchmark shows no regression in true return, false arrivals and contacts on validation and then

@@ -37,7 +37,8 @@ viewer) ran in parallel in another branch; see [doc 09](../../docs/09-map-ui.md)
 
 ## Decisions and questions
 
-- Code/doc gaps found and recorded in the ADRs rather than fixed (no code touched in the docs pass):
+- Code/doc gaps found and recorded in the ADRs rather than fixed (no code touched in the docs pass).
+  Gaps 1–4 were closed later the same day ([wiring gaps](2026-12-12-phase11-wiring-gaps.md)):
   1. The evidence-point hint path is never used outside tests: the phone and `mission.ts` call legacy
      `GeometryHints.apply` and do not pass `geometryHints` to `Phase10Explore` (ADR-038).
   2. `boundedCorrection` loop closure only bumps the frame epoch; it never corrects the pose (ADR-037, Q32).

@@ -185,7 +185,7 @@ All independent protections remain upstream of Phase 10:
 ## 9. Verification and Limitations
 
 - **Verified (Level 3)**: critical tests in `app/src/brain/autonomy/` (`phase10.test.ts`: feature/mask contract, invalid callback fallback, replay determinism, hypothesis/occupancy separation, bounded `SessionMemory` reset, independent safety, honest arrival, forced-return masking, home plans that never cut through walls or trust wrapped breadcrumbs, lookahead that never mutates the map; `zoneGraph.test.ts`, `loopClosure.test.ts`, `recoveryLadder.test.ts`, `geometryHints.test.ts` for §10), `bun run check:phase10`, `bun run typecheck`, `bun run lint`, `bun test`, `bun run check:sim`, and `bun run check:replay`.
-- **Not measured**: no paired simulator benchmark of the Phase 11 planner against the pre-Phase-11 planner or Classic exists yet (doc 25 §6).
+- **Measured (small)**: on 36 validation missions the Phase 11 planner covered less than the frozen pre-Phase-11 planner `heuristic-p10` (coverage −0.13, zones + home −0.13) with slightly better true home arrival (doc 25 §6.5). The full benchmark across stages 1–18 and Classic is not run.
 - **Not verified**:
   - Large multi-room held-out simulator evaluation with trained policies.
   - Real phone and BB-8 hardware testing (sawtooth gait traction/slip on real floors, BLE latency on short away legs, impact-direction convention, Hermes CPU timing per decision).

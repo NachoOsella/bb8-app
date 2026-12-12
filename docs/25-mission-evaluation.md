@@ -178,12 +178,30 @@ The training curriculum still ends at stage 10 (`curriculum.py`); stages 11–18
 |---|---|
 | `classic-raw` | Classic `Explore`, raw odometry, no persistent return |
 | `classic` | Classic `Explore` with corrected localization |
-| `heuristic-legacy` | `Phase10Explore` with `useUnifiedHomePlan: false` (legacy reserve formula); every other Phase 11 module stays on |
+| `heuristic-p10` | The pre-Phase-11 planner: `brain/autonomy/` frozen at commit `ee3f506` in `tools/ml/phase10/p10/` (ADR-043) |
+| `heuristic-p11-off` | Current `Phase10Explore` with all four switches below off; the 11B pool and scoring and the 11E hypotheses remain |
+| `heuristic-legacy` | Current planner minus the unified home plan (`useUnifiedHomePlan: false`, legacy reserve formula) |
+| `heuristic-lookahead` | Current planner minus Lookahead-2 (`useLookahead: false`) |
+| `heuristic-zonegraph` | Current planner minus zone-graph routing (`useZoneGraphRouting: false`: `ReturnToZone` aims at the zone anchor, no home Route C) |
+| `heuristic-recovery` | Current planner minus the recovery ladder (`useRecoveryLadder: false`; the stale-telemetry halt stays) |
 | `heuristic` | `Phase10Explore` with all Phase 11 defaults |
 
-`heuristic-legacy` is not the pre-Phase-11 planner: the candidate pool, lookahead, zone graph and
-recovery ladder are active in both. A comparison against the pre-Phase-11 planner needs a run on
-commit `ee3f506`.
+The ablations and `heuristic-p10` run only when named in `--variants`; the default set is
+unchanged. `heuristic-p10` has no `DecisionTrace`, so its funnel and zone diagnostics are empty and
+it takes no geometry model.
+
+**Checking `heuristic-p10`.** It is only valid while everything it imports from `app/src/`
+(planning, behaviors, map, simulator) behaves as at `ee3f506`. After a change there, compare it
+with that commit:
+
+```sh
+git worktree add /tmp/ee3f506 ee3f506 && (cd /tmp/ee3f506/app && bun install --frozen-lockfile)
+# Run the same stages and seeds with mission() from both trees ('{}' there, { planner: 'p10' } here)
+# and compare every decision's features and mask and the final metrics.
+git worktree remove /tmp/ee3f506
+```
+
+On 2026-12-12, stages 1, 4, 7, 8, 9, 10 × seeds 1200–1202 matched in all 18 missions.
 
 ### 6.3 Doorway funnel and causal failure taxonomy
 
@@ -229,9 +247,45 @@ count as false positives); (d) one connected mission per variant (`heuristic-leg
 produces a failure code, a decision trace and a funnel. It is a schema and invariant check, not a
 benchmark. The second is a fast polygon-truth test outside `bun run test`.
 
-### 6.5 Pending benchmark
+### 6.5 First paired comparison (small) and pending benchmark
 
-No paired benchmark of the Phase 11 planner has been run. The planned comparison is Classic vs
-`heuristic-legacy` (H0) vs `heuristic` (H1) on validation seeds of stages 1–18, reporting the
-funnel, the failure taxonomy and paired seed-cluster intervals, with `--test` kept closed until a
-candidate is frozen.
+A small paired run on 2026-12-12, validation split, stages 1, 4, 7, 8, 9, 10 × seeds 1200–1205
+(36 missions per variant, 6 per stage), no model, default noise and battery:
+
+```sh
+bun tools/ml/phase10/evaluate.ts --stages 1,4,7,8,9,10 --episodes 6 --seed-start 1200 \
+  --variants heuristic-p10,heuristic-p11-off,heuristic-legacy,heuristic-lookahead,heuristic-zonegraph,heuristic-recovery,heuristic \
+  --out "$OUT/ablation-val.json"
+python3 tools/ml/phase10/summarize.py "$OUT/ablation-val.json" --reference heuristic-p10 --out "$OUT/summary.json"
+```
+
+| Variant | Success | Coverage | Zones + home | Useful zones + home | Actually home | False home | Contacts | Time (s) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| `heuristic-p10` (pre-Phase-11) | 0.28 | 0.358 | 0.47 | 0.42 | 0.83 | 0.17 | 71 | 127 |
+| `heuristic-p11-off` | 0.08 | 0.154 | 0.33 | 0.31 | 0.89 | 0.11 | 33 | 120 |
+| `heuristic-legacy` | 0.17 | 0.183 | 0.33 | 0.31 | 0.86 | 0.14 | 39 | 103 |
+| `heuristic-lookahead` | 0.14 | 0.217 | 0.44 | 0.39 | 0.89 | 0.08 | 54 | 158 |
+| `heuristic-zonegraph` | 0.17 | 0.227 | 0.36 | 0.33 | 0.89 | 0.11 | 53 | 123 |
+| `heuristic-recovery` | 0.19 | 0.265 | 0.42 | 0.39 | 0.94 | 0.06 | 66 | 167 |
+| `heuristic` (Phase 11) | 0.17 | 0.227 | 0.36 | 0.33 | 0.89 | 0.11 | 53 | 123 |
+
+Paired difference `heuristic` − `heuristic-p10` (mean, 95% seed-cluster interval): coverage −0.131
+[−0.183, −0.081], zones + home −0.125 [−0.208, −0.042], actually home +0.056 [0.000, +0.111],
+false home −0.056 [−0.111, 0.000]. By stage, coverage drops on 1, 4, 7 and 8 (0.775 → 0.580,
+0.581 → 0.324, 0.335 → 0.199, 0.300 → 0.127) and is about level on 9 and 10, where both are low.
+
+Reading, with only 6 seeds per stage:
+
+- On these seeds the Phase 11 planner explores less than the planner it replaced and returns home
+  slightly more reliably. Every ablation still loses coverage to `heuristic-p10`, and so does
+  `heuristic-p11-off`, so most of the gap comes from what no switch turns off: the 11B pool and
+  scoring and the 11E hypothesis changes.
+- `heuristic-zonegraph` is identical to `heuristic` in all 36 missions: on stages 7–10 no decision
+  (948) produced a `ReturnToZone` candidate or a `graph` home route, so the zone-graph routing is
+  never exercised on these seeds.
+- Removing the recovery ladder raises coverage and true home here; removing lookahead raises
+  coverage. Neither is significant on zones + home with this sample.
+
+This is not the benchmark the phase needs: the full comparison is Classic vs `heuristic-p10` vs
+`heuristic` and the ablations on validation seeds of stages 1–18 with the funnel and taxonomy, with
+`--test` kept closed until a candidate is frozen. Nothing was tuned on these seeds.

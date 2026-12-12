@@ -18,6 +18,8 @@ const MODELS = [
   { exportName: 'mapCompleter', dir: 'map-completer' },
   { exportName: 'explorePolicy', dir: 'explore-policy' },
   { exportName: 'dynamicsEstimator', dir: 'dynamics-estimator' },
+  { exportName: 'phase10Policy', dir: 'phase10-policy' },
+  { exportName: 'phase10Map', dir: 'map-completer-v2' },
 ] as const;
 const LINE = 100; // base64 characters per source line, so the file diffs and lints sanely
 
@@ -59,6 +61,11 @@ async function generate(): Promise<string> {
     '',
   ];
   for (const { exportName, dir } of MODELS) {
+    if ((exportName === 'phase10Policy' || exportName === 'phase10Map') &&
+        !await Bun.file(resolve(ROOT, 'tools/ml/artifacts', dir, 'manifest.json')).exists()) {
+      parts.push(`export const ${exportName}: BundledModel | undefined = undefined;`, '');
+      continue;
+    }
     const { manifest, weights } = await readModel(dir);
     parts.push(
       `/** ${String(manifest.modelId)} ${String(manifest.modelVersion)}, ${weights.length} bytes of weights. */`,

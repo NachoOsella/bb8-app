@@ -9,12 +9,12 @@ import { useMapChunks } from '../hooks/useMapChunks';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors } from '../theme';
 import {
-  Bumps, Chunk, Frontiers, Grid, Halo, Home, Particles, Predicted, Robot, Route, Target, Trail, type DrawnPose,
+  Bumps, Chunk, Frontiers, Grid, Halo, Home, Hypotheses, Particles, Predicted, Robot, Route, Target, Trail, type DrawnPose,
 } from './mapScene';
 
 const POSE_GLIDE = { duration: 250, easing: Easing.linear }; // one snapshot interval
 
-export type MapLayers = Readonly<Record<'grid' | 'path' | 'bumps' | 'frontiers' | 'particles', boolean>>;
+export type MapLayers = Readonly<Record<'grid' | 'path' | 'bumps' | 'frontiers' | 'particles' | 'hypotheses', boolean>>;
 export type MapHandle = { fit: () => void };
 
 type Props = {
@@ -96,9 +96,11 @@ function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
   const frontiers = useRuntimeSnapshot(snapshot => snapshot.frontiers);
   const route = useRuntimeSnapshot(snapshot => snapshot.plannedRoute);
   const goingTo = useRuntimeSnapshot(snapshot => snapshot.goToTarget);
-  const target = asking ?? goingTo;
+  const phase10Target = useRuntimeSnapshot(snapshot => (snapshot.mode !== 'manual' ? snapshot.phase10?.nextTarget ?? null : null));
+  const target = asking ?? goingTo ?? phase10Target;
   const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
   const predicted = useRuntimeSnapshot(snapshot => snapshot.predicted);
+  const guesses = useRuntimeSnapshot(snapshot => (layers.hypotheses ? snapshot.phase10?.hypothesisGeometry ?? null : null));
 
   return (
     <Canvas style={StyleSheet.absoluteFill} android={{ opaque: true }}>
@@ -108,6 +110,7 @@ function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
         {/* Over the chunks, which are opaque and would hide it wherever there is a map. */}
         {layers.grid && <Grid meter={meter} />}
         {predicted && <Predicted walls={predicted} meter={meter} />}
+        {guesses && <Hypotheses geometry={guesses} meter={meter} />}
         {layers.frontiers && <Frontiers points={frontiers} meter={meter} />}
         {layers.path && <Trail points={path} meter={meter} />}
         {route.length > 1 && <Route points={route} meter={meter} />}

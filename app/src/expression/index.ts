@@ -4,3 +4,4 @@ export { NEUTRAL_MOOD, type Mood } from './mood';
 export { playScore, type AudioContextLike } from './synth/player';
 export { RECIPE_NAMES, type RecipeName } from './synth/recipes';
 export type { Score } from './synth/score';
+export { AutonomyCueGate, CUE_GATE_PARAMS, type CueChannel, type CueContext, type CueReaction } from './autonomyCues';

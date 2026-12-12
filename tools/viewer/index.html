@@ -126,8 +126,18 @@ th:first-child { text-align: left; }
 #log .lost i { border: 2px solid var(--red); }
 #log .found i { border: 2px solid var(--green); }
 #log .mode, #log .quietly { color: var(--muted); }
+#log .decision i { background: var(--plan); transform: rotate(45deg); border-radius: 0; }
 #log .now { background: var(--plate); box-shadow: inset 4px 0 0 var(--orange); }
 #log li.later { opacity: 0.55; }
+
+/* Decisions (13B) */
+#decision table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+#decision th, #decision td { text-align: right; padding: 1px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#decision th:first-child, #decision td:first-child { text-align: left; width: 38%; }
+#decision tr.chosen td { font-weight: 600; color: var(--plan); }
+#decision tr.dropped td { color: var(--muted); }
+#decision-jump { display: flex; gap: 8px; margin: 4px 0 8px; }
+#decision-jump .key { padding: 2px 10px; }
 
 /* Transport deck */
 #deck {
@@ -219,6 +229,15 @@ th:first-child { text-align: left; }
     <dl class="pairs" id="cell" hidden></dl>
   </section>
   <section id="scores" hidden><table></table></section>
+  <section id="decision" hidden>
+    <h2>Decision</h2>
+    <div id="decision-jump">
+      <button class="key" id="prev-decision" title="Previous decision ([)">◀ Decision</button>
+      <button class="key" id="next-decision" title="Next decision (])">Decision ▶</button>
+    </div>
+    <dl class="pairs" id="decision-facts"></dl>
+    <table id="decision-candidates"></table>
+  </section>
   <section id="events"><h2>Events</h2><ol id="log"></ol></section>
   <section id="about" hidden><h2>Recording</h2><dl class="pairs"></dl></section>
 </aside>
@@ -251,7 +270,7 @@ const FONT = getComputedStyle(document.body).fontFamily;
 // ---------- Reading files ----------
 
 const files = {}; // kind -> { name, data, read() }
-const KINDS = ['frames', 'session', 'truth', 'metrics'];
+const KINDS = ['frames', 'session', 'truth', 'metrics', 'decisions'];
 
 /** Parses an NDJSON file. Skips broken lines: an app that died mid-write leaves one at the end. */
 function parseLines(text) {
@@ -269,6 +288,14 @@ function parseFile(text) {
   const end = text.indexOf('\n');
   try { first = JSON.parse(end < 0 ? text : text.slice(0, end)); } catch { /* pretty-printed JSON */ }
 
+  if (first?.k === 'decisions') {
+    // 13B: DecisionTrace lines written by tools/ml/phase10/traces.ts. Shown as recorded, never recomputed.
+    if (first.version !== 1) throw new Error(`version ${first.version} is newer than this viewer`);
+    const { rows, skipped } = parseLines(text);
+    const decisions = rows.filter(row => row?.k === 'decision' && Array.isArray(row.candidates));
+    if (!decisions.length) throw new Error('it has no decisions');
+    return { kind: 'decisions', data: { meta: first, decisions }, skipped };
+  }
   if (first?.k === 'meta' || first?.k === 'header') {
     if (first.version !== 1) throw new Error(`version ${first.version} is newer than this viewer`);
     const { rows, skipped } = parseLines(text);
@@ -440,12 +467,37 @@ function runFromSession(rows) {
         log.push({ at, t: row.t, text: row.label, tone: 'mark' });
         break;
       case 'reanchor': log.push({ at, t: row.t, text: 'Re-anchored at home', tone: 'mark' }); break;
+      case 'diag':
+        if (row.what === 'phase10-cue') {
+          log.push({ at, t: row.t, text: `Cue: ${row.detail?.cue}${row.detail?.shown ? '' : ' (kept quiet)'}`, tone: row.detail?.shown ? 'mark' : 'quietly' });
+        }
+        break;
     }
   }
   if (frames.length > 1) frames[0].rawPose = frames[1].rawPose;
   const end = rows.at(-1).t;
   if (end > frames.at(-1).t) frames.push({ ...frames.at(-1), t: end, mode });
   return finishRun(built);
+}
+
+/** A decision trace alone: the robot where each decision was taken, and nothing about walls. */
+function runFromDecisions({ decisions }) {
+  const built = emptyRun({ mapped: false, res: 0.05, size: 16, palette: defaultPalette() });
+  for (const d of decisions) {
+    const [x, y, theta] = d.pose;
+    built.frames.push({ t: d.tMs, pose: { x, y, theta }, rawPose: { x, y, theta }, mode: d.selectedAction ?? 'none', chunks: [] });
+  }
+  return finishRun(built);
+}
+
+/** Decisions on the run's clock (ms), sorted, each with a log line. */
+function attachDecisions(target, decisions) {
+  target.decisions = decisions.toSorted((a, b) => a.tMs - b.tMs);
+  for (const d of target.decisions) {
+    const at = target.times.length ? Math.max(0, target.times.findLastIndex(t => t <= d.tMs)) : 0;
+    const why = d.returnReason ? ` (${d.returnReason})` : '';
+    target.log.push({ at, t: d.tMs, text: `Decision #${d.sequence}: ${d.selectedAction ?? 'none'} by ${d.selectedBy}${why}`, tone: 'decision' });
+  }
 }
 
 const emptyRun = base => ({ ...base, frames: [], times: [], hits: [], marks: [], log: [], checkpoints: [] });
@@ -491,7 +543,10 @@ function currentChunks() {
 function rebuild(reloading) {
   const { frames, session } = files;
   const before = now;
-  run = frames ? runFromFrames(frames.data) : session ? runFromSession(session.data) : null;
+  const { decisions } = files;
+  run = frames ? runFromFrames(frames.data) : session ? runFromSession(session.data)
+    : decisions ? runFromDecisions(decisions.data) : null;
+  if (run) attachDecisions(run, decisions?.data.decisions ?? []);
   tiles.clear();
   if (!reloading) {
     setPlaying(false);
@@ -635,6 +690,7 @@ const LAYERS = [
   { id: 'marks', name: 'Marks', icon: `<path d="M7 13.5V1h9l-2.5 3L16 7H8.5" fill="${color.ink}" stroke="${color.ink}" stroke-width="1.5"/>`, has: () => run?.marks.length },
   { id: 'robot', name: 'Robot', icon: `<circle cx="11" cy="7" r="5" fill="${color.plate}" stroke="${color.orange}" stroke-width="3"/>`, has: () => run },
   { id: 'route', name: 'Route', key: 'r', optional: true, icon: `<path d="M1 11 7 5l5 4" fill="none" stroke="${color.plan}" stroke-width="2" stroke-dasharray="4 2"/><path d="M17 1v12M11 7h11" stroke="${color.plan}"/><circle cx="17" cy="7" r="3.5" fill="${color.shell}" stroke="${color.plan}" stroke-width="1.5"/>`, has: () => run?.frames.some(frame => frame.route?.length) },
+  { id: 'decisions', name: 'Decisions', key: 'd', optional: true, icon: `<path d="M5 2l4 5-4 5-4-5zM16 4l3 3-3 3-3-3z" fill="${color.plan}"/>`, has: () => run?.decisions?.length },
   { id: 'frontiers', name: 'Frontiers', key: 't', optional: true, icon: `<path d="M2 5h6v6H2zM14 3h6v6h-6z" fill="${color.plan}"/>`, has: () => run?.frames.some(frame => frame.frontiers?.length) },
 ];
 LAYERS.forEach((layer, n) => { layer.key ??= String(n + 1); });
@@ -676,6 +732,7 @@ function paint() {
     if (on.hits) drawHits();
     if (on.robot && robot) drawRobot(robot);
     if (on.marks) drawMarks();
+    if (on.decisions && run.decisions?.length) drawDecision();
   }
   if (selected) drawSelection();
   if (on.grid) drawScale();
@@ -1092,9 +1149,90 @@ function showState() {
   timeline.setAttribute('aria-valuenow', Math.round(now));
   timeline.setAttribute('aria-valuetext', seconds(now));
   showCell();
+  showDecision();
   markLog();
   drawTimeline();
   draw();
+}
+
+// ---------- Decisions (13B) ----------
+
+/** The latest decision at or before now: what the brain chose and the alternatives it scored. */
+function currentDecision() {
+  return run?.decisions?.findLast(d => d.tMs <= now) ?? null;
+}
+
+function jumpDecision(direction) {
+  const list = run?.decisions ?? [];
+  if (!list.length) return;
+  setPlaying(false);
+  const next = direction > 0 ? list.find(d => d.tMs > now + 0.5) : list.findLast(d => d.tMs < now - 0.5);
+  if (next) seek(next.tMs);
+}
+
+const secondsOf = v => (v == null || !Number.isFinite(v) ? '–' : `${number(v, 0)} s`);
+
+function showDecision() {
+  const has = !!run?.decisions?.length;
+  $('decision').hidden = !has;
+  if (!has) return;
+  const d = currentDecision();
+  $('prev-decision').disabled = !run.decisions.some(x => x.tMs < now - 0.5);
+  $('next-decision').disabled = !run.decisions.some(x => x.tMs > now + 0.5);
+  if (!d) {
+    $('decision-facts').replaceChildren();
+    $('decision-candidates').replaceChildren();
+    return;
+  }
+  fillPairs($('decision-facts'), [
+    ['Decision', `#${d.sequence} at ${seconds(d.tMs)}`],
+    ['Chose', `${d.selectedAction ?? 'none'} (${d.selectedBy})`],
+    ['Return reason', d.returnReason ?? '–'],
+    ['Confidence', `${number(d.confidence * 100, 0)}%`],
+    ['Zone', d.activeZone ?? '–'],
+    ['Home ETA', `${secondsOf(d.homeEtaRawS)} · ≤ ${secondsOf(d.homeEtaUpperS)}`],
+    ['Left / reserve', `${secondsOf(d.remainingS)} / ${secondsOf(d.reserveS)}`],
+    ['Route', `${d.routeMode}${d.routeId == null ? '' : ` #${d.routeId}`}`],
+  ], ['Chose', 'Home ETA']);
+  const kept = d.candidates.filter(c => c.dropReason === 'kept').toSorted((a, b) => (a.preTruncRank ?? 99) - (b.preTruncRank ?? 99));
+  const dropped = d.candidates.filter(c => c.dropReason !== 'kept');
+  const row = (cells, className = '') => {
+    const tr = document.createElement('tr');
+    tr.className = className;
+    tr.append(...cells.map(([tag, text]) => textElement(tag, String(text))));
+    return tr;
+  };
+  $('decision-candidates').replaceChildren(
+    row([['th', 'Candidate'], ['th', 'Score'], ['th', 'Gain'], ['th', 'Cost'], ['th', 'Home']]),
+    ...kept.slice(0, 5).map(c => row([
+      ['td', c.action], ['td', number(c.heuristicScore, 2)], ['td', number(c.infoGain, 2)],
+      ['td', secondsOf(c.travelTimeS)], ['td', secondsOf(c.homeCostS)],
+    ], c.slot === d.selectedSlot && c.slot != null ? 'chosen' : '')),
+    ...dropped.slice(0, 3).map(c => row([
+      ['td', `✕ ${c.action}`], ['td', c.dropReason], ['td', number(c.infoGain, 2)],
+      ['td', secondsOf(c.travelTimeS)], ['td', secondsOf(c.homeCostS)],
+    ], 'dropped')),
+    ...(dropped.length > 3 ? [row([['td', `+${dropped.length - 3} more dropped`], ['td', ''], ['td', ''], ['td', ''], ['td', '']], 'dropped')] : []),
+  );
+}
+
+/** The current decision's candidate targets on the map; the chosen one larger. */
+function drawDecision() {
+  const d = currentDecision();
+  if (!d) return;
+  pen.strokeStyle = color.plan;
+  pen.lineWidth = 1.5 * dpr;
+  for (const c of d.candidates) {
+    if (c.dropReason !== 'kept') continue;
+    const chosen = c.slot != null && c.slot === d.selectedSlot;
+    const r = (chosen ? 7 : 4) * dpr;
+    const px = X(c.target[0]), py = Y(c.target[1]);
+    pen.beginPath();
+    pen.moveTo(px, py - r); pen.lineTo(px + r, py); pen.lineTo(px, py + r); pen.lineTo(px - r, py); pen.closePath();
+    pen.globalAlpha = chosen ? 1 : 0.6;
+    if (chosen) { pen.fillStyle = color.plan; pen.fill(); } else pen.stroke();
+  }
+  pen.globalAlpha = 1;
 }
 
 function showFiles() {
@@ -1107,14 +1245,14 @@ function showFiles() {
     close.title = `Close ${name}`;
     close.onclick = () => { delete files[kind]; clearNotes(); rebuild(true); };
     const label = textElement('span', name, 'name');
-    label.title = { frames: 'Replay frames', session: 'Recording', truth: 'Simulator truth', metrics: 'Replay scores' }[kind];
+    label.title = { frames: 'Replay frames', session: 'Recording', truth: 'Simulator truth', metrics: 'Replay scores', decisions: 'Decision trace' }[kind];
     item.append(label, close);
     return item;
   }));
   $('reload').hidden = $('clear').hidden = !open.length;
   $('empty').hidden = !!run || !!files.truth;
   $('zoom').hidden = !$('empty').hidden;
-  const name = files.frames?.data.meta.roomId ?? files.truth?.data.world ?? files.session?.name;
+  const name = files.frames?.data.meta.roomId ?? files.truth?.data.world ?? files.session?.name ?? files.decisions?.name;
   document.title = name ? `${name}, BB-8 map viewer` : 'BB-8 map viewer';
 }
 
@@ -1255,6 +1393,15 @@ function drawTimeline() {
   }
   c.fillStyle = color.ink;
   for (const mark of run.marks) c.fillRect(at(run.times[mark.at]) - 3, line - 17, 6, 6);
+  // Decisions: small diamonds under the line, the current one filled.
+  const current = currentDecision();
+  c.strokeStyle = c.fillStyle = color.plan;
+  for (const d of run.decisions ?? []) {
+    const x = at(d.tMs), y = line - 26;
+    c.beginPath();
+    c.moveTo(x, y - 4); c.lineTo(x + 4, y); c.lineTo(x, y + 4); c.lineTo(x - 4, y); c.closePath();
+    if (d === current) c.fill(); else c.stroke();
+  }
 
   const needle = Math.round(at(now));
   c.fillStyle = color.orange;
@@ -1341,6 +1488,8 @@ $('follow').onclick = () => setFollow(!view.follow);
 $('prev').onclick = () => step(-1);
 $('play').onclick = () => setPlaying(!playing);
 $('next').onclick = () => step(1);
+$('prev-decision').onclick = () => jumpDecision(-1);
+$('next-decision').onclick = () => jumpDecision(1);
 
 let dragDepth = 0;
 const carriesFiles = event => event.dataTransfer?.types.includes('Files');
@@ -1375,6 +1524,8 @@ addEventListener('keydown', event => {
     '-': () => zoom(1 / 1.4),
     '0': () => $('fit').click(),
     f: () => setFollow(!view.follow),
+    '[': () => jumpDecision(-1),
+    ']': () => jumpDecision(1),
   };
   const layer = LAYERS.find(({ key }) => key === event.key);
   const action = keys[event.key] ?? (layer && (() => $('layer-' + layer.id).click()));

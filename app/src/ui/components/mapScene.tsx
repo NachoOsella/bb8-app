@@ -4,7 +4,9 @@ import {
   AlphaType, Circle, ColorType, DashPathEffect, FilterMode, Group, Image, MipmapMode, Path, Points, Rect, Skia,
   type SkImage, type SkPath,
 } from 'react-native-skia';
-import { CHUNK_SIZE, type ChunkSnapshot, type MapCollision, type PredictedWalls } from '../../runtime';
+import {
+  CHUNK_SIZE, type ChunkSnapshot, type MapCollision, type Phase10HypothesisGeometry, type PredictedWalls,
+} from '../../runtime';
 import { mapPalette } from '../../shared/mapPalette';
 import { colors } from '../theme';
 
@@ -168,6 +170,54 @@ export const Predicted = memo(function Predicted({ walls, meter }: { walls: Pred
       <Path path={paths.area} color={colors.mapWall} opacity={0.12} />
       <Path path={paths.hatch} style="stroke" strokeWidth={width} color={colors.mapWall} opacity={0.6} />
     </Group>
+  );
+});
+
+function segments(flat: Float32Array, stride: number, keep: (i: number) => boolean = () => true): SkPath {
+  const builder = Skia.PathBuilder.Make();
+  for (let i = 0; i + 3 < flat.length; i += stride) {
+    if (!keep(i)) continue;
+    builder.moveTo(flat[i] ?? 0, -(flat[i + 1] ?? 0)).lineTo(flat[i + 2] ?? 0, -(flat[i + 3] ?? 0));
+  }
+  const path = builder.detach();
+  builder.dispose();
+  return path;
+}
+
+/**
+ * Structure hypotheses (13B, doc 09): what Phase 10 guesses about walls and doorways. Lavender and
+ * dashed or dotted, at low opacity, so a guess is never taken for a confirmed (solid cyan) wall.
+ * Inferred walls: long dashes. Candidate doorways and wall gaps: faint dots across the passage.
+ * A doorway BB-8 went through: a thin solid lavender link. Rebuilt only when the brain's
+ * hypotheses revision changes.
+ */
+export const Hypotheses = memo(function Hypotheses({ geometry, meter }: { geometry: Phase10HypothesisGeometry; meter: Scale }) {
+  const paths = useMemo(() => ({
+    walls: segments(geometry.walls, 5),
+    open: segments(geometry.openings, 5, i => geometry.openings[i + 4] === 0),
+    crossed: segments(geometry.openings, 5, i => geometry.openings[i + 4] === 1),
+    gaps: segments(geometry.gaps, 4),
+  }), [geometry]);
+  useOwned(paths.walls);
+  useOwned(paths.open);
+  useOwned(paths.crossed);
+  useOwned(paths.gaps);
+  const width = useDerivedValue(() => 1.5 / meter.value);
+  const dashes = useDerivedValue(() => [8 / meter.value, 6 / meter.value]);
+  const dots = useDerivedValue(() => [2 / meter.value, 5 / meter.value]);
+  return (
+    <>
+      <Path path={paths.walls} style="stroke" strokeWidth={width} color={colors.guess} opacity={0.55}>
+        <DashPathEffect intervals={dashes} />
+      </Path>
+      <Path path={paths.gaps} style="stroke" strokeWidth={width} strokeCap="round" color={colors.guess} opacity={0.4}>
+        <DashPathEffect intervals={dots} />
+      </Path>
+      <Path path={paths.open} style="stroke" strokeWidth={width} strokeCap="round" color={colors.guess} opacity={0.7}>
+        <DashPathEffect intervals={dots} />
+      </Path>
+      <Path path={paths.crossed} style="stroke" strokeWidth={width} strokeCap="round" color={colors.guess} opacity={0.9} />
+    </>
   );
 });
 

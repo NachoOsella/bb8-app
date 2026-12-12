@@ -28,6 +28,15 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q21 | Do synthetic map-completion predictions transfer to the developer's home? | doc 18 | Evaluate against manually surveyed rooms not used in training | 9 |
 | Q22 | How realistic are randomized room shapes, furniture, floor slip, and collision errors? | docs 11 and 18 | Compare simulator inputs/outputs with real sessions and room surveys | 9 |
 | Q23 | Can CPU training and pure-TypeScript inference meet the size, workspace, and latency budgets on the actual PC/phone? | docs 12 and 18 | Measure CPU training, exported artifact bytes, workspace, and phone latency; GPU is optional | 9 |
+| Q26 | Do inferred openings, connected zones and estimated arrivals correspond to physical rooms? | docs 23–25 | Compare marked doorway crossings and taped home distances with matched Classic sessions, including 5–15° simulated direction noise. | 10 |
+| Q27 | Does the GRU outperform deterministic candidate ranking with the same corrected mapper? | docs 24–25 | Freeze the model and compare paired held-out seeds, tail errors and real sessions. Keep learned inference inactive until verified. | 10 |
+| Q28 | Does the Phase 11 planner (`heuristic`) beat `heuristic-legacy` and the pre-Phase-11 planner (`ee3f506`) on true return, useful zones and contacts? | docs 23, 25; ADR-034–039 | Paired validation benchmark on stages 1–18 with funnel and failure taxonomy, then frozen test seeds | 11 |
+| Q29 | Are the effective return speeds (0.20 m/s, π/2 rad/s) and the 1.35 ETA multiplier right on real floors? | doc 23 §10.1, ADR-034 | Phase 13A sessions A and C: real return time vs `HomePlan` estimate | 13A |
+| Q30 | Do `PassageTracker` crossings and `ZoneGraph` zones match physical doorways and rooms? | doc 23 §10.3, ADR-036 | Phase 13A session D with marked crossing times | 13A |
+| Q31 | What real evidence promotes an experimental behavior to default (number of homes, floors, sessions, interventions)? | docs 13, 25 | Write the promotion ADR before the first promotion decision | 13 |
+| Q32 | Should loop closure ever correct the pose? A capped translation through the wall-line corrector exists offline (`boundedCorrection`, ADR-037), but no simulated proposal has passed the held-out evidence test, so its effect is unmeasured | doc 23 §10.4, ADR-037 | Independent review of `boundedPoseCorrection` and `CorrectedOdometry.shift`; measure proposals in sim stress and real sessions before any default | 11D |
+| Q33 | How long do a Phase 11 decision (pool, A* per target, lookahead) and spatial v2 inference take on the phone with Hermes? | docs 23, 24 | Instrument decision time outside the pure layers on the phone | 13 |
+| Q34 | A* cannot leave a start cell squeezed between two obstacle cells (a doorway jamb): `findExit` only steps to strictly clearer cells, so every route fails and Phase 10 returns home with budget left (stage 7 seed 1200: `no-alternative` at 53 s with 187 s remaining; same at `ee3f506`). Should the escape allow level clearance for a few cells? | doc 08, `brain/planning/astar.ts` | A bounded fallback (level clearance within 3 cells, only when the strict escape fails) changed 6 of 18 baseline missions, better and worse (stage 7 seed 1200 reached both zones and home; stage 10 seed 1201 lost the home arrival with 6 stalls). Phase 11 proposal-only retries still lost true returns with either one or three equal-clearance steps (doc 25 §6.6). Keep the strict escape | 11 |
 | Q24 | Are there enough paired real Classic/RL sessions to support an activation decision despite battery limits? | doc 18 | Run paired sessions from home with matched charge and report uncertainty | 9 |
 
 ## Risks
@@ -49,6 +58,8 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Synthetic room distribution does not transfer to the real home | High | High | Hold out layouts; evaluate on surveyed real rooms; keep the model disabled if it fails (doc 18) |
 | 9A invents walls or creates planner detours | Medium | High | Distinct prediction layer; precision gate; predictions only add soft cost and never block A* |
 | Battery limits real ML evaluation | High | Medium | Paired short sessions, same initial charge/procedure, report uncertainty; do not enable on inconclusive evidence |
+| Phase 11 tuned only in simulation overfits simulator physics | High | High | Calibrate with Phase 13A sessions before tuning weights; keep Classic default |
+| Evidence-point hint path diverges from the legacy path used on the phone (ADR-038) | Medium | Medium | Wire `applyWithEvidence` into runtime and `mission.ts` before retraining map v2 |
 | CPU training/inference exceeds practical resources | Medium | Medium | CPU is the required baseline; measure and reduce the model; Intel Arc is optional, not assumed |
 
 ## Resolved

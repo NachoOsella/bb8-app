@@ -6,6 +6,25 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
+(ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
+policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
+67 critical tests (< 1 s), `check:phase10`, `check:sim` and `check:ml-bundle` pass. No paired
+benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
+Later the same day: geometry hints are applied at evidence points on phone and simulator, the
+recovery ladder sees real telemetry age, loop closure has a capped offline correction, and
+`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. Wave 6A recovered the initial coverage
+loss on three validation blocks, with higher contact counts and one fewer actual home arrival
+on the second block ([doc 25 §6.6](25-mission-evaluation.md#66-wave-6a-diagnosis-and-paired-validation)).
+Phase 13B is in code; its phone check is pending.
+
+**2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
+[autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and
+[phone checklist](manual-tests/phase-10.md). Both research models were trained, verified for
+TypeScript parity, and retained offline. The map met the wall-only precision gate but the
+corner, doorway and obstacle heads remain unvalidated. Recurrent PPO plateaued at stage 2.
+Neither model is activated; Classic remains the default. Phone checks are still open.
+
 As of 2026-12-11:
 
 Phases 0.2, 1A, 1B, **Phase 2 code** (`protocol/` streaming & collisions, `transport/` with accepted `react-native-ble-manager` 13.0.3 per ADR-005, `controller/`, `brain/behaviors/patrol.ts`, `recorder/` NDJSON v1, `runtime/`, and the HUD `ui/` (ADR-022) with Drive, Aim, Patrol, Recording, Sessions, and Diagnostics), **Phase 3** (`brain/map/` ChunkedGrid + raster + raw-odometry baseline, `sim/` + `SimTransport`, `tools/sim/` + `tools/replay/` CLIs, and the offline Ceramic `tools/viewer/index.html`), **Phase 4 code** (`runtime/liveMap.ts`, `react-native-skia` 3.14 Vulkan `MapCanvas`, Map sheet with "I'm at home" re-anchor, and gesture-handler multi-touch STOP/joystick), **Phase 5** (`brain/slam/` Rao-Blackwellized particle filter independently reviewed, dual baseline/SLAM replay & `checkSim --exit-check` metrics, runtime opt-in `mapper: 'baseline' | 'slam'` defaulting to baseline per **ADR-021**, Map UI particle cloud/halo/confidence layers, and HTML viewer SLAM comparison), **Phase 8 code** (`expression/` mood, synthesized sounds, light flashes and gestures, Personality sheet, `react-native-audio-api`, ADR-027), **Phase 7 code** (room maps saved and loaded from home, Rooms sheet, `checkSim --rooms`, ADR-026), **Phase 9 code** (ADR-028: pure TypeScript inference in `brain/ml/`, map-completion features and the display-only predicted layer, `RlExplore`, the Setup **Predicted walls** overlay and Map **Classic / RL** switch, models bundled by `tools/ml/bundle.ts`, and the offline pipeline in `tools/ml/`; trained models bundled: the map completer passed its simulator gate and the overlay is available, the exploration policy failed its gate so the RL switch stays hidden; [doc 19](19-ml-training-record.md)), and **Phase 6 code** (`brain/planning/` chunk-cached two-level inflated `CostMap`, deterministic A* with hard-cell escape & smoothing, single-pass frontiers & blacklist, hysteresis `PathFollower`; `brain/behaviors/` `Explore`, `WallFollow`, `GoTo`, `ReturnHome`, `Relocalize`, `AutonomyController`, soft collision & lift/battery safety; `runtime/` autonomy loop + 500 ms watchdog + `inspectCell`; HUD Map Tap-to-Go, long-press diagnostic, planned route & frontiers layers, and `Explore`/`Return home` controls; viewer route & frontier layers; and `tools/checkSim.ts --autonomy`) are implemented with passing typecheck (app + tools), layer-boundary lint, `check:sim` (30 Patrol + autonomy smoke), `check:replay`, `check:ml-bundle`, and 32 tests (~350 ms; Phase 9 adds the one `brain/ml` reference test, two cases). Phase 1A + Aim verified on Android + `BB-533B`; Phase 2 hardware checklist (`docs/manual-tests/phase-2.md`), Phase 4 phone test (`docs/manual-tests/phase-4-map.md`), HUD, steering, and drive-feel phone test (`docs/manual-tests/hud-steering.md`, ADR-023), Phase 6 autonomy phone test (`docs/manual-tests/phase-6-autonomy.md`), Phase 7 rooms phone test (`docs/manual-tests/phase-7-rooms.md`), Phase 8 personality phone test (`docs/manual-tests/phase-8-personality.md`), Phase 9 phone test (`docs/manual-tests/phase-9-ml.md`) and real-robot gates (none run on the robot yet), battery runtime measurement, simulator noise calibration against real sessions (yaw sign and nominal speed are done), and SLAM re-evaluation after Phase 2 + Phase 6 `WallFollow` remain open.
@@ -174,6 +193,46 @@ All numeric criteria are design gates, not verified results. Parameter counts, o
 - [x] Assisted driving (ADR-029): trained once, simulator gate failed, shipped inactive and hidden ([doc 20](20-assisted-driving.md)).
 - [x] The brain loop survives a frozen phone and every stop shows a reason on the Map (ADR-031); the v0.5.0 report of modes standing still on the robot.
 - [ ] Phone tests: [localization and return home](manual-tests/localization-return-home.md), the autonomy stops step of the [Phase 6 test](manual-tests/phase-6-autonomy.md). **Nothing has run on the robot.**
+
+## Phase 10 — Experimental autonomy (SIM + PC + PHONE)
+
+Session memory, structure hypotheses, candidate ranking and HUD behind **Setup → Phase 10 autonomy (Exp)**,
+off by default (ADR-032, ADR-033; docs [23](23-autonomy.md)–[26](26-phase10-training-record.md)).
+Research GRU and map v2 trained offline and kept inactive. Phone checklist: [phase-10](manual-tests/phase-10.md), not run.
+
+## Phases 11–13 — Explore, understand and return
+
+Status legend: **code** = implemented with critical tests; **sim** = exercised by `check:phase10` /
+`check_phase12c.ts` only; **bench** = paired simulator benchmark; **robot** = real BB-8 session.
+Everything in Phase 11 runs only inside the Phase 10 opt-in.
+
+| Milestone | Scope | code | sim | bench | robot |
+|---|---|:-:|:-:|:-:|:-:|
+| M0 | `DecisionTrace`, doorway funnel, failure taxonomy ([doc 25 §6](25-mission-evaluation.md#6-phase-1112c-evaluation-additions-adr-041)) | ✓ | ✓ | — | — |
+| 11A | Unified `HomeRoutePlan` and per-action budget (ADR-034) | ✓ | ✓ | — | — |
+| 11B | 32-proposal pool, swept-disk info gain, hysteresis, Lookahead-2 (ADR-035) | ✓ | ✓ | — | — |
+| 11C | `PassageTracker` + `ZoneGraph` (ADR-036) | ✓ | ✓ | — | — |
+| 11D | Loop closure, diagnostic by default; capped `boundedCorrection` (0.15 m, translation only) through the wall-line localization path; arrival honesty (ADR-037) | ✓ (correction needs independent review) | ✓ (no closure applied in 24 missions) | — | — |
+| 11E | Robust wall fits, evidence points applied by `Phase10Explore` on phone and simulator (ADR-038) | ✓ | ✓ | — | — |
+| 11F | `RecoveryLadder` with real telemetry age (ADR-039) | ✓ | ✓ | — | — |
+| 12A | Spatial policy v2 contract, TS inference, PyTorch mirror, export (ADR-040) | ✓ (v2 builder, trainer, DAgger warm start and evaluator variant; smoke runs only) | — | — | — |
+| 12B | DAgger, selective tutor, PPO diagnostics (ADR-040) | ✓ | diagnostics only | — | — |
+| 12C | `TruthLayout`, separated seeds, 8 families (ADR-041) | ✓ | ✓ | — | — |
+| 13A | Physical calibration sessions A–D ([protocol](manual-tests/phase-13a-calibration.md)) | protocol only | — | — | — |
+| 13B | Visible intelligence: intent line, cue line, hypothesis layer, decision diagnostics, viewer decision markers, cue gate (ADR-042; [doc 09](09-map-ui.md), [doc 10](10-expression-sounds-gestures.md#phase-13b-expression-synchronized-to-autonomy-decisions)) | ✓ | — | — | phone check pending ([manual test](manual-tests/phase-13b-visible-autonomy.md)); perception study not started |
+| Eval | Frozen pre-Phase-11 baseline `heuristic-p10` and single-feature ablations (ADR-043, [doc 25 §6.2](25-mission-evaluation.md#62-variants)) | ✓ | ✓ (matches `ee3f506` on 18/18 missions) | coverage recovered, contact and return gates open (doc 25 §6.6) | — |
+
+**Next:** explain the coverage loss against `heuristic-p10` with the funnel and taxonomy before any
+other Phase 11 change; the full paired benchmark Classic vs `heuristic-p10` vs `heuristic` (with the ablations) on
+validation seeds of stages 1–18; independent review of the brain-adjacent changes (`LoopClosure`
+and its bounded correction through `CorrectedOdometry`, `HomeRoutePlan`, `SessionMemory`); the A*
+start-escape saddle (Q34); the rooms-v3 retrain with evidence-point hints ([doc 24](24-training.md));
+the 13B phone check; Phase 13A sessions A and B on the robot.
+
+**Phase 11–12 acceptance:** a Phase 11 change becomes eligible for the Phase 10 default path only after a
+paired benchmark shows no regression in true return, false arrivals and contacts on validation and then
+test seeds. No learned model is activated without its simulator and real gates. Promotion from real
+evidence (the guide's planned "promotion protocol" ADR) is not decided yet (Q31).
 
 ---
 

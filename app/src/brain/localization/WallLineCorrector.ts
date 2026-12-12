@@ -245,6 +245,12 @@ export class WallLineCorrector {
     return { x, y, theta, jumped, reanchorM };
   }
 
+  /** Loop closure and wall touches must see the same translation (ADR-037). */
+  shift(dx: number, dy: number): void {
+    this.ox += dx;
+    this.oy += dy;
+  }
+
   /** Re-anchored at home: odometry, fit and walls start over. */
   reset(): void {
     this.psi = 0;

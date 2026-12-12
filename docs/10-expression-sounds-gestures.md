@@ -130,6 +130,35 @@ Gestures move the robot and shake the accelerometer. While an animation is activ
 - Light flashes restore the Setup color (or off). Gestures after events happen only when the robot has just stopped and the user is not driving.
 - The Expression screen of this doc is the **Personality** sheet, opened from Setup.
 
+## Phase 13B: expression synchronized to autonomy decisions
+
+A sound of discovery must match a real observation, and emotion loses credibility if it repeats every time BB-8 crosses the same doorway (guide §14.1). So the Phase 10 brain emits a `Phase10Cue` only at a real transition (`shared/phase10.ts` `PHASE10_CUE_KINDS`), and the pure `AutonomyCueGate` (`expression/autonomyCues.ts`) decides which cues BB-8 shows. It reuses the existing recipes, colors and gestures through `Expression`; there is no second player.
+
+| Cue (brain) | Emitted when | HUD line | Reaction | Channel · cooldown |
+|---|---|---|---|---|
+| `openingSelected` | A doorway hypothesis is first chosen to investigate | Investigating a passage | brief `curious` (`phase10Curious`) | ambience · 30 s |
+| `openingDiscovered` | Crossing into a zone with almost no visits | Entered another zone | `curious` + amber | discovery · 15 s |
+| `cornerConfirmed` / `loopClosed` / `localizationRecovered` | Corner touched; perimeter or loop closed with evidence; confidence back above 0.62 | Corner confirmed / Recognized a known place / Position confirmed | `relief` + blue | discovery · 20 s |
+| `obstacleProbed` | An `InspectObstacle` trace finished | Probed an unknown object | brief `curious` | discovery · 20 s |
+| `recoveryResolved` | Recovery ladder back to level 0 | Back on track | `relief` | discovery · 25 s |
+| `goalsExhausted` | Return chosen because nothing is left (`complete`) | Nothing left to explore | `relief` | discovery · once |
+| `loopRecovery` | Loop detector forced a change | Going around in circles — changing plan | `confused` | ambience · 30 s |
+| `localizationDegraded` | Confidence fell below 0.48 | Looking for a reference | `confused` + violet | priority · 20 s |
+| `returnHomeStarted` | First switch to `ReturnHome` | Saving time to get back home | `curious` + blue | priority · once |
+| `arrivedHomeEstimated` | Arrival without independent evidence | I think I'm home | `relief`, no gesture | priority · once |
+| `arrivedHomeEvidence` | Arrival classified `evidence` (doc 23) | Arrived home | `chirpHappy` + green + `nod` | priority · once |
+
+Gate rules (`CUE_GATE_PARAMS`), applied in this order:
+
+- **Late cues are dropped**, never replayed (older than 1.5 s).
+- **Nothing while the user drives or a recovery maneuver runs.** "Driving" is the mode before the brain step, so the arrival that ends autonomy still shows.
+- **Fast or on battery guard:** only the priority channel (return, arrival, lost). No gesture.
+- **Per-cue cooldown**, and once per mission for return, goals exhausted and arrival (both arrival cues together). The gate resets when a Phase 10 Explore starts.
+- **Priority has its own channel** (1.2 s between priority reactions). Discovery and ambience need 3 s since any reaction and at most 5 in any 60 s (a fixed ring buffer, no allocation per cue).
+- **No celebration without evidence.** `arrivedHomeEvidence` is downgraded to the soft estimated reaction unless the brain's status says `arrivalConfidence === 'evidence'`; the `nod` plays only then, with BB-8 stopped and no battery guard. `Personality.react(event, { gesture: false })` keeps lights and sound without moving. Gestures still run through `playGesture`: still version without room, collisions during them never reach SLAM.
+
+The runtime logs every cue as `{ k: 'diag', what: 'phase10-cue', detail: { cue, shown } }`, so a recording shows which cues the gate kept quiet. The admitted cue's HUD line goes to `RuntimeSnapshot.autonomyCue` (doc 09). Only the gate's invariant has a test (`expression/autonomyCues.test.ts`); sounds are validated by ear with [the 13B manual test](manual-tests/phase-13b-visible-autonomy.md).
+
 ## Tests
 
 Under doc 12 policy, mood, recipes, and gestures **have no tests**; validate by listening and viewing them on the phone's Expression screen. Only these are critical:

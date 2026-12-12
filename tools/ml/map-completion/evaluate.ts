@@ -18,6 +18,8 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createMapCompleter, decodeModelBundle, type MapCompleterModel } from '../../../app/src/brain/ml';
+import { extractMapV2Channel } from '../../../app/src/brain/ml/phase10Index';
+import { offlineMap } from '../phase10/models';
 import { createRng } from '../../../app/src/shared/rng';
 import { ROOM_CATEGORIES, isSplit, layoutSeed, type RoomCategory, type Split } from '../common/rooms';
 import { extrapolateWalls, extrapolatorGrid, isExtrapolatorParams, type ExtrapolatorParams } from './extrapolate';
@@ -296,13 +298,13 @@ async function main(): Promise<void> {
       split: { type: 'string' }, artifact: { type: 'string', default: 'tools/ml/artifacts/map-completer' },
       'select-threshold': { type: 'boolean' }, threshold: { type: 'string' }, layouts: { type: 'string' },
       data: { type: 'string' }, out: { type: 'string' }, 'extrapolator-params': { type: 'string', default: PARAMS_FILE },
-      'min-alignment': { type: 'string' }, help: { type: 'boolean' },
+      'min-alignment': { type: 'string' }, 'phase10-map': { type: 'string' }, help: { type: 'boolean' },
     },
   });
   if (values.help || !values.split || !values.out) {
     console.log('bun tools/ml/map-completion/evaluate.ts --split val|test --out report.json [--artifact dir] ' +
       '[--select-threshold] [--threshold p] [--layouts 0:300] [--data tools/ml/data/map-completion] ' +
-      '[--extrapolator-params file] [--min-alignment 0..1]');
+      '[--extrapolator-params file] [--min-alignment 0..1] [--phase10-map dir]');
     return;
   }
   if (!isSplit(values.split) || values.split === 'train') throw new Error('Expected --split val or test');
@@ -313,7 +315,25 @@ async function main(): Promise<void> {
   const source: Source = values.data ? { kind: 'shards', dir: resolve(values.data) } : { kind: 'on-the-fly' };
   const minAlignment = values['min-alignment'] === undefined ? SAMPLER.minAlignment : Number(values['min-alignment']);
   if (!(minAlignment >= 0 && minAlignment <= 1)) throw new Error('--min-alignment must be within [0, 1]');
-  const model = await loadModel(resolve(values.artifact));
+  const phase10 = values['phase10-map'] ? offlineMap(resolve(values['phase10-map'])) : undefined;
+  if (phase10 && !values.data) {
+    throw new Error('Use --phase10-map with a common --data directory');
+  }
+  const v2Output = new Float32Array(CELLS * 7);
+  const model = phase10 ? {
+    manifest: phase10.manifest,
+    workspaceBytes: phase10.workspaceBytes,
+    forward(input: Float32Array, output: Float32Array) {
+      const result = phase10.forward(input, v2Output);
+      if (!result.ok) throw new Error(result.error);
+      extractMapV2Channel(v2Output, 0, output);
+      const exponent = 1 / phase10.wallTemperature;
+      for (let i = 0; i < output.length; i++) {
+        const p = output[i]!;
+        if (p > 0 && p < 1) output[i] = 1 / (1 + ((1 - p) / p) ** exponent);
+      }
+    },
+  } : await loadModel(resolve(values.artifact));
   const { manifest } = model;
 
   // Frozen settings (test) or the grid to search (val).
@@ -327,16 +347,17 @@ async function main(): Promise<void> {
     else throw new Error('No frozen threshold: pass --threshold or set metadata.decisionThreshold in the manifest');
   }
   let configs: ExtrapolatorParams[];
-  if (select) configs = extrapolatorGrid();
+  if (select && !phase10) configs = extrapolatorGrid();
   else {
     const file = Bun.file(resolve(values['extrapolator-params']));
     if (!await file.exists()) throw new Error(`Missing ${values['extrapolator-params']}: run the validation split with --select-threshold first`);
     const saved = await file.json() as { params?: unknown; qualifiesAtGatePrecision?: unknown; decisionThreshold?: unknown; model?: { sha256?: unknown } };
     // The test split must use what validation froze for these very weights.
-    if (saved.model?.sha256 !== manifest.weights.sha256) {
+    // A frozen Phase 9 extrapolator is also the common comparator for Map v2.
+    if (!phase10 && saved.model?.sha256 !== manifest.weights.sha256) {
       throw new Error(`${values['extrapolator-params']} was frozen for other weights: run the validation split with --select-threshold first`);
     }
-    if (cliThreshold === undefined && saved.decisionThreshold !== threshold!.value) {
+    if (!phase10 && cliThreshold === undefined && saved.decisionThreshold !== threshold!.value) {
       throw new Error(`Manifest decisionThreshold ${threshold!.value} differs from the validation-frozen ${String(saved.decisionThreshold)}; copy it into the manifest`);
     }
     if (!isExtrapolatorParams(saved.params)) throw new Error(`${values['extrapolator-params']}: invalid params`);
@@ -416,26 +437,28 @@ async function main(): Promise<void> {
     threshold = { value: bin / BINS, source: chosen !== undefined
       ? `selected on val: smallest threshold with precision ≥ ${GATE.minPrecision} and FPR ≤ ${GATE.maxFpr}`
       : 'selected on val: no threshold met precision/FPR; best F1 instead' };
-    const grid = configs.map((params, c) => ({ params, ...rounded(metric(extrapolatorCounts(list, c))) }));
-    const precise = grid.map((entry, c) => ({ entry, c })).filter(({ entry }) => (entry.precision ?? 0) >= GATE.minPrecision);
-    const pick = precise.length
-      ? precise.reduce((a, b) => ((b.entry.recall ?? 0) > (a.entry.recall ?? 0) ? b : a))
-      : grid.map((entry, c) => ({ entry, c })).reduce((a, b) => ((b.entry.f1 ?? 0) > (a.entry.f1 ?? 0) ? b : a));
-    config = pick.c;
-    extrapolatorQualified = precise.length > 0;
-    const rule = precise.length ? `max recall with precision ≥ ${GATE.minPrecision}` : `no configuration reached precision ${GATE.minPrecision}; best F1`;
-    await Bun.write(resolve(values['extrapolator-params']), JSON.stringify({
-      note: 'Frozen on the validation split by evaluate.ts --select-threshold; used unchanged on the test split.',
-      params: pick.entry.params, rule, qualifiesAtGatePrecision: precise.length > 0, decisionThreshold: threshold.value,
-      validation: { layouts: list.length, ...pick.entry, params: undefined },
-      model: { modelId: manifest.modelId, modelVersion: manifest.modelVersion, sha256: manifest.weights.sha256 },
-    }, null, 2) + '\n');
     selection = {
       threshold: threshold.value, constraintsMet: chosen !== undefined, bestF1Threshold: best.bin / BINS, curve,
-      extrapolator: { params: pick.entry.params, rule, grid },
     };
     console.log(`Selected decision threshold ${threshold.value} (${threshold.source}).`);
-    console.log(`Selected extrapolator ${JSON.stringify(pick.entry.params)} (${rule}); wrote ${values['extrapolator-params']}.`);
+    if (!phase10) {
+      const grid = configs.map((params, c) => ({ params, ...rounded(metric(extrapolatorCounts(list, c))) }));
+      const precise = grid.map((entry, c) => ({ entry, c })).filter(({ entry }) => (entry.precision ?? 0) >= GATE.minPrecision);
+      const pick = precise.length
+        ? precise.reduce((a, b) => ((b.entry.recall ?? 0) > (a.entry.recall ?? 0) ? b : a))
+        : grid.map((entry, c) => ({ entry, c })).reduce((a, b) => ((b.entry.f1 ?? 0) > (a.entry.f1 ?? 0) ? b : a));
+      config = pick.c;
+      extrapolatorQualified = precise.length > 0;
+      const rule = precise.length ? `max recall with precision ≥ ${GATE.minPrecision}` : `no configuration reached precision ${GATE.minPrecision}; best F1`;
+      await Bun.write(resolve(values['extrapolator-params']), JSON.stringify({
+        note: 'Frozen on the validation split by evaluate.ts --select-threshold; used unchanged on the test split.',
+        params: pick.entry.params, rule, qualifiesAtGatePrecision: precise.length > 0, decisionThreshold: threshold.value,
+        validation: { layouts: list.length, ...pick.entry, params: undefined },
+        model: { modelId: manifest.modelId, modelVersion: manifest.modelVersion, sha256: manifest.weights.sha256 },
+      }, null, 2) + '\n');
+      console.log(`Selected extrapolator ${JSON.stringify(pick.entry.params)} (${rule}); wrote ${values['extrapolator-params']}.`);
+      selection.extrapolator = { params: pick.entry.params, rule, grid };
+    }
   }
   const bin = Math.round(threshold!.value * BINS);
   if (Math.abs(bin / BINS - threshold!.value) > 1e-9) console.log(`Threshold ${threshold!.value} is evaluated at ${bin / BINS} (bin resolution 1/${BINS}).`);

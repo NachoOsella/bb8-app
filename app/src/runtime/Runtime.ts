@@ -1,5 +1,6 @@
 import {
-  AutonomyController, BATTERY_LOW, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
+  AutonomyController, BATTERY_LOW, PatrolBehavior, PATROL_MAX_DURATION_MS,
+  type AutonomyMode, type BehaviorCommand, type Phase10Status,
 } from '../brain/behaviors';
 import { relativeImpactRad, type CorrectorState } from '../brain/localization';
 import { MAP_PARAMS, type Pose } from '../brain/map/params';
@@ -9,7 +10,7 @@ import {
   Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
   type Rgb, type Scheduler, type SensorSample, type TimerHandle,
 } from '../controller';
-import type { ExpressionEvent, GestureName, Mood, RecipeName, Rgb3 } from '../expression';
+import { AutonomyCueGate, type ExpressionEvent, type GestureName, type Mood, type RecipeName, type Rgb3 } from '../expression';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
 import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360, wrapDeg } from '../shared/angles';
@@ -22,6 +23,7 @@ import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSetti
 import type { RoomStorage, RoomSummary } from './roomStorage';
 import type { ExplorePolicy, ModelSource } from './ml';
 import type { BundledModel } from './mlModels.generated';
+import { phase10Models } from './phase10Models';
 import { INITIAL_ML, PredictedCostMap, RuntimeMl, type MlState } from './runtimeMl';
 import { INITIAL_ASSIST, RuntimeAssist, type AssistState } from './runtimeAssist';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
@@ -75,10 +77,13 @@ type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: n
   | { kind: 'returnHome' };
 type Patrol = { behavior: PatrolBehavior; collision: boolean };
 type Navigation = {
+  poseCorrectionAck?: number;
   controller: AutonomyController;
   intent: AutonomyIntent['kind'];
   /** An Explore whose next step comes from the RL policy (doc 18 §4). */
   rl: boolean;
+  /** Experimental Phase 10 autonomy (doc 23). */
+  phase10: boolean;
   costMap: PredictedCostMap;
   impactDirRad?: number;
   lastObstacleAtMs: number | null;
@@ -98,14 +103,18 @@ type LiveMapState = {
   lastLocalizationEvent: LocalizationEvent | null;
   /** Doc 21 corrector state (Diagnostics); null when off or with the SLAM mapper. */
   localization: CorrectorState | null;
+  /** Phase 10 autonomy HUD snapshot (doc 23); null when Phase 10 is off or idle before running. */
+  phase10: Phase10Status | null;
   lifted: boolean;
   autonomyNotice: Readonly<{ text: string; atMs: number }> | null;
+  /** 13B: the last autonomy cue BB-8 showed, as a short HUD line (doc 09). */
+  autonomyCue: Readonly<{ text: string; atMs: number }> | null;
 } & NavigationOverlay;
 
 const NO_MAP: Readonly<LiveMapState> = {
   pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
-  localization: null, ...NO_ROUTE, ...NOT_LIFTED,
+  localization: null, phase10: null, autonomyCue: null, ...NO_ROUTE, ...NOT_LIFTED,
 };
 
 export type RuntimeMode = 'manual' | 'patrol' | Exclude<AutonomyMode, 'idle'>;
@@ -137,6 +146,8 @@ export type RuntimeSnapshot = Readonly<{
   tailLight: boolean;
   /** "Better localization & return home" (doc 21): off by default, not persisted. */
   betterLocalization: boolean;
+  /** Experimental Phase 10 autonomy (doc 23): off by default, not persisted. */
+  phase10Autonomy: boolean;
   /** In 'room' steering, after aiming: up follows the way the phone points as the driver turns (ADR-025). */
   followPhone: boolean;
   aiming: boolean;
@@ -201,6 +212,8 @@ export class Runtime {
   private batteryLowSaid = false;
   private readonly ml: RuntimeMl;
   private readonly assist: RuntimeAssist;
+  private lastPhase10Status: Phase10Status | null = null;
+  private readonly cueGate = new AutonomyCueGate();
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -217,6 +230,7 @@ export class Runtime {
     aligned: false,
     tailLight: true,
     betterLocalization: false,
+    phase10Autonomy: false,
     followPhone: false,
     aiming: false,
     aimHeadingDeg: 0,
@@ -333,6 +347,7 @@ export class Runtime {
         this.phoneHeadingAtAim = null;
         this.aimBusy = false;
         this.savedAimLed = null;
+        this.lastPhase10Status = null;
         this.cancelBrain('disconnect');
         this.ml.clear();
         this.personality.reset();
@@ -474,6 +489,7 @@ export class Runtime {
   private reanchor(source: 'button' | 'returnHome', nowMs: number): void {
     const events = this.liveMap.reanchor(nowMs);
     this.ml.clear();
+    if (source === 'button') this.lastPhase10Status = null;
     this.log({ k: 'reanchor', source }, nowMs);
     this.logBrain(events, nowMs);
     this.update({ ...this.liveMapState(), ...NOT_LIFTED, lastReanchorAtMs: nowMs });
@@ -487,6 +503,7 @@ export class Runtime {
     this.liveMap.reset(this.seed);
     this.liveMap.setPaused(this.snapshot.lifted);
     this.ml.clear();
+    this.lastPhase10Status = null;
     // A cleared map is a new, unsaved one; the saved room stays on disk.
     this.update({ ...this.liveMapState(), lastReanchorAtMs: null, room: null });
   }
@@ -548,6 +565,7 @@ export class Runtime {
       this.seed = (this.seed + 1) >>> 0;
       this.liveMap.reset(this.seed, grid);
       this.ml.clear();
+      this.lastPhase10Status = null;
       this.log({ k: 'diag', what: 'room-loaded', detail: { roomId, name: map.meta.name, savedAtMs: map.meta.savedAtMs } }, nowMs);
       this.log({ k: 'reanchor', source: 'button' }, nowMs);
       this.update({
@@ -1050,6 +1068,18 @@ export class Runtime {
     this.update({ betterLocalization: on, localization: this.liveMap.localizationState });
   }
 
+  /** Experimental Phase 10 autonomy (doc 23): off by default, falls back to classic Explore when off. */
+  setPhase10Autonomy(on: boolean): void {
+    if (this.disposed || on === this.snapshot.phase10Autonomy) return;
+    this.log({ k: 'intent', kind: 'setPhase10Autonomy', on });
+    if (!on) this.lastPhase10Status = null;
+    this.update({ phase10Autonomy: on, ...(on ? {} : { phase10: null }) });
+    const nav = this.autonomy;
+    if (nav?.intent !== 'startExplore' || nav.controller.mode === 'returnHome') return;
+    if (this.canStartBrain()) this.startAutonomy({ kind: 'startExplore' });
+    else if (this.cancelAutonomy('phase10')) void this.sendStop('brain');
+  }
+
   setPredictedWalls(on: boolean): void {
     if (this.disposed) return;
     this.log({ k: 'intent', kind: 'setPredictedWalls', on });
@@ -1091,6 +1121,12 @@ export class Runtime {
   }
 
   returnHome(): void {
+    if (this.autonomy?.phase10 && this.autonomy.controller.behaviorName === 'Phase10Explore' && this.canStartBrain()) {
+      this.log({ k: 'intent', kind: 'returnHome' });
+      this.autonomy.controller.startReturnHome();
+      this.brainLoop.tick();
+      return;
+    }
     this.startAutonomy({ kind: 'returnHome' });
   }
 
@@ -1110,23 +1146,41 @@ export class Runtime {
     this.cancelBrain('navigation');
     const controller = new AutonomyController();
     let rl = false;
+    let phase10 = false;
     switch (intent.kind) {
       case 'startExplore': {
-        const decide = this.ml.startRlExplore(this.liveMap.grid, this.liveMap.pose, this.scheduler.now());
-        rl = decide !== undefined;
-        controller.startExplore(decide && { decide });
+        if (this.snapshot.phase10Autonomy) {
+          phase10 = true;
+          this.lastPhase10Status = null;
+          this.cueGate.reset();
+          const loaded = this.snapshot.betterLocalization && this.liveMap.localizationState
+            ? phase10Models(() => this.scheduler.now(), mlNotice => this.update({ mlNotice }))
+            : undefined;
+          controller.startExplore({ phase10: true, phase10Decide: loaded?.decide, phase10GeometryHints: loaded?.geometryHints });
+        } else {
+          const decide = this.ml.startRlExplore(this.liveMap.grid, this.liveMap.pose, this.scheduler.now());
+          rl = decide !== undefined;
+          controller.startExplore(decide && { decide });
+        }
         break;
       }
       case 'goTo': controller.startGoTo({ x: intent.x, y: intent.y }, intent.safeRoute); break;
       case 'returnHome': controller.startReturnHome(); break;
     }
     this.autonomy = {
-      controller, intent: intent.kind, rl, costMap: new PredictedCostMap(), lastObstacleAtMs: this.liveMap.lastNewObstacleAtMs,
+      controller, intent: intent.kind, rl, phase10, costMap: new PredictedCostMap(), lastObstacleAtMs: this.liveMap.lastNewObstacleAtMs,
     };
-    this.log({ k: 'intent', ...intent, ...(intent.kind === 'startExplore' && { policy: rl ? 'rl' : 'classic' }) });
+    this.log({
+      k: 'intent', ...intent,
+      ...(intent.kind === 'startExplore' && { policy: phase10 ? 'phase10' : rl ? 'rl' : 'classic' }),
+    });
     void this.sendStop('brain');
     this.brainLoop.start(this.telemetry.lastSampleAtMs);
-    this.update({ mode: this.navigationMode(controller), ...this.navigationOverlay() });
+    this.update({
+      mode: this.navigationMode(controller),
+      ...this.navigationOverlay(),
+      phase10: controller.phase10Status ?? this.lastPhase10Status,
+    });
     this.brainLoop.tick();
   }
 
@@ -1157,8 +1211,10 @@ export class Runtime {
     nav.impactDirRad = undefined;
     nav.lastObstacleAtMs = lastObstacleAtMs;
     costMap.penalty = this.ml.penalty(this.liveMap.grid);
+    const locState = this.liveMap.localizationState;
     const result = controller.step({
-      nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle,
+      nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle, poseCorrectionAck: nav.poseCorrectionAck,
+      telemetryAgeMs: nowMs - (this.telemetry.lastSampleAtMs ?? nowMs),
       ...(nav.rl && { predicted: this.ml.predicted() }),
       confidence: this.liveMap.confidence ?? 1, lost: this.liveMap.lost,
       maxSpeed: this.snapshot.maxSpeed, batteryState: this.controller.powerState?.state ?? null,
@@ -1167,7 +1223,10 @@ export class Runtime {
       commandedSpeedMps: this.liveMap.getCommandedSpeedMps(nowMs),
       accel: ax !== undefined && ay !== undefined && az !== undefined ? { ax, ay, az } : undefined,
       ...(this.snapshot.betterLocalization && { persistentReturnHome: true }),
+      ...(locState && { localization: locState }),
+      ...(nav.phase10 && this.liveMap.spread && { spread: this.liveMap.spread.posM }),
     });
+    nav.poseCorrectionAck = undefined;
     if (!acceptOutput()) return;
     const rlFailure = nav.rl ? this.ml.takeRlFailure() : null;
     if (rlFailure) {
@@ -1177,10 +1236,13 @@ export class Runtime {
     }
 
     const mode = this.navigationMode(controller);
+    const phase10Status = nav.phase10 ? controller.phase10Status : undefined;
     const events: unknown[] = [...(result.events ?? [])];
+    let cueText: string | undefined;
     let lifted = false;
     let reanchor = false;
     let failureText: string | undefined;
+    let arrivalText: string | undefined;
     for (const event of result.events ?? []) {
       switch (event.kind) {
         case 'BehaviorChanged': {
@@ -1209,9 +1271,35 @@ export class Runtime {
           break;
         case 'ReanchorRequested':
           reanchor = true;
+          if (event.arrivalConfidence === 'evidence') arrivalText = 'Arrived home (evidence-supported)';
+          else if (event.arrivalConfidence === 'estimated') arrivalText = 'Arrived home (estimated — verify spot)';
           break;
+        case 'PoseCorrection': {
+          const applied = this.liveMap.applyPoseCorrection(event.dx, event.dy, nowMs);
+          if (applied) nav.poseCorrectionAck = event.t;
+          this.log({ k: 'diag', what: 'loop-closure-correction', detail: { dx: event.dx, dy: event.dy, applied } }, nowMs);
+          break;
+        }
+        case 'Phase10Cue': {
+          const power = this.controller.powerState?.state;
+          const reaction = this.cueGate.admit(event.cue, event.t, nowMs, {
+            // The mode before this step: an arrival ends autonomy, which must not silence it.
+            manual: this.snapshot.mode === 'manual',
+            recovering: phase10Status?.recovering === true,
+            speedMps: this.liveMap.getCommandedSpeedMps(nowMs),
+            batteryGuard: power === BATTERY_LOW || power === POWER_CRITICAL,
+            arrivalEvidence: phase10Status?.arrivalConfidence === 'evidence',
+          });
+          this.log({ k: 'diag', what: 'phase10-cue', detail: { cue: event.cue, shown: reaction !== null } }, nowMs);
+          if (reaction) {
+            this.personality.react(reaction.event, { gesture: reaction.gesture });
+            cueText = reaction.hud;
+          }
+          break;
+        }
       }
     }
+    if (phase10Status) this.lastPhase10Status = phase10Status;
     if (events.length) this.logBrain(events, nowMs, mode);
     this.applyBrainCommand(mode === 'manual' ? { kind: 'stop' } : result.command, nowMs, nav);
     if (this.autonomy !== nav) return;
@@ -1221,9 +1309,12 @@ export class Runtime {
       if (nav.rl) this.ml.stopRlExplore();
     }
     const notice = lifted ? { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs }
-      : failureText ? { text: failureText, atMs: nowMs } : undefined;
-    if (mode !== this.snapshot.mode || notice) this.update({
+      : failureText ? { text: failureText, atMs: nowMs }
+      : arrivalText ? { text: arrivalText, atMs: nowMs } : undefined;
+    if (mode !== this.snapshot.mode || notice || cueText) this.update({
       mode, ...this.navigationOverlay(),
+      phase10: nav.phase10 ? (phase10Status ?? this.lastPhase10Status) : this.snapshot.phase10,
+      ...(cueText && { autonomyCue: { text: cueText, atMs: nowMs } }),
       ...(lifted && { lifted: true }),
       ...(notice && { autonomyNotice: notice }),
     });
@@ -1319,6 +1410,7 @@ export class Runtime {
           brainParams: {
             patrolMaxDurationMs: PATROL_MAX_DURATION_MS, mapper: this.liveMap.kind,
             betterLocalization: this.snapshot.betterLocalization,
+            phase10Autonomy: this.snapshot.phase10Autonomy,
             ...(N !== undefined && { slam: { N } }),
           },
         },
@@ -1435,10 +1527,12 @@ export class Runtime {
     this.keptMapDeviceId = undefined;
     this.liveMap.reset(this.seed);
     this.ml.clear();
-    this.update({ room: null });
+    this.lastPhase10Status = null;
+    this.update({ room: null, phase10: null });
   }
 
-  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice'> {
+  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice' | 'autonomyCue'> {
+    const activePhase10 = this.autonomy?.phase10 ? this.autonomy.controller.phase10Status ?? null : null;
     return {
       ...this.navigationOverlay(),
       pose: this.liveMap.pose,
@@ -1451,6 +1545,7 @@ export class Runtime {
       slamLost: this.liveMap.lost,
       lastLocalizationEvent: this.liveMap.lastLocalizationEvent,
       localization: this.liveMap.localizationState,
+      phase10: activePhase10 ?? this.lastPhase10Status,
     };
   }
 

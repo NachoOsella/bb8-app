@@ -1,5 +1,7 @@
 # tools/ml — Phase 9 offline training
 
+> [Phase 10 training](../../docs/24-training.md) and [mission evaluation](../../docs/25-mission-evaluation.md) have separate commands. Run `bun run check:phase10` from the root for the simulator bridge smoke check.
+
 Offline tools for the two Phase 9 models (doc 18, ADR-028): the 9A map completer and the 9B
 exploration policy. Python and PyTorch only train and export. Dataset generation, simulator
 episodes and evaluation run in TypeScript/Bun against the same `app/src/` code the app uses, with

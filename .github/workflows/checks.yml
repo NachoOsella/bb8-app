@@ -56,6 +56,9 @@ jobs:
         working-directory: app
         run: bun run check:sim
 
+      - name: Phase 10 simulator bridge
+        run: bun run check:phase10
+
       - name: Session regression
         working-directory: app
         run: bun run check:replay

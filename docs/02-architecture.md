@@ -57,6 +57,9 @@ src/
 │   ├── ml/                     # deterministic TypeScript inference: bundle validation, map completer, policy; imports shared/ only
 │   ├── planning/               # frontiers, A*, inflation, path following
 │   ├── behaviors/              # Manual, Patrol, Explore, RlExplore (+ rlObservation.ts), WallFollow, GoTo, ReturnHome, Relocalize
+│   ├── autonomy/               # Phase 10/11 experimental planner (doc 23): Phase10Explore, SessionMemory,
+│   │                           #   StructureHypotheses, CandidatePlanner, Lookahead, HomeRoutePlan, PassageTracker,
+│   │                           #   ZoneGraph, LoopClosure, RecoveryLadder, GeometryHints, SawtoothTrace, features
 │   └── Brain.ts                # step(input, dt) → output; pure and deterministic
 ├── expression/
 │   ├── mood.ts                 # mood variable from brain events
@@ -84,6 +87,8 @@ tools/ml/
 ├── common/               # rooms and splits (rooms.ts), PyTorch models, export and reference vectors
 ├── map-completion/       # 9A dataset generator, PyTorch training, extrapolator baseline and evaluation
 ├── rl/                   # 9B Bun rollout workers, BC + PPO training, reward config and evaluation
+├── phase10/              # Phase 10–12 bridge, scenarios (TruthLayout, 12C families), missions, evaluation,
+│                         #   GRU/map-v2/spatial-v2 models, DAgger, export (docs 24–25)
 ├── artifacts/<modelId>/  # exported manifest.json, weights.bin, reference.json
 └── bundle.ts             # writes app/src/runtime/mlModels.generated.ts (--check in CI)
 ```
@@ -110,6 +115,8 @@ Bun workers run the TypeScript simulator, the live `BaselineMapper` and the same
 | `ui` | `runtime`, `shared`, UI libraries | `protocol`, `transport`, direct `brain` imports |
 
 `app/eslint.config.mjs` checks static imports and re-exports with ESLint's `no-restricted-imports`. Use normalized relative imports in app code. Controller tests ending in `.test.ts` may import `transport/testing`; production code may not.
+
+`brain/autonomy/` is part of the pure `brain` core. Its modules read `ChunkedGrid` and `CostMap` but never write them, never write SLAM state, and return high-level directives; motor commands still come only from the guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`) through `AutonomyController` (ADR-034–ADR-039). `Phase10Explore` may call an injected `Phase10Decide` callback and applies injected `GeometryHints` itself; model loading stays in `runtime/phase10Models.ts`. A loop-closure pose correction leaves the brain as a `PoseCorrection` event that the runtime applies through `LiveMap` (ADR-037). `tools/ml/phase10/p10/` is a frozen tools-only copy of the pre-Phase-11 planner for evaluation (ADR-043).
 
 ## Purity and determinism
 

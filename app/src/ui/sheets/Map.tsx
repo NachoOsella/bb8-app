@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
+import type { Phase10Action } from '../../runtime';
 import { norm360, thetaRadToHeading } from '../../shared';
 import { TapKey } from '../components/Key';
 import { MapCanvas, type MapHandle, type MapLayers } from '../components/MapCanvas';
@@ -12,7 +13,9 @@ import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { useTap } from '../hooks/useTap';
 import { colors, EDGE, fonts, space, touchTarget } from '../theme';
 
-const LAYERS = [['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['frontiers', 'Frontiers'], ['particles', 'Cloud']] as const;
+const LAYERS = [
+  ['grid', 'Grid'], ['path', 'Path'], ['bumps', 'Bumps'], ['frontiers', 'Frontiers'], ['particles', 'Cloud'], ['hypotheses', 'Guesses'],
+] as const;
 
 /** Where BB-8 is, in meters, led by how sure the map is when the mapper scores that. Heading is clockwise from the way it faced at home, as on the aim dial. */
 export function MapSubtitle() {
@@ -60,10 +63,13 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
   const runtime = useRuntime();
   const map = useRef<MapHandle>(null);
   const [following, setFollowing] = useState(true);
-  const [layers, setLayers] = useState<MapLayers>({ grid: true, path: true, bumps: true, frontiers: true, particles: true });
+  const [layers, setLayers] = useState<MapLayers>({
+    grid: true, path: true, bumps: true, frontiers: true, particles: true, hypotheses: true,
+  });
   const [question, setQuestion] = useState<Question | null>(null);
   const [reply, setReply] = useState<{ text: string } | null>(null);
   const hasParticles = useRuntimeSnapshot(snapshot => snapshot.mapParticles !== null);
+  const hasGuesses = useRuntimeSnapshot(snapshot => snapshot.phase10?.hypothesisGeometry !== undefined);
   const lifted = useRuntimeSnapshot(snapshot => snapshot.lifted);
   const asked = lifted && question?.kind === 'go' ? null : question; // it cannot go anywhere now
   const spot = asked?.kind === 'go' ? asked : null;
@@ -130,7 +136,7 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
           : <MapNotice reply={reply?.text ?? null} />}
         <View pointerEvents="box-none" style={styles.over}>
           <View pointerEvents="box-none" style={styles.chips}>
-            {LAYERS.filter(([layer]) => layer !== 'particles' || hasParticles).map(([layer, label]) => (
+            {LAYERS.filter(([layer]) => (layer !== 'particles' || hasParticles) && (layer !== 'hypotheses' || hasGuesses)).map(([layer, label]) => (
               <Chip
                 key={layer}
                 label={label}
@@ -144,6 +150,7 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
             <Chip label="Clear" accessibilityLabel="Clear the map" onPress={() => setQuestion({ kind: 'clear' })} />
           </View>
           <ModeBadge />
+          <Phase10Hud />
         </View>
       </View>
       <View style={styles.keys}>
@@ -228,6 +235,93 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
   );
 }
 
+const PHASE10_INTENT_LABELS: Record<Phase10Action, string> = {
+  TracePerimeter: 'Tracing perimeter',
+  InvestigateOpening: 'Investigating opening',
+  ConfirmCorner: 'Confirming corner',
+  BridgeWallGap: 'Bridging wall gap',
+  ExploreInterior: 'Exploring interior',
+  InspectObstacle: 'Inspecting obstacle',
+  CloseLoop: 'Closing loop',
+  RecoverLocalization: 'Recovering position',
+  ReturnToZone: 'Returning to zone',
+  ReturnHome: 'Returning home',
+};
+
+const CUE_SHOWN_MS = 4000;
+
+/** The last cue BB-8 reacted to (13B), for a few seconds after it happened. */
+function useCueLine(): string | null {
+  const cue = useRuntimeSnapshot(snapshot => snapshot.autonomyCue);
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!cue) return;
+    setShown(cue.text);
+    const timer = setTimeout(() => setShown(null), CUE_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [cue]);
+  return shown;
+}
+
+/**
+ * Phase 10 HUD strip (doc 23, 13B in doc 09): the intent line (what BB-8 is doing and why), the cue
+ * it last reacted to, then confidence, pending zones, target and arrival support.
+ */
+function Phase10Hud() {
+  const phase10 = useRuntimeSnapshot(snapshot => snapshot.phase10);
+  const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  const cueLine = useCueLine();
+  if (!phase10) return null;
+  if (mode === 'manual' && phase10.arrivalConfidence === 'none') return null;
+
+  const intentText = mode === 'manual' ? 'Stopped'
+    : phase10.intentSummary ?? (phase10.intent === 'ReturnHome' && phase10.returnRouteMode
+      ? `${PHASE10_INTENT_LABELS[phase10.intent]} (${phase10.returnRouteMode})`
+      : PHASE10_INTENT_LABELS[phase10.intent]);
+  const confPct = `${Math.round(phase10.confidence * 100)}%`;
+  const targetText = phase10.nextTarget
+    ? `Target ${measure(phase10.nextTarget[0], 2)}, ${measure(phase10.nextTarget[1], 2)} m`
+    : null;
+  const zonesText = phase10.pendingZones > 0
+    ? `${phase10.pendingZones} zone${phase10.pendingZones === 1 ? '' : 's'} pending`
+    : 'No pending zones';
+  const arrivalText = phase10.arrivalConfidence === 'evidence'
+    ? 'Home · evidence'
+    : phase10.arrivalConfidence === 'estimated'
+      ? 'Home · estimated'
+      : null;
+
+  return (
+    <View
+      pointerEvents="none"
+      accessible
+      accessibilityLiveRegion="polite"
+      accessibilityLabel={`${intentText}${cueLine ? `, ${cueLine}` : ''}, confidence ${confPct}, ${zonesText}${arrivalText ? `, ${arrivalText}` : ''}`}
+      style={styles.p10Hud}
+    >
+      <View style={styles.p10Row}>
+        <Text maxFontSizeMultiplier={1.2} style={styles.p10Intent}>{intentText}</Text>
+        <Text maxFontSizeMultiplier={1.2} style={[styles.p10Conf, phase10.confidence < 0.48 && styles.p10Warn]}>
+          Conf {confPct}
+        </Text>
+      </View>
+      {cueLine && <Text maxFontSizeMultiplier={1.2} style={styles.p10Cue}>{cueLine}</Text>}
+      <View style={styles.p10Row}>
+        <Text maxFontSizeMultiplier={1.2} style={styles.p10Meta}>{zonesText}</Text>
+        {targetText && <Text maxFontSizeMultiplier={1.2} style={styles.p10Meta}>{targetText}</Text>}
+        {arrivalText && (
+          <Text
+            maxFontSizeMultiplier={1.2}
+            style={[styles.p10Arrival, phase10.arrivalConfidence === 'evidence' ? styles.p10Evidence : styles.p10Warn]}
+          >
+            {arrivalText}
+          </Text>
+        )}
+      </View>
+    </View>
+  );
+}
+
 /** What BB-8 is doing by itself. */
 function ModeBadge() {
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
@@ -281,6 +375,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1.5, borderColor: colors.cream, backgroundColor: colors.panel,
   },
   pin: { width: 7, height: 7, backgroundColor: colors.cream },
+  p10Hud: {
+    alignSelf: 'flex-start', marginLeft: 2, marginTop: 4, gap: 2,
+    paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: colors.cyan, backgroundColor: colors.panel,
+  },
+  p10Row: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+  p10Intent: { color: colors.white, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16 },
+  p10Conf: { color: colors.cream, fontFamily: fonts.medium, fontSize: 12, lineHeight: 16, fontVariant: ['tabular-nums'] },
+  p10Meta: { color: colors.muted, fontFamily: fonts.regular, fontSize: 11, lineHeight: 15, fontVariant: ['tabular-nums'] },
+  p10Cue: { color: colors.cyan, fontFamily: fonts.regular, fontSize: 12, lineHeight: 16 },
+  p10Arrival: { fontFamily: fonts.medium, fontSize: 11, lineHeight: 15 },
+  p10Evidence: { color: colors.cyan },
+  p10Warn: { color: colors.warning },
   keys: { gap: space.sm, paddingHorizontal: EDGE, paddingVertical: space.sm },
   row: { flexDirection: 'row', gap: space.sm },
 });

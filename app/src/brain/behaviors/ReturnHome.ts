@@ -37,8 +37,20 @@ export class ReturnHome implements Behavior {
   private direct?: DirectApproach;
   private persistentSince?: number;
   private relaxedCostMap?: CostMap;
+  private dockedByWallsFlag = false;
   /** Failures retried in persistent mode (evaluation and recordings). */
   retries = 0;
+
+  private readonly arrivalRadiusM: number;
+
+  constructor(options: { preciseDock?: boolean } = {}) {
+    this.arrivalRadiusM = options.preciseDock ? APPROACH_ARRIVAL_M : DOCK_ARRIVAL_M;
+  }
+
+  /** True only when docking completed via two orthogonal home-wall contacts (physical evidence). */
+  get dockedByWalls(): boolean {
+    return this.dockedByWallsFlag;
+  }
 
   get plannedRoute(): readonly Waypoint[] | undefined {
     return this.approach?.plannedRoute;
@@ -60,6 +72,7 @@ export class ReturnHome implements Behavior {
     this.dockStartedAt = undefined;
     this.firstImpact = undefined;
     this.probeHeading = undefined;
+    this.dockedByWallsFlag = false;
     this.direct = { until: ctx.nowMs + DIRECT_MS, phase: 'go', phaseUntil: 0, side: this.retries % 2 ? 1 : -1, impact: 0 };
     return { command: { kind: 'stop' }, status: 'running' };
   }
@@ -112,7 +125,7 @@ export class ReturnHome implements Behavior {
     // The unplanned final approach must stay in the docking area.
     if (d >= DOCK_ZONE_M) return { command: { kind: 'stop' }, status: 'failed' };
     const touching = ctx.collision && !ctx.duringAnimation;
-    if (d < DOCK_ARRIVAL_M) {
+    if (d < this.arrivalRadiusM) {
       return touching || ctx.measuredSpeedMps < DOCK_STOP_SPEED_MPS
         ? this.arrive(ctx.nowMs)
         : { command: { kind: 'stop' }, status: 'running' };
@@ -126,7 +139,10 @@ export class ReturnHome implements Behavior {
         this.probeHeading = impact + (Math.sin(towardHome - impact) >= 0 ? Math.PI / 2 : -Math.PI / 2);
       } else {
         const separation = Math.abs(wrapRad(impact - this.firstImpact));
-        if (separation >= Math.PI / 4 && separation <= 3 * Math.PI / 4) return this.arrive(ctx.nowMs);
+        if (separation >= Math.PI / 4 && separation <= 3 * Math.PI / 4) {
+          this.dockedByWallsFlag = true;
+          return this.arrive(ctx.nowMs);
+        }
       }
     }
     return {

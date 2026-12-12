@@ -93,6 +93,7 @@ export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
       <PredictedWallsRow />
       <AssistedDrivingRow />
       <BetterLocalizationRow />
+      <Phase10AutonomyRow />
 
       <View style={styles.rail}><Rail /></View>
 
@@ -171,6 +172,32 @@ function BetterLocalizationRow() {
         <View style={styles.toggleText}>
           <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Better localization & return home</Text>
           <Body>Straightens the map from wall bumps and keeps trying to get home. Starts the next time BB-8 is at home.</Body>
+        </View>
+        <View style={[styles.pill, on && styles.pillOn]}>
+          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+/** Doc 23: experimental Phase 10 autonomy (off by default, classic Explore fallback). */
+function Phase10AutonomyRow() {
+  const runtime = useRuntime();
+  const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  return (
+    <View style={styles.lights}>
+      <Pressable
+        accessibilityRole="switch"
+        accessibilityLabel="Phase 10 autonomy experimental"
+        accessibilityHint="Perimeter-first exploration with session memory, active localization and budgeted return home"
+        accessibilityState={{ checked: on }}
+        onPress={() => runtime.setPhase10Autonomy(!on)}
+        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
+      >
+        <View style={styles.toggleText}>
+          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Phase 10 autonomy (Exp)</Text>
+          <Body>Perimeter-first sawtooth trace, zone tracking, active localization, and conservative return home. Off uses classic Explore.</Body>
         </View>
         <View style={[styles.pill, on && styles.pillOn]}>
           <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>

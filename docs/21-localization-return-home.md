@@ -69,6 +69,10 @@ out. The app's `LiveMap` and the simulator env (`tools/ml/rl/env.ts`, `localizat
 so the gate measures the code the phone runs. With the SLAM mapper the corrector is not used (ADR-021 keeps the
 baseline mapper as default; the particle filter has its own odometry model).
 
+`CorrectedOdometry.shift(dx, dy)` updates the same offset used by wall touches and returns the pose for the
+mapper's `setPose`. Only the Phase 11D loop closure uses it, in its offline `boundedCorrection` mode (≤ 0.15 m per
+closure, never heading; ADR-037, doc 23 §10.4); a home re-anchor clears it. Wall fits see the shifted position on the next touch.
+
 **Impact direction.** `relativeImpactRad(ax, ay) = atan2(ax, −ay)` is the simulator's convention (+X to BB-8's
 right, +Y forward, the packet reports the outward normal). It is **UNVERIFIED** on the real BB-8 (doc 03 lists the
 collision axes as unmeasured; Runtime still uses the odometry direction for behaviors). If it is wrong, the inlier

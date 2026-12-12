@@ -38,6 +38,8 @@ const SCHEDULE_STREAM = 3;
 
 export type SampleMeta = {
   layoutSeed: number; category: RoomCategory; episodeSeed: number; tMs: number;
+  /** Row-major crop indices for simulator doorways, including explicit empty negatives. */
+  passageCells?: number[];
   scored: number; scoredSolid: number; alignment: number;
 };
 export type Sample = SampleMeta & {
@@ -69,8 +71,8 @@ export function episodePlans(layoutSeed: number): EpisodePlan[] {
 
 /** Runs every episode of a layout and calls onSample for each kept snapshot, in deterministic order. */
 export function layoutSamples(layoutSeed: number, onSample: (sample: Sample) => void,
-  minAlignment: number = SAMPLER.minAlignment): LayoutStats {
-  const room = generateRoom(layoutSeed);
+  minAlignment: number = SAMPLER.minAlignment, room = generateRoom(layoutSeed),
+  passages?: readonly { x: number; y: number; gap: number }[]): LayoutStats {
   const inputs = new Float32Array(INPUT_FLOATS);
   const targets = new Uint8Array(CELLS);
   const mask = new Uint8Array(CELLS);
@@ -98,7 +100,19 @@ export function layoutSamples(layoutSeed: number, onSample: (sample: Sample) => 
         return;
       }
       stats.kept++;
-      onSample({ layoutSeed, category: room.category, episodeSeed, tMs, scored, scoredSolid, alignment, inputs, targets, mask });
+      const passageCells = passages?.flatMap(({ x, y, gap }) => {
+        const cells: number[] = [];
+        // Wall slab spans [x, x + 0.1]. Include one cell of approach on either side.
+        for (let r = 0; r < CROP; r++) {
+          if (Math.abs((j0 + r + .5) * res - y) > gap / 2) continue;
+          for (let c = 0; c < CROP; c++) {
+            const k = r * CROP + c;
+            if (!targets[k] && Math.abs((i0 + c + .5) * res - x - .05) <= .05 + res) cells.push(k);
+          }
+        }
+        return cells;
+      });
+      onSample({ ...(passageCells && { passageCells }), layoutSeed, category: room.category, episodeSeed, tMs, scored, scoredSolid, alignment, inputs, targets, mask });
     }, intervalMs, SAMPLER.firstSnapshotMs);
     stats.episodes++;
     stats.simMs += endMs;

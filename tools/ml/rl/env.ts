@@ -93,7 +93,17 @@ export type DecisionInfo = {
 };
 export type EpisodeDecider = (observation: Float32Array, info: DecisionInfo) => number;
 
+export type EpisodeView = {
+  simulator: Simulator; mapper: BaselineMapper; coverage: CoverageCounter; truth: TruthGrid;
+  batteryRuntimeMs: number; exploreContacts: number; knownContacts: number; softContacts: number;
+  returning: boolean;
+};
+
 export type EpisodeOptions = {
+  room?: ReturnType<typeof generateRoom>;
+  faults?: { blackoutMs: number; missingEvery: number; changeAtMs: number };
+  onTick?: (view: EpisodeView) => void;
+  start?: (controller: AutonomyController, view: () => EpisodeView) => void;
   layoutSeed: number;
   episodeSeed: number;
   reward: RewardConfig;
@@ -103,6 +113,8 @@ export type EpisodeOptions = {
   /** Use the completer even if its manifest says untrained (timing runs only). */
   allowUntrainedCompleter?: boolean;
   maxDurationMs?: number;
+  /** Optional fixed virtual battery life for controlled robustness runs. */
+  batteryRuntimeMs?: number;
   /** "Better localization & return home" (doc 21): WallLineCorrector odometry and persistent ReturnHome. */
   localization?: boolean;
   /** Overrides on the episode's randomized noise (robustness runs, e.g. impactDirectionNoiseDeg). */
@@ -178,17 +190,17 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const started = performance.now();
   const { layoutSeed, episodeSeed, reward, decide, completer } = options;
   const maxDurationMs = options.maxDurationMs ?? reward.timeCapMs;
-  const room = generateRoom(layoutSeed);
+  const room = options.room ?? generateRoom(layoutSeed);
   const noise = { ...randomNoise(episodeSeed), ...options.noise };
   const simulator = new Simulator(room, episodeSeed, noise, options.dynamics);
   const batteryRng = createRng(mixSeed(episodeSeed, BATTERY_STREAM));
-  const batteryRuntimeMs = Math.round(BATTERY_MODEL.minRuntimeMs +
+  const batteryRuntimeMs = options.batteryRuntimeMs ?? Math.round(BATTERY_MODEL.minRuntimeMs +
     (BATTERY_MODEL.maxRuntimeMs - BATTERY_MODEL.minRuntimeMs) * batteryRng());
   const mapper = new BaselineMapper();
   const controller = new AutonomyController();
   const costMap = new CostMap();
-  const truth = simulator.truth().grid;
-  const coverage = new CoverageCounter(truth, mapper);
+  let truth = simulator.truth().grid;
+  let coverage = new CoverageCounter(truth, mapper);
   const predicted = completer && (!completer.untrained || options.allowUntrainedCompleter)
     ? new LazyPrediction(completer, mapper) : undefined;
   const corrected = options.localization ? new CorrectedOdometry() : undefined;
@@ -214,10 +226,13 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     rewards.push(0);
     return action;
   });
-  controller.startExplore(decider ? { decide: decider } : undefined);
+  if (options.start) options.start(controller, view);
+  else controller.startExplore(decider ? { decide: decider } : undefined);
 
   // SimAutonomy-equivalent sensor bookkeeping (tools/sim/autonomy.ts).
   let lastSample: SensorSample | undefined;
+  let lastSampleAtMs = 0;
+  let poseCorrectionAck: number | undefined;
   let lastOdometry: { x: number; y: number; theta: number } | undefined;
   let initialYaw: number | undefined;
   let impactDirRad: number | undefined;
@@ -238,9 +253,23 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const window: { t: number; x: number; y: number }[] = [];
   let terminalReward = 0;
 
+  function view(): EpisodeView {
+    return { simulator, mapper, coverage, truth, batteryRuntimeMs, exploreContacts, knownContacts, softContacts,
+      returning: returnStartMs !== undefined };
+  }
+
+  let changed = false;
+  let collisionIndex = 0;
+  const { faults } = options;
   observe({ t: 0, kind: 'sample', sample: simulator.sample() });
   for (; ;) {
     t = simulator.nowMs;
+    if (faults && !changed && t >= faults.changeAtMs && simulator.placeCircle(0, 0.65, 0.14)) {
+      changed = true;
+      truth = simulator.truth().grid;
+      coverage = new CoverageCounter(truth, mapper);
+    }
+    options.onTick?.(view());
     if (t >= maxDurationMs) break;
     const fraction = Math.max(0, 1 - t / batteryRuntimeMs);
     const batteryState = fraction <= BATTERY_MODEL.criticalFraction ? BATTERY_CRITICAL
@@ -255,18 +284,26 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     contactThisTick = impactDirRad !== undefined;
     const fromWallFollow = controller.wallFollowSide !== undefined;
     const result = controller.step({
-      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap,
+      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap, poseCorrectionAck, telemetryAgeMs: t - lastSampleAtMs,
       confidence: 1, lost: false, collision: impactDirRad !== undefined,
       impactDirRad: impactDirRad ?? mapper.pose.theta,
       measuredSpeedMps: Math.hypot(vx ?? 0, vy ?? 0) / 1000, commandedSpeedMps,
       // The simulator streams no accelerometer, as in session.ts.
       batteryState, maxSpeed: MAX_SPEED, newObstacle,
       ...(predicted && { predicted }),
-      ...(corrected && { persistentReturnHome: true }),
+      ...(corrected && { persistentReturnHome: true, ...(options.start && { localization: corrected.corrector.state }) }),
     });
-    if (returnStartMs === undefined && controller.mode === 'returnHome') returnStartMs = t;
+    if (returnStartMs === undefined && (controller.mode === 'returnHome' || controller.phase10Status?.stage === 'return')) returnStartMs = t;
     impactDirRad = undefined;
     newObstacle = false;
+    poseCorrectionAck = undefined;
+    for (const event of result.events ?? []) {
+      // Bounded loop-closure translation (ADR-037), applied as the runtime does: corrector, then mapper.
+      if (event.kind === 'PoseCorrection' && corrected) {
+        mapper.setPose(corrected.shift(event.dx, event.dy), t);
+        poseCorrectionAck = event.t;
+      }
+    }
     if (result.events?.some(event => event.kind === 'SoftCollision')) {
       softContacts++;
       mapContact(t, fromWallFollow);
@@ -299,6 +336,8 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
         if (mode === 'returnHome') dockingContacts++;
         else exploreContacts++;
       }
+      if (faults && ((event.kind === 'collision' && ++collisionIndex % faults.missingEvery === 0) ||
+          (event.t >= faults.blackoutMs && event.t < faults.blackoutMs + 800))) continue;
       observe(event);
     }
 
@@ -369,6 +408,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
 
   function observe(event: SimEvent): void {
     if (event.kind === 'sample') {
+      lastSampleAtMs = event.t;
       const { locatorX, locatorY, yaw } = lastSample = event.sample;
       if (locatorX == null || locatorY == null) return;
       if (yaw != null) initialYaw ??= yaw;

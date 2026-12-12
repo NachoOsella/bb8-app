@@ -1,5 +1,7 @@
 # 09 — UI and live map
 
+> The [experimental autonomy HUD](23-autonomy.md) reports the current intent, target, pending zones and confidence. An estimated arrival does not confirm charging.
+
 The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`.
 
 ## Screens
@@ -100,17 +102,18 @@ This makes cost proportional to what changes, not map size.
 1. Background grid (every 50 cm) and scale.
 2. Confirmed occupancy map.
 3. Predicted walls (Phase 9, ADR-028): cells the map completer predicts at or above its threshold, as a faint fill with diagonal hatching in the wall color, never solid like confirmed walls. Drawn only while Setup → **Predicted walls** is on; a new prediction arrives about every 2 s. Display only: the cells never block a route, and add no route cost while the model's real-room gate is pending.
-4. Frontiers (accent-colored points), toggleable.
-5. Traversed trajectory (polyline with decreasing opacity).
-6. Planned route (dotted line).
-7. Collisions: points; coral = new obstacle, cream = known obstacle.
-8. Particle cloud, toggleable and useful for understanding confidence.
-9. Robot: true-size circle + heading arrow; halo grows with `spread`.
-10. *Home* marker.
+4. Structure hypotheses (Phase 13B, Phase 10 autonomy only): the walls, doorways and wall gaps Phase 10 *guesses*, in lavender (`colors.guess`, used for nothing else), always at low opacity and never solid like a confirmed wall. Inferred walls are long dashes; a candidate doorway or wall gap is a faint dotted line across the passage; a doorway BB-8 has been through is a thin solid lavender link. Toggled with the **Guesses** chip, shown only while a Phase 10 status exists. Display only: hypotheses never change occupancy or block A* (doc 23). Paths rebuild only when the brain's hypotheses `revision` moves.
+5. Frontiers (accent-colored points), toggleable.
+6. Traversed trajectory (polyline with decreasing opacity).
+7. Planned route (dotted line).
+8. Collisions: points; coral = new obstacle, cream = known obstacle.
+9. Particle cloud, toggleable and useful for understanding confidence.
+10. Robot: true-size circle + heading arrow; halo grows with `spread`.
+11. *Home* marker.
 
 ### Interaction
 
-In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point via the inverse camera transform; free cells start `goTo` immediately, occupied/unknown cells show an in-place **Go anyway** / **Cancel** row over the upper keys without resizing the map or covering STOP); **long-press** inspects a cell's `L` and probability; **Explore**, **Return home**, and **Cancel go-to** keys (latched when active); **I'm at home** (highlighted when lifted); **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, Frontiers, and (when SLAM particles are present) **Cloud** switches; **Rooms**, which opens the Rooms sheet (Phase 7, ADR-026); and **Clear**, confirmed in place. The header shows X and Y in meters and heading, prefixed with confidence or red **Lost** when SLAM is active, and a cream badge over the map names the active autonomous mode. `MapNotice` prioritizes lifted alerts (`BB-8 lifted — place at home`), re-anchor, autonomy failures, localization events, jumps over 10 cm, and tap/long-press replies. `AppShell` keeps the screen awake in every autonomous mode and while recording. Phase 9 adds the Classic / RL switch next to **Explore**:
+In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point via the inverse camera transform; free cells start `goTo` immediately, occupied/unknown cells show an in-place **Go anyway** / **Cancel** row over the upper keys without resizing the map or covering STOP); **long-press** inspects a cell's `L` and probability; **Explore**, **Return home**, and **Cancel go-to** keys (latched when active); **I'm at home** (highlighted when lifted); **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, Frontiers, and (when SLAM particles are present) **Cloud** switches, and **Guesses** (Phase 10 structure hypotheses, 13B); **Rooms**, which opens the Rooms sheet (Phase 7, ADR-026); and **Clear**, confirmed in place. The header shows X and Y in meters and heading, prefixed with confidence or red **Lost** when SLAM is active, and a cream badge over the map names the active autonomous mode. `MapNotice` prioritizes lifted alerts (`BB-8 lifted — place at home`), re-anchor, autonomy failures, localization events, jumps over 10 cm, and tap/long-press replies. `AppShell` keeps the screen awake in every autonomous mode and while recording. Phase 9 adds the Classic / RL switch next to **Explore**:
 
 - Pinch to zoom, drag to pan (with `react-native-gesture-handler` + Reanimated).
 - "Follow robot" button (center camera on pose).
@@ -118,6 +121,15 @@ In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point 
 - Long-press a cell: show its `L` and probability (diagnostic mode).
 - **"I'm at home"** button: user confirms they placed the robot at home and SLAM re-anchors (doc 07 §5.5).
 - **Classic / RL switch (Phase 9, `PolicySwitch`, ADR-028):** a two-option key next to **Explore**, RL marked **Exp**. Classic is selected by default and the choice is not persisted. About 500 ms after the Map sheet opens, the runtime validates both bundled models once; the switch appears only when both load (trained, matching hash, shapes and versions) and the policy's manifest records `gates.sim: "passed"`, so untrained placeholders and a policy that did not beat classic Explore in the simulator keep it hidden. RL stays an opt-in experiment until the real-session gate. Switching during an Explore restarts it the new way; a return home in progress finishes. The policy only picks high-level actions; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or a decision or prediction fails, exploration falls back to Classic at once and the reason shows in Setup and Diagnostics.
+
+### Phase 13B: the intent line, cues and decision diagnostics
+
+The user should understand why BB-8 stops, where it is going and whether it is sure it arrived (guide §14). Everything below is read from `RuntimeSnapshot.phase10` (`Phase10Status`) and `RuntimeSnapshot.autonomyCue`; the UI computes nothing.
+
+- **Intent line.** The Phase 10 HUD strip on the Map sheet leads with `phase10.intentSummary`, a short line the brain builds from its own state (`formatIntentSummary` in `brain/autonomy/Phase10Explore.ts`): *Exploring zone B*, *Tracing the walls of zone A*, *Crossing doorway*, *Investigating a possible doorway*, *Probing an unknown object*, *Looking for a reference* (low confidence or `RecoverLocalization`), *Returning home — ETA 24 s (saving time to return)*. Zones are lettered from home (A). The ETA is the last decision's conservative upper bound counted down, rounded to whole seconds: it never promises more precision than the planner has. A running recovery adds *· recovering (L2)*. After an arrival, with the wheel back in the user's hands, the line reads *Stopped* next to the arrival support; otherwise the strip leaves the map in manual mode.
+- **Cue line.** Under it, for 4 s, the last cue BB-8 actually reacted to (`autonomyCue.text`, from the 13B gate in doc 10): *Entered another zone*, *Recognized a known place*, *I think I'm home*, *Arrived home*. A cue the gate kept quiet shows nothing.
+- **Diagnostics → Phase 10 autonomy** adds the intent line, the recovery-ladder level, the **Return plan** (route mode, raw and upper ETA, time left and reserve, return reason) and **Last decision**: the top three kept candidates with score and components — info gain, travel cost (s), home cost (s), return margin (`remainingS − travel − home`, s) and risk (candidate uncertainty) — plus the first dropped candidate and why. Copied once per decision; no per-frame allocation.
+- **PC viewer.** `bun tools/ml/phase10/traces.ts --stage 1 --seed 1200 --out decisions.ndjson` writes a simulated mission's `DecisionTrace` lines; opened in `tools/viewer/index.html` (alone or with a recording) they appear as diamonds on the timeline, with **◀ Decision / Decision ▶** (keys `[` `]`), a panel of the chosen action, return reason, ETA, reserve and the scored candidates, and a **Decisions** map layer. The viewer only shows what was recorded. Recorded `phase10-cue` diag lines appear in its event log, marked when the gate kept them quiet.
 
 ### Map jumps
 
@@ -160,7 +172,7 @@ Everything that moves is a Reanimated shared value; driving renders no React.
 
 The app is a cockpit console out of Star Wars: thin lines pinned by small white squares, hexagons, and bright readouts on near-black. The user chose it on 2026-12-10, from a reference image, over the earlier light Ceramic look (ADR-022). Apply it to every new screen. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
 
-- **Color does a job.** Cream (`#FCDFBD`) is anything measured, and whatever is switched on. Cyan (`#A9E6E6`) is a good link: status, Scan, the lit part of a line, map walls. Coral (`#F2485B`) is live signal: the speed trace, the push on the dial, bumps. Solid red (`#E8202F`) is **STOP** and the recording dot only. Blue (`#4DA3FF`) is BB-8's back light and nothing else. Slate (`#46525F`) is structure.
+- **Color does a job.** Lavender (`#B8A4F0`, `colors.guess`) is a guess: Phase 10 structure hypotheses on the map, always dashed or dotted, never solid. Cream (`#FCDFBD`) is anything measured, and whatever is switched on. Cyan (`#A9E6E6`) is a good link: status, Scan, the lit part of a line, map walls. Coral (`#F2485B`) is live signal: the speed trace, the push on the dial, bumps. Solid red (`#E8202F`) is **STOP** and the recording dot only. Blue (`#4DA3FF`) is BB-8's back light and nothing else. Slate (`#46525F`) is structure.
 - **Shapes.** Lines pinned at their ends (`Rail`), square-cornered keys with two pins (`Key`), hexagons standing on a corner (`Hex`, plain Views). No cards, no rounded corners, no drop shadows. Only lights glow.
 - **One place per control.** Every screen uses `Faceplate`: a header, a flexible middle, and two controls that never move. Connect becomes the dial; Scan becomes STOP. Errors, large text, and short phones take space from the middle; below 760 dp Drive drops the trace.
 - **Readouts mean something.** The scope on Connect puts each robot at its signal strength, closer when stronger (the angle only keeps them apart). The trace on Drive is the last 15 s of speed (bright) and shaking (dark), with a pin at each bump. Do not add dials, meters, or codes that show no data, however good they would look.

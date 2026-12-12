@@ -50,6 +50,18 @@ export class CorrectedOdometry {
     };
   }
 
+  /**
+   * Applies a bounded loop-closure translation (Phase 11D, ADR-037) and returns the corrected pose for
+   * the mapper's setPose. Later samples continue from it, so no free space is painted across the jump.
+   * Heading is left to the corrector.
+   */
+  shift(dx: number, dy: number): Readonly<Pose> {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return this.lastPose;
+    this.corrector.shift(dx, dy);
+    this.lastPose = { ...this.lastPose, x: this.lastPose.x + dx, y: this.lastPose.y + dy };
+    return this.lastPose;
+  }
+
   /** The mapper re-anchored at home: the corrector starts over; odometry continues from the last sample. */
   reanchor(): void {
     this.corrector.reset();

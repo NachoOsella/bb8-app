@@ -19,6 +19,7 @@ export class SimAutonomy {
   private readonly controller = new AutonomyController();
   private readonly costMap = new CostMap();
   private lastSample?: SensorSample;
+  private lastSampleAtMs = 0;
   private lastOdometry?: { x: number; y: number; theta: number };
   private initialYaw?: number;
   private impactDirRad?: number;
@@ -40,6 +41,7 @@ export class SimAutonomy {
 
   observe(event: SimEvent): void {
     if (event.kind === 'sample') {
+      this.lastSampleAtMs = event.t;
       const { locatorX, locatorY, yaw } = this.lastSample = event.sample;
       if (locatorX == null || locatorY == null) return;
       if (yaw != null) this.initialYaw ??= yaw;
@@ -68,7 +70,7 @@ export class SimAutonomy {
     const { vx, vy, ax, ay, az } = this.lastSample ?? {};
     const fromWallFollow = this.controller.wallFollowSide !== undefined;
     const result = this.controller.step({
-      nowMs: t, pose: this.mapper.pose, grid: this.mapper.grid, costMap: this.costMap,
+      nowMs: t, pose: this.mapper.pose, grid: this.mapper.grid, costMap: this.costMap, telemetryAgeMs: t - this.lastSampleAtMs,
       confidence: 1, lost: false, collision: this.impactDirRad !== undefined,
       impactDirRad: this.impactDirRad ?? this.mapper.pose.theta,
       measuredSpeedMps: Math.hypot(vx ?? 0, vy ?? 0) / 1000, commandedSpeedMps: this.commandedSpeedMps,

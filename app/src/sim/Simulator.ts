@@ -33,7 +33,7 @@ export type SimEvent = { t: number; rx?: Uint8Array } & (
 
 export class Simulator {
   private readonly room: Room;
-  private readonly geometry: RoomGeometry;
+  private geometry: RoomGeometry;
   private readonly rng: Rng;
   private readonly noise: Readonly<SimNoiseParams>;
   private readonly trajectory: (SimPose & { t: number })[] = [{ ...HOME, t: 0 }];
@@ -80,6 +80,15 @@ export class Simulator {
     this.noise = { ...DEFAULT_SIM_NOISE, ...noise };
     if (dynamics) this.dynamics = { ...dynamics };
     this.configureStreaming();
+  }
+
+  /** Scenario change in map coordinates. Reject placements touching the robot. */
+  placeCircle(x: number, y: number, r: number): boolean {
+    if (![x, y, r].every(Number.isFinite) || r <= 0 || Math.hypot(this.x - x, this.y - y) <= r + RADIUS_M) return false;
+    this.room.obstacles = [...this.room.obstacles, { type: 'circle', x, y, r }];
+    this.geometry = new RoomGeometry(this.room);
+    this.truthGrid = undefined;
+    return true;
   }
 
   get nowMs(): number {

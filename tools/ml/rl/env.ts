@@ -289,7 +289,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
       ...(predicted && { predicted }),
       ...(corrected && { persistentReturnHome: true, ...(options.start && { localization: corrected.corrector.state }) }),
     });
-    if (returnStartMs === undefined && controller.mode === 'returnHome') returnStartMs = t;
+    if (returnStartMs === undefined && (controller.mode === 'returnHome' || controller.phase10Status?.stage === 'return')) returnStartMs = t;
     impactDirRad = undefined;
     newObstacle = false;
     if (result.events?.some(event => event.kind === 'SoftCollision')) {

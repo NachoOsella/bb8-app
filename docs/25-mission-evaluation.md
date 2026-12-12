@@ -16,8 +16,9 @@ bun run ml:phase10-eval --episodes 12 --v1 --out /tmp/validation.json
 The first command exercises a long-lived simulator through two identical JSONL episodes and checks
 legal teacher choices, finite values, terminal transitions and repeatability. No Python or learning is
 involved. The second is a time-limited smoke run. A truncated mission is not a return-home measurement.
-The third compares classic, the deterministic Phase 10 ranker and the shipped 9B policy with the trained
-9A predictor. All modes use the same layout, battery, noise seed, corrected odometry and persistent return.
+The third compares raw Classic, Classic with improved localization, the deterministic Phase 10
+ranker, and the shipped 9B policy with the trained 9A predictor. Only raw Classic disables corrected
+odometry and persistent return. All variants share layout, battery and noise seed.
 Actions change subsequent physics and therefore may change which random draws are consumed.
 
 After training, add `--policy PATH` for the exported GRU directory and, if used, `--map PATH` for its
@@ -29,6 +30,11 @@ together. Run the nominal and stress cases separately. Example for a policy trai
 bun run ml:phase10-eval --test --episodes 120 --policy "$POLICY" --noise 0 --out /tmp/nominal.json
 bun run ml:phase10-eval --test --episodes 120 --policy "$POLICY" --noise 15 --out /tmp/noisy.json
 ```
+
+Use `--variants classic-raw,classic,heuristic,v1,gru` to select available variants (the learned
+variants require their corresponding flags), and `--seed-start INDEX` to split large runs without
+repeating seeds. Per-mission wall coverage is sampled at 30, 60, 90, 120 and 180 s; a finished
+mission carries its final coverage forward, without counting additional progress.
 
 These reports never write a gate. Review paired episode differences by stage and worst seeds before
 drawing conclusions. Do not replace the Phase 9 and doc 21 gates with a short curriculum run. A result

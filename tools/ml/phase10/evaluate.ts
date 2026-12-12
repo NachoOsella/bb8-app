@@ -12,13 +12,15 @@ const { values } = parseArgs({ options: {
   noise: { type: 'string' }, out: { type: 'string' }, test: { type: 'boolean' },
   policy: { type: 'string' }, map: { type: 'string' },
   seconds: { type: 'string' }, v1: { type: 'boolean' },
+  variants: { type: 'string' }, 'seed-start': { type: 'string', default: '0' },
 } });
 const episodes = Number(values.episodes);
+const seedStart = Number(values['seed-start']);
 const stages = values.stages!.split(',').map(Number);
 const split = values.test ? 'test' : 'val';
 const impactNoiseDeg = values.noise === undefined ? undefined : Number(values.noise);
 const maxDurationMs = values.seconds === undefined ? undefined : 1000 * Number(values.seconds);
-if (!Number.isInteger(episodes) || episodes < 1 || episodes > 166666 ||
+if (!Number.isInteger(episodes) || episodes < 1 || !Number.isInteger(seedStart) || seedStart < 0 || seedStart + episodes > 166666 ||
     stages.some(s => !Number.isInteger(s) || s < 1 || s > 10) ||
     (impactNoiseDeg !== undefined && !(impactNoiseDeg >= 0 && impactNoiseDeg <= 360)) ||
     (maxDurationMs !== undefined && !(maxDurationMs > 0 && maxDurationMs <= 960000))) throw new Error('Invalid evaluation options');
@@ -26,6 +28,7 @@ if (!Number.isInteger(episodes) || episodes < 1 || episodes > 166666 ||
 type Row = { stage: number; seed: number; variant: string; success: boolean; metrics: Record<string, number> };
 const rows: Row[] = [];
 const variants: Record<string, () => MissionOptions> = {
+  'classic-raw': () => ({ classic: true, localization: false }),
   classic: () => ({ classic: true }), heuristic: () => ({}),
 };
 const map = values.map ? offlineMap(values.map) : undefined;
@@ -50,10 +53,16 @@ if (values.v1) {
     return argmax(logits);
   } } });
 }
+const chosen = values.variants?.split(',') ?? Object.keys(variants);
+if (!chosen.length || new Set(chosen).size !== chosen.length || chosen.some(k => !Object.hasOwn(variants, k))) {
+  throw new Error('Invalid --variants; available: ' + Object.keys(variants).join(','));
+}
 for (const stage of stages) {
-  for (let seed = 0; seed < episodes; seed++) {
-    for (const [variant, start] of Object.entries(variants)) {
-      const { metrics, success } = mission({ stage, seed, split }, { ...start(), impactNoiseDeg, maxDurationMs });
+  for (let seed = seedStart; seed < seedStart + episodes; seed++) {
+    for (const variant of chosen) {
+      const { metrics, success } = mission({ stage, seed, split }, {
+        ...variants[variant]!(), impactNoiseDeg, maxDurationMs, coverageSnapshots: true,
+      });
       if (variant === 'heuristic' && !metrics.decisions) throw new Error('Phase 10 planner never reached a decision');
       rows.push({ stage, seed, variant, metrics, success });
     }
@@ -61,19 +70,21 @@ for (const stage of stages) {
 }
 const summaries = [];
 for (const stage of stages) {
-  for (const variant of Object.keys(variants)) {
+  for (const variant of chosen) {
     const part = rows.filter(r => r.stage === stage && r.variant === variant);
     const mean = (key: string) => part.reduce((sum, r) => sum + r.metrics[key]!, 0) / part.length;
     const worst = part.reduce((a, b) => a.metrics.score! < b.metrics.score! ? a : b);
+    const median = (sorted: number[]) => sorted.length ?
+      (sorted[Math.floor((sorted.length - 1) / 2)]! + sorted[Math.floor(sorted.length / 2)]!) / 2 : null;
     const times = part.map(r => r.metrics.first80!).filter(t => t >= 0).sort((a, b) => a - b);
     const distances = part.map(r => r.metrics.home!).sort((a, b) => a - b);
     summaries.push({ stage, variant, episodes, success: part.filter(r => r.success).length / episodes,
       coverage: mean('coverage'), precision: mean('precision'), contacts: mean('contacts'), turnsRad: mean('turns'),
       wallCellsPerContact: mean('wallCellsPerContact'), coveragePerMinute: mean('coveragePerMinute'),
       ate: mean('ate'), declaredHome: mean('returned'), actualHome: mean('actualHome'),
-      homeP95M: distances[Math.ceil(episodes * .95) - 1], allZones: part.filter(r => r.metrics.zoneFraction === 1).length / episodes,
-      reached80: times.length / episodes, medianTime80Sec: times[Math.floor(episodes / 2)] ?? null, worstSeed: worst.seed });
+      homeMedianM: median(distances), homeP95M: distances[Math.ceil(episodes * .95) - 1], allZones: part.filter(r => r.metrics.zoneFraction === 1).length / episodes,
+      reached80: times.length / episodes, medianTime80Sec: median(times), worstSeed: worst.seed });
   }
 }
-if (values.out) writeFileSync(values.out, JSON.stringify({ split, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, summaries, rows }, null, 2));
+if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, summaries, rows }, null, 2));
 console.table(summaries);

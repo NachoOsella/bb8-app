@@ -85,7 +85,9 @@ function teacher(view: EpisodeView, features: Float32Array, mask: Uint8Array, co
 export type MissionOptions = {
   map?: Phase10MapCompleterModel;
   classic?: boolean; baseline?: Pick<EpisodeOptions, 'decide' | 'completer'>; choose?: (frame: Frame) => number; lookahead?: boolean;
-  impactNoiseDeg?: number; maxDurationMs?: number;
+  impactNoiseDeg?: number; maxDurationMs?: number; localization?: boolean;
+  /** Measurement only. Not exposed to the policy or reward. */
+  coverageSnapshots?: boolean;
 };
 
 /** Progress is a potential difference. Repainting/revisiting the same wall cannot accumulate credit.
@@ -93,7 +95,7 @@ export type MissionOptions = {
 export function mission(spec: Scenario, options: MissionOptions = {}) {
   const world = scenario(spec);
   const hints = options.map && new GeometryHints(options.map);
-  const config: EpisodeOptions = { ...world, ...options.baseline, localization: true, reward, maxDurationMs: options.maxDurationMs };
+  const config: EpisodeOptions = { ...world, ...options.baseline, localization: options.localization ?? true, reward, maxDurationMs: options.maxDurationMs };
   if (options.impactNoiseDeg !== undefined) config.noise = { ...world.noise, impactDirectionNoiseDeg: options.impactNoiseDeg };
   let latest!: EpisodeView;
   let lastHeading = Math.PI / 2;
@@ -107,6 +109,8 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   let recoveries = 0;
   let stalls = 0;
   let first80 = -1;
+  const milestonesS = [30, 60, 90, 120, 180];
+  const coverageByTime: Record<string, number> = {};
   let entered = 1;
   let perimeterClosed = false;
   let departed = false;
@@ -129,6 +133,9 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     } else if (t - lastMoved >= 5000) {
       if (t - lastMoved === 5000) stalls++;
       stuck += .1;
+    }
+    if (options.coverageSnapshots && milestonesS.includes(t / 1000)) {
+      coverageByTime['coverage' + t / 1000] = mapQuality(view).coverage;
     }
     if (t % 1000 === 0 && first80 < 0) {
       const { covered, surface } = view.coverage.exactCount();
@@ -185,6 +192,14 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   };
   const { metrics } = runEpisode(config);
   const final = frame(latest, true, metrics.returnedHome);
+  if (options.coverageSnapshots) {
+    for (const seconds of milestonesS) {
+      // After termination, no new wall coverage can accumulate at later horizons.
+      final.metrics['coverage' + seconds] = coverageByTime['coverage' + seconds] ?? final.metrics.coverage!;
+    }
+    final.metrics.returnSeconds = metrics.returnStartMs === undefined
+      ? -1 : (metrics.durationMs - metrics.returnStartMs) / 1000;
+  }
   final.metrics.ate = metrics.ate;
   final.metrics.wallCellsPerContact = metrics.wallCovered / Math.max(1, metrics.exploreContacts);
   final.metrics.coveragePerMinute = metrics.wallCoveragePerMinute;

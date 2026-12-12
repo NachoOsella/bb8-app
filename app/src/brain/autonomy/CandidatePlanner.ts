@@ -13,12 +13,25 @@ import { direction, distance } from '../behaviors/motion';
 import { frontierOptions } from '../behaviors/RlExplore';
 import { chooseWallFollowSide } from '../behaviors/WallFollow';
 import type { WallFollowSide } from '../behaviors/types';
+import type { EvidencePointMeta } from './GeometryHints';
 import {
   buildHomeRoutePlan,
+  computePathGeometry,
   HOME_ROUTE_PARAMS,
   type HomePlan,
 } from './HomeRoutePlan';
-import type { SessionMemory } from './SessionMemory';
+import {
+  evaluateTwoStepLookahead,
+  projectSweptDiskInfoGain,
+  type LookaheadOptions,
+  type LookaheadResult,
+  type OpeningLookaheadInfo,
+} from './Lookahead';
+import {
+  scoreActiveLocalizationCandidate,
+  type ConfidenceCalibrationState,
+} from './LoopClosure';
+import type { ReliableReference, SessionMemory } from './SessionMemory';
 import type { StructureHypotheses } from './StructureHypotheses';
 import {
   clamp01,
@@ -35,9 +48,49 @@ import {
 } from './types';
 
 const HOME: Waypoint = { x: 0, y: 0 };
+const MAX_RAW_PROPOSALS = 32;
 const ACTION_INDEX: Readonly<Record<Phase10Action, number>> = Object.fromEntries(
   PHASE10_ACTIONS.map((name, idx) => [name, idx]),
 ) as Record<Phase10Action, number>;
+
+/** Versioned normalized scoring weights matching Section 4.4. */
+export type Phase11ScoringWeights = Readonly<{
+  version: number;
+  wInfo: number;
+  wNewZone: number;
+  wUncertaintyRed: number;
+  wContinuity: number;
+  wNovelty: number;
+  wTaskClosure: number;
+  wTime: number;
+  wContactRisk: number;
+  wRepetition: number;
+  wExtraHomeCost: number;
+  wTurns: number;
+  hysteresisBonus: number;
+}>;
+
+export const PHASE11_SCORING_WEIGHTS: Phase11ScoringWeights = {
+  version: 1,
+  wInfo: 0.30,
+  wNewZone: 0.22,
+  wUncertaintyRed: 0.16,
+  wContinuity: 0.12,
+  wNovelty: 0.10,
+  wTaskClosure: 0.10,
+  wTime: 0.19,
+  wContactRisk: 0.16,
+  wRepetition: 0.15,
+  wExtraHomeCost: 0.11,
+  wTurns: 0.09,
+  hysteresisBonus: 0.08,
+};
+
+export type ActiveTargetContext = Readonly<{
+  action: Phase10Action;
+  target: Waypoint;
+  makingProgress: boolean;
+}>;
 
 export type CandidatePlanInput = Readonly<{
   pose: Readonly<Pose>;
@@ -56,11 +109,24 @@ export type CandidatePlanInput = Readonly<{
   useUnifiedHomePlan?: boolean;
   frameEpoch?: number;
   nextPlanId?: () => number;
+  /** Enable bounded depth-2 lookahead over top 3-4 finalists (default true; disable for A/B ablations). */
+  useLookahead?: boolean;
+  lookaheadOptions?: LookaheadOptions;
+  /** Optional versioned scoring weight overrides for ablations. */
+  scoringWeights?: Partial<Phase11ScoringWeights>;
+  /** Optional currently executing target for task hysteresis (reduces A->B->A oscillation). */
+  activeTarget?: ActiveTargetContext;
+  /** Optional anisotropic uncertainty calibration state for active localization scoring. */
+  localizationCalibration?: ConfidenceCalibrationState;
+  /** Optional (targetKey, approachSide) cooldown checker from RecoveryLadder. */
+  isApproachOnCooldown?: (targetKey: string, approachSide: string) => boolean;
 }>;
 
 export type CandidatePlanOutput = Readonly<{
   stage: Phase10Stage;
   candidates: readonly Phase10Candidate[];
+  /** Per-slot geometric evidence points matching `candidates` 1:1 (`null` for ReturnHome). */
+  evidencePoints: readonly (EvidencePointMeta | null)[];
   frontiers: readonly Waypoint[];
   returnEtaS: number;
   remainingS: number;
@@ -74,6 +140,7 @@ export type CandidatePlanOutput = Readonly<{
   routeId: number | null;
   routeMode: string;
   candidateTraces: readonly CandidateTrace[];
+  lookahead?: LookaheadResult;
 }>;
 
 type HomeEvalResult = {
@@ -85,6 +152,39 @@ type HomeEvalResult = {
   homePlan?: HomePlan;
   routeId: number | null;
   routeMode: string;
+};
+
+type RawProposal = {
+  action: Phase10Action;
+  target: Waypoint;
+  evidencePoint: Waypoint | null;
+  approach?: Waypoint;
+  route?: PlanSuccess;
+  side?: WallFollowSide;
+  immediateContact?: boolean;
+  returnMode?: ReturnRouteMode;
+  zoneId?: number;
+  referenceId?: number;
+  hypothesisId?: number;
+  expectedAreaM2: number;
+  baseInfoGain: number;
+  newZoneValue: number;
+  uncertaintyReduction: number;
+  uncertainty: number;
+  taskClosure: number;
+  expectedContacts: number;
+  confidence: number;
+  stageBonus: number;
+  /** Optional explicit localization utility boost/gate from scoreActiveLocalizationCandidate. */
+  localizationUtility?: number;
+};
+
+type ScoredEntry = {
+  candidate: Phase10Candidate;
+  evidencePoint: Waypoint | null;
+  sweptCells: ReadonlySet<number>;
+  returnFromTargetUpperS: number | null;
+  preTruncRank: number;
 };
 
 function candidateTraceId(
@@ -102,6 +202,21 @@ function candidateTraceId(
   return `${action}:${ref}:${Math.round(target.x * 100)},${Math.round(target.y * 100)}`;
 }
 
+export function candidateApproachTargetKey(
+  action: Phase10Action,
+  target: Waypoint,
+  ids: { hypothesisId?: number; referenceId?: number; zoneId?: number } = {},
+): string {
+  const ref = ids.hypothesisId !== undefined
+    ? `h${ids.hypothesisId}`
+    : ids.referenceId !== undefined
+      ? `r${ids.referenceId}`
+      : ids.zoneId !== undefined
+        ? `z${ids.zoneId}`
+        : `${Math.round(target.x * 5)},${Math.round(target.y * 5)}`;
+  return `${action}:${ref}`;
+}
+
 function makeCandidateTrace(
   c: Phase10Candidate,
   preTruncRank: number | null,
@@ -116,7 +231,7 @@ function makeCandidateTrace(
     hypothesisId: c.hypothesisId ?? null,
     referenceId: c.referenceId ?? null,
     zoneId: c.zoneId ?? null,
-    reachable: true,
+    reachable: dropReason !== 'unreachable' && dropReason !== 'unsafe',
     distanceM: c.distanceM,
     travelTimeS: c.travelTimeS,
     homeCostS: c.homeCostS,
@@ -136,22 +251,25 @@ function makeRejectedTrace(
   pose: Readonly<Pose>,
   action: Phase10Action,
   target: Waypoint,
-  dropReason: 'cooldown' | 'unreachable',
+  dropReason: 'cooldown' | 'unreachable' | 'unsafe' | 'budget' | 'must-return' | 'duplicate',
   ids: { hypothesisId?: number; referenceId?: number; zoneId?: number } = {},
+  returnFromTargetUpperS: number | null = null,
 ): CandidateTrace {
-  const distM = distance(pose, target);
+  const distM = Number.isFinite(target.x) && Number.isFinite(target.y) ? distance(pose, target) : 0;
   return {
     id: candidateTraceId(action, target, ids),
     action,
-    target: [target.x, target.y],
+    target: [Number.isFinite(target.x) ? target.x : 0, Number.isFinite(target.y) ? target.y : 0],
     hypothesisId: ids.hypothesisId ?? null,
     referenceId: ids.referenceId ?? null,
     zoneId: ids.zoneId ?? null,
-    reachable: false,
+    reachable: dropReason === 'budget' || dropReason === 'must-return' || dropReason === 'duplicate',
     distanceM: distM,
     travelTimeS: distM / PHASE10_PARAMS.nominalMappingSpeedMps + 1.5,
-    homeCostS: distance(target, HOME) / PHASE10_PARAMS.returnConservativeSpeedMps,
-    returnFromTargetUpperS: null,
+    homeCostS: Number.isFinite(target.x) && Number.isFinite(target.y)
+      ? distance(target, HOME) / PHASE10_PARAMS.returnConservativeSpeedMps
+      : 0,
+    returnFromTargetUpperS,
     infoGain: 0,
     expectedAreaM2: 0,
     uncertainty: 0,
@@ -163,27 +281,97 @@ function makeRejectedTrace(
   };
 }
 
+function isSafeProposal(prop: RawProposal, costMap: CostMap): boolean {
+  if (!Number.isFinite(prop.target.x) || !Number.isFinite(prop.target.y)) return false;
+  if (prop.action === 'ReturnHome' || prop.immediateContact) return true;
+  const navPt = prop.action === 'InvestigateOpening' ? prop.target : (prop.approach ?? prop.target);
+  if (!Number.isFinite(navPt.x) || !Number.isFinite(navPt.y)) return false;
+  const [ni, nj] = costMap.worldToCell(navPt.x, navPt.y);
+  // Reject any navigation endpoint that lands inside an inflated/hard-blocked obstacle cell.
+  return Number.isFinite(costMap.traversalCost(ni, nj, false));
+}
+
+function compareCandidates(a: Phase10Candidate, b: Phase10Candidate): number {
+  return (
+    (b.heuristicScore - a.heuristicScore) ||
+    (a.actionIndex - b.actionIndex) ||
+    (a.target.x - b.target.x) ||
+    (a.target.y - b.target.y)
+  );
+}
+
 /**
- * Generates up to 12 concrete, valid, reachable Phase 10 candidates and ranks them deterministically
- * using information gain, uncertainty, travel time, expected new area, expected contacts, prior attempts,
- * visits, return-home detour cost, stage priority, and conservative remaining budget.
+ * Phase 11B candidate generation, safety/budget gating, swept-disk information gain,
+ * normalized reproducible scoring with task hysteresis, active localization utility,
+ * ZoneGraph integration, optional bounded depth-2 lookahead, and diversity-preserving
+ * 12-slot selection preserving the 10-action / 304-float feature contract.
  */
 export function planPhase10Candidates(
   input: CandidatePlanInput,
   params: Phase10Params = PHASE10_PARAMS,
 ): CandidatePlanOutput {
-  const { pose, grid, costMap, nowMs, budgetMs, batteryLow, atContact, impactDirRad, memory, hypotheses, tracker, blacklist } = input;
+  const {
+    pose,
+    grid,
+    costMap,
+    nowMs,
+    budgetMs,
+    batteryLow,
+    atContact,
+    impactDirRad,
+    memory,
+    hypotheses,
+    tracker,
+    blacklist,
+  } = input;
   const useUnifiedHomePlan = input.useUnifiedHomePlan !== false;
+  const useLookahead = input.useLookahead !== false;
   const manualReturn = Boolean(input.returnRequested);
+  const frameEpoch = input.frameEpoch ?? memory.frameEpoch;
+  const weights: Phase11ScoringWeights = input.scoringWeights
+    ? { ...PHASE11_SCORING_WEIGHTS, ...input.scoringWeights }
+    : PHASE11_SCORING_WEIGHTS;
+
   costMap.sync(grid);
   tracker.sync(grid);
 
   const { options } = frontierOptions(tracker.segments, grid, costMap, pose, blacklist, nowMs);
   const frontiers = options.map(o => o.target);
-  memory.updateZoneCompletion(frontiers);
+  const cooldownTargets = memory.failedAttempts
+    .filter(f => f.cooldownUntilMs > nowMs)
+    .map(f => ({ x: f.x, y: f.y }));
   hypotheses.sync(grid, memory, frontiers, nowMs);
 
-  // Conservative return-home ETA and remaining budget reserve
+  // Sync discovered untraversed openings into ZoneGraph's PassageTracker so geometric crossings
+  // can be detected independent of the active action name (Section 5.3).
+  const openingCenters: Waypoint[] = [];
+  const openingsById = new Map<number, OpeningLookaheadInfo>();
+  for (const opening of hypotheses.openingHypotheses) {
+    const depth = distance(opening, opening.throughPoint);
+    const nx = depth > 1e-4 ? (opening.throughPoint.x - opening.x) / depth : 1;
+    const ny = depth > 1e-4 ? (opening.throughPoint.y - opening.y) / depth : 0;
+    openingsById.set(opening.id, {
+      widthM: opening.widthM,
+      confidence: opening.confidence,
+      throughPoint: opening.throughPoint,
+      center: { x: opening.x, y: opening.y },
+    });
+    if (!opening.traversed) {
+      openingCenters.push({ x: opening.x, y: opening.y });
+      memory.zoneGraph.upsertPassage({
+        center: { x: opening.x, y: opening.y },
+        normal: { x: nx, y: ny },
+        spanM: opening.widthM,
+        zoneA: memory.activeZoneId,
+        nowMs,
+        epoch: frameEpoch,
+      });
+    }
+  }
+
+  memory.updateZoneCompletion(frontiers, costMap, nowMs, cooldownTargets, openingCenters);
+
+  // Conservative return-home ETA and remaining budget reserve (wired with ZoneGraph Route C)
   const homeEval = evaluateReturnHome(
     pose,
     grid,
@@ -192,7 +380,7 @@ export function planPhase10Candidates(
     nowMs,
     params,
     useUnifiedHomePlan,
-    input.frameEpoch ?? 0,
+    frameEpoch,
     input.nextPlanId,
   );
   const returnEtaS = homeEval.etaS;
@@ -218,178 +406,125 @@ export function planPhase10Candidates(
           ? 'revisit'
           : 'interior';
 
-  const raw: Phase10Candidate[] = [];
-  const droppedBeforeSort: CandidateTrace[] = [];
+  // --- Stage 1: Generate internal bounded raw proposal pool (~32 across families) ---
+  const rawProposals: RawProposal[] = [];
+  const droppedBeforeScoring: CandidateTrace[] = [];
   const usedTargets: { action: Phase10Action; target: Waypoint }[] = [];
 
-  const pushUnique = (candidate: Phase10Candidate | undefined): void => {
-    if (!candidate) return;
-    const duplicate = usedTargets.some(
-      u => u.action === candidate.action && distance(u.target, candidate.target) <= 0.25,
-    );
-    if (duplicate) {
-      droppedBeforeSort.push(makeCandidateTrace(candidate, null, null, 'duplicate'));
+  const isCoolingDown = (
+    action: Phase10Action,
+    target: Waypoint,
+    side?: WallFollowSide,
+    ids: { hypothesisId?: number; referenceId?: number; zoneId?: number } = {},
+  ): boolean => {
+    if (memory.isCoolingDown(target, action, nowMs)) return true;
+    if (input.isApproachOnCooldown) {
+      const key = candidateApproachTargetKey(action, target, ids);
+      if (input.isApproachOnCooldown(key, side ?? 'default')) return true;
+    }
+    return false;
+  };
+
+  const pushProposal = (proposal: RawProposal): void => {
+    if (proposal.action !== 'ReturnHome' && rawProposals.length >= MAX_RAW_PROPOSALS - 1) {
       return;
     }
-    usedTargets.push({ action: candidate.action, target: candidate.target });
-    raw.push(candidate);
-  };
-
-  const scoreAndBuild = (spec: {
-    action: Phase10Action;
-    target: Waypoint;
-    approach?: Waypoint;
-    route?: PlanSuccess;
-    side?: WallFollowSide;
-    immediateContact?: boolean;
-    returnMode?: ReturnRouteMode;
-    zoneId?: number;
-    referenceId?: number;
-    hypothesisId?: number;
-    expectedAreaM2: number;
-    infoGain: number;
-    uncertainty: number;
-    expectedContacts: number;
-    confidence: number;
-    stageBonus: number;
-  }): Phase10Candidate => {
-    const distanceM = spec.route ? spec.route.cost * costMap.res : distance(pose, spec.target);
-    const travelTimeS = spec.immediateContact
-      ? 4.0
-      : distanceM / params.nominalMappingSpeedMps + 1.5;
-    const targetHomeDistM = distance(spec.target, HOME);
-    const homeCostS = targetHomeDistM / params.returnConservativeSpeedMps;
-    const attempts = memory.failedAttemptCount(spec.target, spec.action);
-    const visits = memory.visitCountAt(spec.target);
-    const novelty = clamp01(1 / (1 + 0.65 * visits + 0.9 * attempts));
-
-    // Deterministic weighted utility combining all criteria, squashed into [0, 1]
-    const areaTerm = clamp01(spec.expectedAreaM2 / params.normExpectedAreaM2);
-    const timePenalty = clamp01(travelTimeS / params.normTravelTimeS);
-    const contactPenalty = clamp01(spec.expectedContacts / params.normExpectedContacts);
-    const homePenalty = clamp01(homeCostS / params.normHomeCostS) * (1 - 0.5 * reserveRatio);
-    const attemptPenalty = clamp01(attempts / params.normAttempts);
-    const visitPenalty = clamp01(visits / params.normVisits);
-
-    let utility =
-      0.34 * clamp01(spec.infoGain) +
-      0.16 * areaTerm +
-      0.12 * clamp01(spec.uncertainty) +
-      0.12 * novelty +
-      0.24 * spec.stageBonus -
-      0.18 * timePenalty -
-      0.10 * contactPenalty -
-      0.10 * homePenalty -
-      0.22 * attemptPenalty -
-      0.10 * visitPenalty;
-
-    if (spec.action === 'ReturnHome') {
-      if (mustReturnHome) utility = 1.6;
-      else if (memory.perimeterClosed && frontiers.length === 0 &&
-          hypotheses.counts.openings === 0 && memory.pendingZones.length === 0) {
-        utility = 1.35;
-      } else {
-        utility = 0.08 + 0.65 * Math.pow(1 - reserveRatio, 2);
-      }
-    } else if (mustReturnHome) {
-      utility -= 0.75;
+    const duplicate = usedTargets.some(
+      u => u.action === proposal.action && distance(u.target, proposal.target) <= 0.25,
+    );
+    if (duplicate) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, proposal.action, proposal.target, 'duplicate', proposal));
+      return;
     }
-
-    // Smooth monotonic mapping into (0, 1) with deterministic bounds
-    const heuristicScore = clamp01(1 / (1 + Math.exp(-3.2 * (utility - 0.28))));
-
-    return {
-      action: spec.action,
-      actionIndex: ACTION_INDEX[spec.action],
-      target: spec.target,
-      approach: spec.approach,
-      route: spec.route,
-      side: spec.side,
-      immediateContact: spec.immediateContact,
-      returnMode: spec.returnMode,
-      zoneId: spec.zoneId,
-      referenceId: spec.referenceId,
-      hypothesisId: spec.hypothesisId,
-      distanceM,
-      bearingRad: direction(pose, spec.target),
-      expectedAreaM2: spec.expectedAreaM2,
-      infoGain: clamp01(spec.infoGain),
-      uncertainty: clamp01(spec.uncertainty),
-      travelTimeS,
-      expectedContacts: spec.expectedContacts,
-      homeCostS,
-      attempts,
-      visits,
-      confidence: clamp01(spec.confidence),
-      novelty,
-      heuristicScore,
-    };
+    usedTargets.push({ action: proposal.action, target: proposal.target });
+    rawProposals.push(proposal);
   };
 
-  // 1. TracePerimeter (doc 22a sawtooth trace: immediate if at wall, else route to untraced wall endpoint or perimeter frontier)
+  // 1. TracePerimeter (up to 4 proposals)
   if (atContact) {
     const side: WallFollowSide = chooseWallFollowSide(pose, impactDirRad, frontiers);
     const awaySign = side === 'left' ? -1 : 1;
     const tangent = impactDirRad + awaySign * (Math.PI / 2);
     const lookTarget: Waypoint = { x: pose.x + 0.6 * Math.cos(tangent), y: pose.y + 0.6 * Math.sin(tangent) };
-    if (!memory.isCoolingDown(pose, 'TracePerimeter', nowMs)) {
-      pushUnique(scoreAndBuild({
+    if (!isCoolingDown('TracePerimeter', pose, side)) {
+      pushProposal({
         action: 'TracePerimeter',
         target: lookTarget,
+        evidencePoint: lookTarget,
         side,
         immediateContact: true,
         expectedAreaM2: memory.perimeterClosed ? 0.45 : 1.4,
-        infoGain: memory.perimeterClosed ? 0.35 : 0.88,
+        baseInfoGain: memory.perimeterClosed ? 0.35 : 0.85,
+        newZoneValue: 0.15,
+        uncertaintyReduction: 0.35,
         uncertainty: 0.45,
-        expectedContacts: 4.5,
+        taskClosure: memory.perimeterClosed ? 0.20 : 0.70,
+        expectedContacts: 4.0,
         confidence: 0.85,
-        stageBonus: stage === 'perimeter' ? 1.0 : 0.3,
-      }));
+        stageBonus: stage === 'perimeter' ? 0.95 : 0.30,
+      });
+    } else {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', lookTarget, 'cooldown'));
     }
   } else {
-    // Find best wall endpoint adjacent to unknown space to resume perimeter sawtooth trace
     const wallTargets = findPerimeterEndpoints(pose, grid, costMap, hypotheses, memory, nowMs);
-    for (const wt of wallTargets.slice(0, 2)) {
+    let traceAdded = 0;
+    for (const wt of wallTargets) {
+      if (traceAdded >= 4) break;
+      if (isCoolingDown('TracePerimeter', wt.endpoint, wt.side, { hypothesisId: wt.segmentId })) {
+        droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', wt.endpoint, 'cooldown', { hypothesisId: wt.segmentId }));
+        continue;
+      }
       const route = planRoute(costMap, pose, wt.approach);
-      if (!route.ok) continue;
-      pushUnique(scoreAndBuild({
+      if (!route.ok) {
+        droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', wt.endpoint, 'unreachable', { hypothesisId: wt.segmentId }));
+        continue;
+      }
+      pushProposal({
         action: 'TracePerimeter',
         target: wt.endpoint,
+        evidencePoint: wt.endpoint,
         approach: wt.approach,
         route,
         side: wt.side,
         hypothesisId: wt.segmentId,
         expectedAreaM2: memory.perimeterClosed ? 0.5 : 1.25,
-        infoGain: memory.perimeterClosed ? 0.35 : 0.82,
+        baseInfoGain: memory.perimeterClosed ? 0.35 : 0.80,
+        newZoneValue: 0.15,
+        uncertaintyReduction: 0.35,
         uncertainty: 0.50,
-        expectedContacts: 4.0,
+        taskClosure: memory.perimeterClosed ? 0.20 : 0.65,
+        expectedContacts: 3.8,
         confidence: wt.confidence,
-        stageBonus: stage === 'perimeter' ? 0.92 : 0.25,
-      }));
+        stageBonus: stage === 'perimeter' ? 0.90 : 0.25,
+      });
+      traceAdded++;
     }
   }
 
-  // 2. InvestigateOpening (doorways / gaps into unexplored connected zones)
+  // 2. InvestigateOpening (up to 6 proposals; composite approach->center->exit intention, evidencePoint = doorway center)
   const allUntraversedOpenings = hypotheses.openingHypotheses
     .filter(o => !o.traversed)
-    .sort((a, b) => b.widthM - a.widthM || distance(pose, a) - distance(pose, b));
-  const untraversedOpenings = [];
-  for (const o of allUntraversedOpenings) {
-    if (memory.isCoolingDown(o.throughPoint, 'InvestigateOpening', nowMs)) {
-      droppedBeforeSort.push(makeRejectedTrace(pose, 'InvestigateOpening', o.throughPoint, 'cooldown', { hypothesisId: o.id }));
-    } else {
-      untraversedOpenings.push(o);
-    }
-  }
-  let openingCandidates = 0;
-  for (const opening of untraversedOpenings.slice(0, 8)) {
-    if (openingCandidates >= 2) break;
+    .sort((a, b) => b.widthM - a.widthM || distance(pose, a) - distance(pose, b) || a.id - b.id);
+  let openingAdded = 0;
+  for (const opening of allUntraversedOpenings.slice(0, 10)) {
+    if (openingAdded >= 6) break;
     const depth = distance(opening, opening.throughPoint);
     if (depth <= 0.12) continue;
     const nx = (opening.throughPoint.x - opening.x) / depth;
     const ny = (opening.throughPoint.y - opening.y) / depth;
-    if ((pose.x - opening.x) * nx + (pose.y - opening.y) * ny > 0) continue;
-    // Move beyond the opening plane. A route to the lip cannot confirm a crossing.
+    const sideDot = (pose.x - opening.x) * nx + (pose.y - opening.y) * ny;
+    if (sideDot > 0) continue;
+    const approachSide: WallFollowSide = sideDot <= 0 ? 'left' : 'right';
+
+    if (isCoolingDown('InvestigateOpening', opening.throughPoint, approachSide, { hypothesisId: opening.id })) {
+      droppedBeforeScoring.push(
+        makeRejectedTrace(pose, 'InvestigateOpening', opening.throughPoint, 'cooldown', { hypothesisId: opening.id }),
+      );
+      continue;
+    }
+
+    // Move beyond the opening plane (defensible exit on the far side).
     const probes = [0, -0.1, 0.1, -0.2, 0.2]
       .filter(offset => Math.abs(offset) < opening.widthM / 2)
       .map(offset => ({ x: opening.throughPoint.x - offset * ny, y: opening.throughPoint.y + offset * nx }));
@@ -403,304 +538,647 @@ export function planPhase10Candidates(
       break;
     }
     if (!target || !route?.ok) {
-      droppedBeforeSort.push(makeRejectedTrace(pose, 'InvestigateOpening', opening.throughPoint, 'unreachable', { hypothesisId: opening.id }));
+      droppedBeforeScoring.push(
+        makeRejectedTrace(pose, 'InvestigateOpening', opening.throughPoint, 'unreachable', { hypothesisId: opening.id }),
+      );
       continue;
     }
-    pushUnique(scoreAndBuild({
+
+    const approach = findStandoff(costMap, opening, Math.atan2(-ny, -nx), 0.22);
+    pushProposal({
       action: 'InvestigateOpening',
       target,
+      evidencePoint: { x: opening.x, y: opening.y },
+      approach,
       route,
+      side: approachSide,
       hypothesisId: opening.id,
       expectedAreaM2: 2.2,
-      infoGain: 0.90,
+      baseInfoGain: 0.85,
+      newZoneValue: 0.92,
+      uncertaintyReduction: 0.30,
       uncertainty: 0.72,
+      taskClosure: 0.55,
       expectedContacts: 2.0,
       confidence: opening.confidence,
-      stageBonus: stage === 'revisit' ? 0.95 : stage === 'interior' ? 0.78 : 0.55,
-    }));
-    openingCandidates++;
+      stageBonus: stage === 'revisit' ? 0.92 : stage === 'interior' ? 0.78 : 0.58,
+    });
+    openingAdded++;
   }
 
-  // 3. ConfirmCorner (unconfirmed orthogonal wall intersections)
+  // 3. ConfirmCorner (up to 3 proposals; evidencePoint = corner intersection)
   const unconfirmedCorners = hypotheses.cornerHypotheses
-    .filter(c => !c.confirmed && !memory.isCoolingDown(c, 'ConfirmCorner', nowMs))
-    .sort((a, b) => distance(pose, a) - distance(pose, b));
-  for (const corner of unconfirmedCorners.slice(0, 1)) {
+    .filter(c => !c.confirmed)
+    .sort((a, b) => distance(pose, a) - distance(pose, b) || a.id - b.id);
+  let cornerAdded = 0;
+  for (const corner of unconfirmedCorners.slice(0, 6)) {
+    if (cornerAdded >= 3) break;
+    if (isCoolingDown('ConfirmCorner', corner, undefined, { hypothesisId: corner.id })) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ConfirmCorner', corner, 'cooldown', { hypothesisId: corner.id }));
+      continue;
+    }
     const standoff = findStandoff(costMap, corner, corner.bisectorRad, 0.24);
-    if (!standoff) continue;
+    if (!standoff) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ConfirmCorner', corner, 'unreachable', { hypothesisId: corner.id }));
+      continue;
+    }
     const route = planRoute(costMap, pose, standoff);
-    if (!route.ok) continue;
-    pushUnique(scoreAndBuild({
+    if (!route.ok) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ConfirmCorner', corner, 'unreachable', { hypothesisId: corner.id }));
+      continue;
+    }
+    pushProposal({
       action: 'ConfirmCorner',
       target: corner,
+      evidencePoint: { x: corner.x, y: corner.y },
       approach: standoff,
       route,
       hypothesisId: corner.id,
       expectedAreaM2: 0.35,
-      infoGain: 0.55,
+      baseInfoGain: 0.50,
+      newZoneValue: 0.10,
+      uncertaintyReduction: 0.65,
       uncertainty: 0.75,
+      taskClosure: 0.75,
       expectedContacts: 2.0,
       confidence: corner.confidence,
       stageBonus: stage === 'perimeter' ? 0.72 : 0.40,
-    }));
+    });
+    cornerAdded++;
   }
 
-  // 4. BridgeWallGap (collinear wall segments with unknown gap between them)
-  const validGaps = hypotheses.wallGaps
-    .filter(g => !memory.isCoolingDown(g, 'BridgeWallGap', nowMs))
-    .sort((a, b) => distance(pose, a) - distance(pose, b));
-  for (const gap of validGaps.slice(0, 1)) {
+  // 4. BridgeWallGap (up to 3 proposals; evidencePoint = gap midpoint)
+  const validGaps = [...hypotheses.wallGaps]
+    .sort((a, b) => distance(pose, a) - distance(pose, b) || a.id - b.id);
+  let gapAdded = 0;
+  for (const gap of validGaps.slice(0, 6)) {
+    if (gapAdded >= 3) break;
+    if (isCoolingDown('BridgeWallGap', gap, undefined, { hypothesisId: gap.id })) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'BridgeWallGap', gap, 'cooldown', { hypothesisId: gap.id }));
+      continue;
+    }
     const standoff = findStandoff(costMap, gap, gap.normalRad + Math.PI, 0.24);
-    if (!standoff) continue;
+    if (!standoff) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'BridgeWallGap', gap, 'unreachable', { hypothesisId: gap.id }));
+      continue;
+    }
     const route = planRoute(costMap, pose, standoff);
-    if (!route.ok) continue;
-    pushUnique(scoreAndBuild({
+    if (!route.ok) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'BridgeWallGap', gap, 'unreachable', { hypothesisId: gap.id }));
+      continue;
+    }
+    pushProposal({
       action: 'BridgeWallGap',
       target: gap,
+      evidencePoint: { x: gap.x, y: gap.y },
       approach: standoff,
       route,
       hypothesisId: gap.id,
       expectedAreaM2: 0.65,
-      infoGain: 0.68,
+      baseInfoGain: 0.62,
+      newZoneValue: 0.45,
+      uncertaintyReduction: 0.50,
       uncertainty: 0.65,
+      taskClosure: 0.65,
       expectedContacts: 2.5,
       confidence: gap.confidence,
-      stageBonus: stage === 'perimeter' ? 0.80 : 0.45,
-    }));
+      stageBonus: stage === 'perimeter' ? 0.78 : 0.45,
+    });
+    gapAdded++;
   }
 
-  // 5. ExploreInterior (deep frontiers into unknown space)
-  const rankedFrontiers = [...options]
-    .sort((a, b) => (Number(b.deep) - Number(a.deep)) || b.gain - a.gain || a.distance - b.distance);
+  // 5. ExploreInterior (up to 6 proposals; prefer corridors away from recent visits)
+  const rankedFrontiers = [...options].sort((a, b) => {
+    const visitA = memory.visitCountAt(a.target);
+    const visitB = memory.visitCountAt(b.target);
+    return (
+      (Number(b.deep) - Number(a.deep)) ||
+      (visitA - visitB) ||
+      (b.gain - a.gain) ||
+      (a.distance - b.distance)
+    );
+  });
   let interiorAdded = 0;
   for (const f of rankedFrontiers) {
-    if (interiorAdded >= 3) break;
-    if (memory.isCoolingDown(f.target, 'ExploreInterior', nowMs)) {
-      droppedBeforeSort.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'cooldown'));
+    if (interiorAdded >= 6) break;
+    if (isCoolingDown('ExploreInterior', f.target)) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'cooldown'));
       continue;
     }
     const route = planRoute(costMap, pose, f.target);
     if (!route.ok) {
-      droppedBeforeSort.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'unreachable'));
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'unreachable'));
       continue;
     }
     const areaM2 = Math.min(3.5, Math.max(0.25, f.size * grid.res * f.steps * grid.res * 2.5));
     const gainNorm = clamp01(Math.log1p(f.gain) / Math.log1p(1200));
-    pushUnique(scoreAndBuild({
+    pushProposal({
       action: 'ExploreInterior',
       target: f.target,
+      evidencePoint: { x: f.target.x, y: f.target.y },
       route,
       expectedAreaM2: areaM2,
-      infoGain: Math.max(0.35, gainNorm),
+      baseInfoGain: Math.max(0.35, gainNorm),
+      newZoneValue: f.deep ? 0.42 : 0.18,
+      uncertaintyReduction: 0.25,
       uncertainty: f.deep ? 0.70 : 0.45,
+      taskClosure: 0.30,
       expectedContacts: 1.5,
       confidence: 0.80,
-      stageBonus: stage === 'interior' ? 0.95 : stage === 'perimeter' ? 0.52 : 0.60,
-    }));
+      stageBonus: stage === 'interior' ? 0.92 : stage === 'perimeter' ? 0.52 : 0.60,
+    });
     interiorAdded++;
   }
 
-  // 6. InspectObstacle (compact isolated obstacle with unknown cells around it)
+  // 6. InspectObstacle (up to 3 proposals; evidencePoint = point on estimated obstacle surface)
   const uninspectedObs = hypotheses.isolatedObstacles
-    .filter(o => !o.inspected && !memory.isCoolingDown(o, 'InspectObstacle', nowMs))
-    .sort((a, b) => b.unknownNeighborCount - a.unknownNeighborCount || distance(pose, a) - distance(pose, b));
-  for (const obs of uninspectedObs.slice(0, 1)) {
+    .filter(o => !o.inspected)
+    .sort((a, b) => b.unknownNeighborCount - a.unknownNeighborCount || distance(pose, a) - distance(pose, b) || a.id - b.id);
+  let obstacleAdded = 0;
+  for (const obs of uninspectedObs.slice(0, 6)) {
+    if (obstacleAdded >= 3) break;
+    if (isCoolingDown('InspectObstacle', obs, 'left', { hypothesisId: obs.id })) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'InspectObstacle', obs, 'cooldown', { hypothesisId: obs.id }));
+      continue;
+    }
     const approach = findApproachAround(costMap, obs, pose, obs.radiusM + 0.16);
-    if (!approach) continue;
+    if (!approach) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'InspectObstacle', obs, 'unreachable', { hypothesisId: obs.id }));
+      continue;
+    }
     const route = planRoute(costMap, pose, approach);
-    if (!route.ok) continue;
-    pushUnique(scoreAndBuild({
+    if (!route.ok) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'InspectObstacle', obs, 'unreachable', { hypothesisId: obs.id }));
+      continue;
+    }
+    // Project obstacle surface point facing the approach direction (Section 9.1)
+    const approachDir = direction(obs, approach);
+    const surfacePt: Waypoint = {
+      x: obs.x + Math.max(0.04, obs.radiusM) * Math.cos(approachDir),
+      y: obs.y + Math.max(0.04, obs.radiusM) * Math.sin(approachDir),
+    };
+    pushProposal({
       action: 'InspectObstacle',
       target: obs,
+      evidencePoint: surfacePt,
       approach,
       route,
       side: 'left',
       hypothesisId: obs.id,
       expectedAreaM2: 0.60,
-      infoGain: 0.62,
+      baseInfoGain: 0.58,
+      newZoneValue: 0.12,
+      uncertaintyReduction: 0.45,
       uncertainty: 0.60,
+      taskClosure: 0.70,
       expectedContacts: 3.0,
       confidence: 0.72,
-      stageBonus: stage === 'interior' ? 0.78 : 0.35,
-    }));
+      stageBonus: stage === 'interior' ? 0.76 : 0.35,
+    });
+    obstacleAdded++;
   }
 
-  // 7. CloseLoop (revisit an older reliable reference after traveling far enough)
+  // 7. CloseLoop (up to 2 proposals, gated & scored via scoreActiveLocalizationCandidate)
   if (memory.distanceSinceReferenceM >= params.closeLoopMinTravelM) {
-    const loopRef = selectReference(memory, pose, nowMs, true);
-    if (loopRef && !memory.isCoolingDown(loopRef, 'CloseLoop', nowMs)) {
+    const loopRefs = selectReferences(memory, pose, nowMs, true, 2);
+    for (const loopRef of loopRefs) {
+      if (isCoolingDown('CloseLoop', loopRef, undefined, { referenceId: loopRef.id })) {
+        droppedBeforeScoring.push(makeRejectedTrace(pose, 'CloseLoop', loopRef, 'cooldown', { referenceId: loopRef.id }));
+        continue;
+      }
       const approach = findApproachAround(costMap, loopRef, pose, 0.22);
-      if (approach) {
-        const route = planRoute(costMap, pose, approach);
-        if (route.ok) {
-          pushUnique(scoreAndBuild({
-            action: 'CloseLoop',
-            target: loopRef,
-            approach,
-            route,
-            referenceId: loopRef.id,
-            expectedAreaM2: 0.10,
-            infoGain: clamp01(0.30 + 0.55 * (1 - memory.localizationConfidence)),
-            uncertainty: clamp01(1 - memory.localizationConfidence),
-            expectedContacts: 1.0,
-            confidence: loopRef.confidence,
-            stageBonus: stage === 'localization' ? 0.82 : 0.55,
-          }));
-        }
-      }
+      if (!approach) continue;
+      const route = planRoute(costMap, pose, approach);
+      if (!route.ok) continue;
+
+      const locScore = evaluateReferenceUtility(
+        loopRef,
+        pose,
+        route.cost * costMap.res,
+        returnEtaS,
+        memory,
+        params,
+        input.localizationCalibration,
+      );
+      // Do not reward pointless checks when confidence is high and utility is non-positive (Section 6.5)
+      if (locScore.utility <= 0 && !needsLocalization) continue;
+
+      pushProposal({
+        action: 'CloseLoop',
+        target: loopRef,
+        evidencePoint: { x: loopRef.x, y: loopRef.y },
+        approach,
+        route,
+        referenceId: loopRef.id,
+        expectedAreaM2: 0.10,
+        baseInfoGain: clamp01(0.20 + 0.55 * locScore.expectedErrorReduction),
+        newZoneValue: 0.05,
+        uncertaintyReduction: locScore.expectedErrorReduction,
+        uncertainty: clamp01(1 - memory.localizationConfidence),
+        taskClosure: 0.45,
+        expectedContacts: 1.0,
+        confidence: loopRef.confidence,
+        stageBonus: stage === 'localization' ? 0.85 : 0.45,
+        localizationUtility: locScore.utility,
+      });
     }
   }
 
-  // 8. RecoverLocalization (active localization touch on nearest reliable reference)
+  // 8. RecoverLocalization (up to 2 proposals, scored via scoreActiveLocalizationCandidate)
   if (needsLocalization || memory.localizationConfidence < params.recoveredConfidenceThreshold) {
-    const ref = selectReference(memory, pose, nowMs, false);
-    if (ref && !memory.isCoolingDown(ref, 'RecoverLocalization', nowMs)) {
-      const approach = findApproachAround(costMap, ref, pose, 0.22);
-      if (approach) {
-        const route = planRoute(costMap, pose, approach);
-        if (route.ok) {
-          pushUnique(scoreAndBuild({
-            action: 'RecoverLocalization',
-            target: ref,
-            approach,
-            route,
-            referenceId: ref.id,
-            expectedAreaM2: 0.05,
-            infoGain: clamp01(0.40 + 0.60 * (1 - memory.localizationConfidence)),
-            uncertainty: clamp01(1 - memory.localizationConfidence),
-            expectedContacts: 1.0,
-            confidence: ref.confidence,
-            stageBonus: stage === 'localization' ? 1.05 : 0.45,
-          }));
-        }
+    const refs = selectReferences(memory, pose, nowMs, false, 2);
+    for (const ref of refs) {
+      if (isCoolingDown('RecoverLocalization', ref, undefined, { referenceId: ref.id })) {
+        droppedBeforeScoring.push(makeRejectedTrace(pose, 'RecoverLocalization', ref, 'cooldown', { referenceId: ref.id }));
+        continue;
       }
+      const approach = findApproachAround(costMap, ref, pose, 0.22);
+      if (!approach) continue;
+      const route = planRoute(costMap, pose, approach);
+      if (!route.ok) continue;
+
+      const locScore = evaluateReferenceUtility(
+        ref,
+        pose,
+        route.cost * costMap.res,
+        returnEtaS,
+        memory,
+        params,
+        input.localizationCalibration,
+      );
+      if (locScore.utility <= -0.15 && memory.localizationConfidence >= params.lowConfidenceThreshold) continue;
+
+      pushProposal({
+        action: 'RecoverLocalization',
+        target: ref,
+        evidencePoint: { x: ref.x, y: ref.y },
+        approach,
+        route,
+        referenceId: ref.id,
+        expectedAreaM2: 0.05,
+        baseInfoGain: clamp01(0.25 + 0.65 * locScore.expectedErrorReduction),
+        newZoneValue: 0.05,
+        uncertaintyReduction: Math.max(locScore.expectedErrorReduction, clamp01(1 - memory.localizationConfidence)),
+        uncertainty: clamp01(1 - memory.localizationConfidence),
+        taskClosure: 0.50,
+        expectedContacts: 1.0,
+        confidence: ref.confidence,
+        stageBonus: stage === 'localization' ? 1.0 : 0.40,
+        localizationUtility: locScore.utility,
+      });
     }
   }
 
-  // 9. ReturnToZone (revisit pending/incomplete connected zones)
-  const pending = [...memory.pendingZones]
-    .filter(z => !memory.isCoolingDown(z.anchor, 'ReturnToZone', nowMs))
-    .sort((a, b) => b.frontierCount - a.frontierCount || distance(pose, a.anchor) - distance(pose, b.anchor));
-  for (const zone of pending.slice(0, 1)) {
-    const via = memory.passagesTo(zone.id).find(point => distance(point, pose) > .25);
-    const target = nearestTraversable(costMap, via ?? zone.anchor, pose);
-    if (!target) continue;
+  // 9. ReturnToZone (up to 2 proposals; scored by remaining useful work behind the passage via ZoneGraph)
+  const pendingZoneNodes = [...memory.zoneGraph.pendingZones]
+    .filter(z => z.id !== memory.activeZoneId && z.state !== 'exhausted')
+    .map(z => {
+      const anchor = z.anchors[0] ?? HOME;
+      const usefulWork = z.pendingFrontiers + z.pendingPassages + (z.entered ? 0 : 2);
+      return { node: z, anchor, usefulWork };
+    })
+    .filter(item => item.usefulWork > 0)
+    .sort((a, b) => b.usefulWork - a.usefulWork || distance(pose, a.anchor) - distance(pose, b.anchor) || a.node.id - b.node.id);
+
+  let zoneAdded = 0;
+  for (const item of pendingZoneNodes) {
+    if (zoneAdded >= 2) break;
+    const { node, anchor, usefulWork } = item;
+    if (isCoolingDown('ReturnToZone', anchor, undefined, { zoneId: node.id })) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ReturnToZone', anchor, 'cooldown', { zoneId: node.id }));
+      continue;
+    }
+
+    const zoneRoutes = memory.planZoneRoutesTo(node.id, nowMs, costMap, pose, 1);
+    const firstStep = zoneRoutes[0]?.steps.find(s => distance(s.exitPoint, pose) > 0.25 || distance(s.center, pose) > 0.25);
+    const rawDest: Waypoint = firstStep ? firstStep.exitPoint : anchor;
+    const target = nearestTraversable(costMap, rawDest, pose);
+    if (!target) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ReturnToZone', rawDest, 'unreachable', { zoneId: node.id }));
+      continue;
+    }
     const route = planRoute(costMap, pose, target);
-    if (!route.ok) continue;
-    pushUnique(scoreAndBuild({
+    if (!route.ok) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'ReturnToZone', target, 'unreachable', { zoneId: node.id }));
+      continue;
+    }
+
+    const workNorm = clamp01(usefulWork / 5);
+    pushProposal({
       action: 'ReturnToZone',
       target,
+      evidencePoint: firstStep ? { x: firstStep.center.x, y: firstStep.center.y } : { x: target.x, y: target.y },
       route,
-      zoneId: zone.id,
-      expectedAreaM2: 1.8,
-      infoGain: 0.80,
+      zoneId: node.id,
+      expectedAreaM2: 0.6 + 1.8 * workNorm,
+      baseInfoGain: 0.35 + 0.55 * workNorm,
+      newZoneValue: node.entered ? 0.55 * workNorm : 0.85,
+      uncertaintyReduction: 0.25,
       uncertainty: 0.65,
+      taskClosure: 0.50 * workNorm,
       expectedContacts: 2.0,
       confidence: 0.75,
-      stageBonus: stage === 'revisit' ? 0.98 : 0.50,
-    }));
+      stageBonus: stage === 'revisit' ? 0.95 : 0.45,
+    });
+    zoneAdded++;
   }
 
-  // 10. ReturnHome (always valid & reachable: direct safe route vs trusted reverse breadcrumbs)
-  pushUnique(scoreAndBuild({
+  // 10. ReturnHome (ALWAYS generated and reserved in the 12 slots)
+  const homeProposal: RawProposal = {
     action: 'ReturnHome',
     target: HOME,
+    evidencePoint: null,
     route: homeEval.directRoute,
     returnMode: homeEval.mode,
     expectedAreaM2: 0,
-    infoGain: 0,
+    baseInfoGain: 0,
+    newZoneValue: 0,
+    uncertaintyReduction: 0,
     uncertainty: clamp01(1 - memory.localizationConfidence),
+    taskClosure: 1.0,
     expectedContacts: 2.0,
     confidence: memory.localizationConfidence,
-    stageBonus: stage === 'return' ? 1.1 : 0.0,
-  }));
+    stageBonus: stage === 'return' ? 1.0 : 0.0,
+  };
+  rawProposals.push(homeProposal);
 
-  // Stable deterministic sort: heuristicScore desc, actionIndex asc, target x/y asc
-  raw.sort((a, b) =>
-    (b.heuristicScore - a.heuristicScore) ||
-    (a.actionIndex - b.actionIndex) ||
-    (a.target.x - b.target.x) ||
-    (a.target.y - b.target.y),
-  );
-
-  // Per-action budget check & slot selection while preserving full pre/post-truncation traces
-  const home = raw.find(c => c.action === 'ReturnHome')!;
-  const eligible: Array<{ candidate: Phase10Candidate; preTruncRank: number; returnFromTargetUpperS: number | null }> = [];
-  const filteredTraces: CandidateTrace[] = [...droppedBeforeSort];
+  // --- Stage 2: Safety & budget gate BEFORE scoring (Section 4.4) ---
+  const eligible: ScoredEntry[] = [];
+  const filteredTraces: CandidateTrace[] = [...droppedBeforeScoring];
   let budgetDroppedCount = 0;
+  let homeEntry: ScoredEntry | undefined;
 
-  if (mustReturnHome) {
-    for (let rank = 0; rank < raw.length; rank++) {
-      const c = raw[rank]!;
-      if (c === home) {
-        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: homeEval.upperS });
-      } else {
-        filteredTraces.push(makeCandidateTrace(c, rank, null, 'must-return'));
-      }
+  const visitLookup = (pt: Waypoint) => memory.visitCountAt(pt);
+
+  for (const prop of rawProposals) {
+    // 2a. Safety filter first: unsafe actions never enter scoring.
+    if (!isSafeProposal(prop, costMap)) {
+      filteredTraces.push(makeRejectedTrace(pose, prop.action, prop.target, 'unsafe', prop));
+      continue;
     }
-  } else {
-    for (let rank = 0; rank < raw.length; rank++) {
-      const c = raw[rank]!;
-      if (c === home) {
-        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: homeEval.upperS });
+
+    // 2b. Compute physical travel geometry & swept-disk IG (read-only over grid)
+    const pathWaypoints = prop.route && prop.route.waypoints.length > 0
+      ? prop.route.waypoints
+      : prop.approach
+        ? [prop.approach, prop.target]
+        : [prop.target];
+    const distanceM = prop.route ? prop.route.cost * costMap.res : distance(pose, prop.target);
+    const travelTimeS = prop.immediateContact
+      ? 4.0
+      : distanceM / params.nominalMappingSpeedMps + 1.5;
+
+    // 2c. Return mandate & per-action budget gate before scoring (Section 3.6 & 4.4)
+    let returnFromTargetUpperS: number | null = prop.action === 'ReturnHome' ? homeEval.upperS : null;
+    if (prop.action !== 'ReturnHome') {
+      if (mustReturnHome) {
+        filteredTraces.push(makeRejectedTrace(pose, prop.action, prop.target, 'must-return', prop));
         continue;
       }
 
-      if (!useUnifiedHomePlan) {
-        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: null });
-        continue;
-      }
+      if (useUnifiedHomePlan) {
+        const quickDetourS =
+          (distance(pose, prop.target) / HOME_ROUTE_PARAMS.effectiveLinearSpeedMps) *
+          HOME_ROUTE_PARAMS.uncertaintyMultiplier;
+        returnFromTargetUpperS = requiredReserveS + quickDetourS;
 
-      // Per-action budget check (doc 11A §3.6): remainingS >= taskTimeS + returnFromTargetUpperS
-      const taskTimeS = c.travelTimeS;
-      const quickDetourS =
-        (distance(pose, c.target) / HOME_ROUTE_PARAMS.effectiveLinearSpeedMps) *
-        HOME_ROUTE_PARAMS.uncertaintyMultiplier;
-      let returnFromTargetUpperS = requiredReserveS + quickDetourS;
+        if (travelTimeS + returnFromTargetUpperS > remainingS) {
+          const targetPlan = buildHomeRoutePlan(
+            {
+              pose: { x: prop.target.x, y: prop.target.y, theta: direction(pose, prop.target) },
+              costMap,
+              grid,
+              anchor: HOME,
+              breadcrumbs: memory.trustedBreadcrumbs,
+              confidence: memory.localizationConfidence,
+              frameEpoch,
+              builtAtMs: nowMs,
+              planId: 0,
+            },
+            { legSearchNodeLimit: 6_000, attachSearchNodeLimit: 3_000 },
+          );
+          returnFromTargetUpperS = targetPlan.ok
+            ? targetPlan.upperS
+            : requiredReserveS + travelTimeS * HOME_ROUTE_PARAMS.uncertaintyMultiplier;
+        }
 
-      if (taskTimeS + returnFromTargetUpperS > remainingS) {
-        // Budget is tight: run unified HomeRoutePlan from candidate target for an accurate return bound
-        const targetPlan = buildHomeRoutePlan(
-          {
-            pose: { x: c.target.x, y: c.target.y, theta: c.bearingRad },
-            costMap,
-            grid,
-            anchor: HOME,
-            breadcrumbs: memory.trustedBreadcrumbs,
-            confidence: memory.localizationConfidence,
-            frameEpoch: input.frameEpoch ?? 0,
-            builtAtMs: nowMs,
-            planId: 0,
-          },
-          { legSearchNodeLimit: 6_000, attachSearchNodeLimit: 3_000 },
-        );
-        returnFromTargetUpperS = targetPlan.ok
-          ? targetPlan.upperS
-          : requiredReserveS + taskTimeS * HOME_ROUTE_PARAMS.uncertaintyMultiplier;
-      }
-
-      if (taskTimeS + returnFromTargetUpperS > remainingS) {
-        budgetDroppedCount++;
-        filteredTraces.push(makeCandidateTrace(c, rank, null, 'budget', returnFromTargetUpperS));
-      } else {
-        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS });
+        if (travelTimeS + returnFromTargetUpperS > remainingS) {
+          budgetDroppedCount++;
+          filteredTraces.push(
+            makeRejectedTrace(pose, prop.action, prop.target, 'budget', prop, returnFromTargetUpperS),
+          );
+          continue;
+        }
       }
     }
+
+    // 2d. Swept-disk information gain (Section 4.3: count each cell ONCE, capped per block)
+    const swept = prop.action === 'ReturnHome'
+      ? { infoGain: 0, rawScore: 0, sweptCells: new Set<number>() as ReadonlySet<number>, uniqueUnknownCells: 0, sweptLengthM: 0 }
+      : projectSweptDiskInfoGain(grid, pose, pathWaypoints, { visitCountAt: visitLookup });
+
+    // Blend swept-disk observation gain with contact-discrimination / hypothesis info value
+    const infoGain = prop.action === 'ReturnHome'
+      ? 0
+      : clamp01(0.55 * swept.infoGain + 0.45 * prop.baseInfoGain);
+
+    // 2e. Normalized reproducible scoring (Section 4.4)
+    const targetHomeDistM = distance(prop.target, HOME);
+    const homeCostS = targetHomeDistM / params.returnConservativeSpeedMps;
+    const attempts = memory.failedAttemptCount(prop.target, prop.action);
+    const visits = memory.visitCountAt(prop.target);
+    const novelty = clamp01(1 / (1 + 0.65 * visits + 0.9 * attempts));
+
+    const pathGeom = computePathGeometry(pose, pathWaypoints);
+    const turnsNorm = clamp01(pathGeom.turnRad / (2 * Math.PI));
+    const timeNorm = clamp01(travelTimeS / params.normTravelTimeS);
+    const contactRiskNorm = clamp01(prop.expectedContacts / params.normExpectedContacts);
+    const repetitionNorm = clamp01(
+      0.55 * clamp01(attempts / params.normAttempts) +
+      0.45 * clamp01(visits / params.normVisits),
+    );
+    const extraHomeCostNorm = clamp01(
+      Math.max(0, homeCostS - returnEtaS) / params.normHomeCostS,
+    ) * (1 - 0.5 * reserveRatio);
+
+    // Continuity combines stage alignment and low initial heading turn
+    const continuity = clamp01(0.65 * prop.stageBonus + 0.35 * (1 - turnsNorm));
+
+    const benefit =
+      weights.wInfo * infoGain +
+      weights.wNewZone * clamp01(prop.newZoneValue) +
+      weights.wUncertaintyRed * clamp01(prop.uncertaintyReduction) +
+      weights.wContinuity * continuity +
+      weights.wNovelty * novelty +
+      weights.wTaskClosure * clamp01(prop.taskClosure);
+
+    const cost =
+      weights.wTime * timeNorm +
+      weights.wContactRisk * contactRiskNorm +
+      weights.wRepetition * repetitionNorm +
+      weights.wExtraHomeCost * extraHomeCostNorm +
+      weights.wTurns * turnsNorm;
+
+    // Task hysteresis bonus when continuing active target while making progress (Section 4.4)
+    const hysteresis =
+      input.activeTarget &&
+      input.activeTarget.makingProgress &&
+      input.activeTarget.action === prop.action &&
+      distance(input.activeTarget.target, prop.target) <= 0.35
+        ? weights.hysteresisBonus
+        : 0;
+
+    let value = benefit - cost + hysteresis;
+
+    // Modulate active localization actions by normalized Section 6.5 utility
+    if (prop.localizationUtility !== undefined) {
+      value += 0.30 * prop.localizationUtility;
+    }
+
+    if (prop.action === 'ReturnHome') {
+      if (mustReturnHome) {
+        value = 1.6;
+      } else if (
+        memory.perimeterClosed &&
+        frontiers.length === 0 &&
+        hypotheses.counts.openings === 0 &&
+        memory.pendingZones.length === 0
+      ) {
+        value = 1.35;
+      } else {
+        value = 0.05 + 0.65 * Math.pow(1 - reserveRatio, 2);
+      }
+    }
+
+    // Smooth monotonic mapping into (0, 1) with deterministic fixed center
+    const heuristicScore = clamp01(1 / (1 + Math.exp(-3.4 * (value - 0.24))));
+
+    const candidate: Phase10Candidate = {
+      action: prop.action,
+      actionIndex: ACTION_INDEX[prop.action],
+      target: prop.target,
+      approach: prop.approach,
+      route: prop.route,
+      side: prop.side,
+      immediateContact: prop.immediateContact,
+      returnMode: prop.returnMode,
+      zoneId: prop.zoneId,
+      referenceId: prop.referenceId,
+      hypothesisId: prop.hypothesisId,
+      distanceM,
+      bearingRad: direction(pose, prop.target),
+      expectedAreaM2: prop.expectedAreaM2,
+      infoGain,
+      uncertainty: clamp01(prop.uncertainty),
+      travelTimeS,
+      expectedContacts: prop.expectedContacts,
+      homeCostS,
+      attempts,
+      visits,
+      confidence: clamp01(prop.confidence),
+      novelty,
+      heuristicScore,
+    };
+
+    const entry: ScoredEntry = {
+      candidate,
+      evidencePoint: prop.evidencePoint,
+      sweptCells: swept.sweptCells,
+      returnFromTargetUpperS,
+      preTruncRank: 0,
+    };
+    eligible.push(entry);
+    if (prop.action === 'ReturnHome') homeEntry = entry;
   }
 
-  // Enforce 12-slot cap, always guaranteeing ReturnHome is present
-  const keptEntries = eligible.slice(0, PHASE10_CANDIDATE_SLOTS);
-  const truncatedEntries = eligible.slice(PHASE10_CANDIDATE_SLOTS);
-  const homeEntry = eligible.find(e => e.candidate === home)!;
-  if (!keptEntries.includes(homeEntry)) {
-    const displaced = keptEntries[PHASE10_CANDIDATE_SLOTS - 1]!;
-    keptEntries[PHASE10_CANDIDATE_SLOTS - 1] = homeEntry;
-    const idx = truncatedEntries.indexOf(homeEntry);
-    if (idx >= 0) truncatedEntries.splice(idx, 1);
-    truncatedEntries.unshift(displaced);
+  // Deterministic pre-lookahead ranking
+  eligible.sort((a, b) => compareCandidates(a.candidate, b.candidate));
+
+  // --- Stage 3: Optional bounded depth-2 lookahead over top 3-4 finalists (Section 4.5) ---
+  let lookaheadResult: LookaheadResult | undefined;
+  const nonHomeCount = eligible.filter(e => e.candidate.action !== 'ReturnHome').length;
+  if (useLookahead && !mustReturnHome && nonHomeCount >= 2) {
+    const sweptMap = new Map<Phase10Candidate, ReadonlySet<number>>();
+    for (const e of eligible) sweptMap.set(e.candidate, e.sweptCells);
+
+    lookaheadResult = evaluateTwoStepLookahead(
+      {
+        pose,
+        grid,
+        costMap,
+        candidates: eligible.map(e => e.candidate),
+        remainingS,
+        homeUpperS: homeEval.upperS,
+        openingsById,
+        candidateSweptCells: sweptMap,
+        visitCountAt: visitLookup,
+      },
+      input.lookaheadOptions,
+    );
+
+    // Apply depth-2 scores cleanly without mutating the original candidate objects
+    for (const e of eligible) {
+      const score2 = lookaheadResult.scoresByCandidate.get(e.candidate);
+      if (score2 !== undefined) {
+        e.candidate = { ...e.candidate, heuristicScore: score2 };
+      }
+    }
+    eligible.sort((a, b) => compareCandidates(a.candidate, b.candidate));
   }
+
+  // Assign pre-truncation ranks after final scoring
+  for (let rank = 0; rank < eligible.length; rank++) {
+    eligible[rank]!.preTruncRank = rank;
+  }
+
+  // --- Stage 4: Diversity-preserving 12-slot selection (Section 4.2) ---
+  // Always reserve 1 slot for ReturnHome; pick best reachable representative of each active
+  // useful family first, then fill remaining slots by marginal value.
+  const keptSet = new Set<ScoredEntry>();
+  const keptEntries: ScoredEntry[] = [];
+
+  if (homeEntry) {
+    keptSet.add(homeEntry);
+    keptEntries.push(homeEntry);
+  }
+
+  const nonHomeEligible = eligible.filter(e => e !== homeEntry);
+  const seenFamilies = new Set<Phase10Action>();
+
+  // Pass 1: best representative of each active useful family (no quota for empty families)
+  for (const e of nonHomeEligible) {
+    if (keptEntries.length >= PHASE10_CANDIDATE_SLOTS) break;
+    if (seenFamilies.has(e.candidate.action)) continue;
+    seenFamilies.add(e.candidate.action);
+    keptSet.add(e);
+    keptEntries.push(e);
+  }
+
+  // Pass 2: fill remaining slots up to 12 by marginal value (already sorted descending)
+  for (const e of nonHomeEligible) {
+    if (keptEntries.length >= PHASE10_CANDIDATE_SLOTS) break;
+    if (keptSet.has(e)) continue;
+    keptSet.add(e);
+    keptEntries.push(e);
+  }
+
+  // Final deterministic ordering of the 12 slots by heuristicScore descending
+  keptEntries.sort((a, b) => compareCandidates(a.candidate, b.candidate));
+  const truncatedEntries = eligible.filter(e => !keptSet.has(e));
 
   const candidates = keptEntries.map(e => e.candidate);
+  const evidencePoints: (EvidencePointMeta | null)[] = keptEntries.map((e, slot) => {
+    const c = e.candidate;
+    if (c.action === 'ReturnHome' || !e.evidencePoint) return null;
+    const navTarget = c.action === 'InvestigateOpening' ? c.target : (c.approach ?? c.target);
+    return {
+      slot,
+      navigationTarget: { x: navTarget.x, y: navTarget.y },
+      evidencePoint: { x: e.evidencePoint.x, y: e.evidencePoint.y },
+      action: c.action,
+    };
+  });
+
   const candidateTraces: CandidateTrace[] = [
     ...keptEntries.map((e, slot) => makeCandidateTrace(e.candidate, e.preTruncRank, slot, 'kept', e.returnFromTargetUpperS)),
     ...truncatedEntries.map(e => makeCandidateTrace(e.candidate, e.preTruncRank, null, 'truncated', e.returnFromTargetUpperS)),
@@ -721,6 +1199,7 @@ export function planPhase10Candidates(
   return {
     stage: onlyHomeLeft ? 'return' : stage,
     candidates,
+    evidencePoints,
     frontiers,
     returnEtaS,
     remainingS,
@@ -734,7 +1213,54 @@ export function planPhase10Candidates(
     routeId: homeEval.routeId,
     routeMode: homeEval.routeMode,
     candidateTraces,
+    lookahead: lookaheadResult,
   };
+}
+
+function evaluateReferenceUtility(
+  ref: ReliableReference,
+  pose: Readonly<Pose>,
+  routeDistM: number,
+  currentHomeEtaS: number,
+  memory: SessionMemory,
+  params: Phase10Params,
+  calibration?: ConfidenceCalibrationState,
+) {
+  const approachTimeS = routeDistM / params.nominalMappingSpeedMps + 1.5;
+  const pReach = clamp01(Math.exp(-routeDistM / 5.0));
+
+  // Discount association probability when another same-kind reference sits close by (ratio-test intuition)
+  let nearbySimilar = 0;
+  for (const other of memory.reliableReferences) {
+    if (other.id !== ref.id && other.kind === ref.kind && distance(other, ref) <= 0.85) {
+      nearbySimilar++;
+    }
+  }
+  const pCorrectAssoc = clamp01(ref.confidence * (0.75 + 0.05 * Math.min(5, ref.touches)) / (1 + 0.35 * nearbySimilar));
+
+  const confDeficit = clamp01(1 - memory.localizationConfidence);
+  const ageFactor = clamp01(memory.referenceAgeS / params.maxReferenceAgeS);
+  const maxReductionM = ref.kind === 'corner' ? 0.35 : 0.22;
+  const expectedErrorReductionM = maxReductionM * Math.max(confDeficit, 0.55 * ageFactor * confDeficit);
+
+  const refHomeCostS = distance(ref, HOME) / params.returnConservativeSpeedMps;
+  const homeDetourS = Math.max(0, refHomeCostS - currentHomeEtaS);
+  const attempts = memory.failedAttemptCount(ref);
+
+  return scoreActiveLocalizationCandidate(
+    {
+      landmarkId: ref.id,
+      kind: ref.kind,
+      pReach,
+      pCorrectAssoc,
+      expectedErrorReductionM,
+      approachTimeS,
+      repeatContacts: attempts + 1,
+      homeDetourS,
+      normalRad: ref.normalRad,
+    },
+    calibration,
+  );
 }
 
 function evaluateReturnHome(
@@ -752,15 +1278,26 @@ function evaluateReturnHome(
     return evaluateReturnHomeLegacy(pose, costMap, memory, params);
   }
 
-  const passages = memory.activeZoneId !== 0 ? memory.passagesTo(0) : [];
+  // Wire ZoneGraph.planZoneRoute passage chains into HomeRoutePlan Route C (Section 5.6)
+  const zoneRoutes = memory.activeZoneId !== 0
+    ? memory.planZoneRoutesTo(0, nowMs, costMap, pose, 2)
+    : [];
+  const graphPassageRoutes: Waypoint[][] = zoneRoutes
+    .map(r => r.steps.map(s => ({ x: s.center.x, y: s.center.y })))
+    .filter(chain => chain.length > 0);
+  const portalWaypoints: Waypoint[] = memory.passageTracker
+    .getPassages(frameEpoch)
+    .filter(p => p.state !== 'rejected')
+    .map(p => ({ x: p.center.x, y: p.center.y }));
+
   const homePlan = buildHomeRoutePlan({
     pose,
     costMap,
     grid,
     anchor: HOME,
     breadcrumbs: memory.trustedBreadcrumbs,
-    portalWaypoints: passages,
-    graphPassageRoutes: passages.length > 0 ? [passages] : undefined,
+    portalWaypoints: portalWaypoints.length > 0 ? portalWaypoints : undefined,
+    graphPassageRoutes: graphPassageRoutes.length > 0 ? graphPassageRoutes : undefined,
     confidence: memory.localizationConfidence,
     frameEpoch,
     builtAtMs: nowMs,
@@ -816,7 +1353,6 @@ function evaluateReturnHomeLegacy(
     };
   }
 
-  // Try direct safe route (known free cells only) first, then relaxed A*
   const approachTargets: Waypoint[] = [
     HOME,
     { x: 0, y: 0.20 },
@@ -845,7 +1381,6 @@ function evaluateReturnHomeLegacy(
   }
   const hasUsefulBreadcrumbs = breadcrumbs.length >= 3 && straightM >= 0.6;
 
-  // Prefer reverse trusted breadcrumbs when direct safe route is unavailable or localization confidence is degraded
   const useBreadcrumbs = hasUsefulBreadcrumbs && (
     !safeRoute ||
     (memory.localizationConfidence < params.lowConfidenceThreshold && breadcrumbDistM <= (safeRoute.cost * costMap.res) * 1.5)
@@ -896,7 +1431,6 @@ function findPerimeterEndpoints(
     ];
     for (const { pt, side } of ends) {
       if (memory.isCoolingDown(pt, 'TracePerimeter', nowMs)) continue;
-      // Check if unknown cells exist near this endpoint (worth extending the perimeter)
       const ci = Math.floor(pt.x / grid.res);
       const cj = Math.floor(pt.y / grid.res);
       let unknown = 0;
@@ -919,12 +1453,13 @@ function findPerimeterEndpoints(
   return results;
 }
 
-function selectReference(
+function selectReferences(
   memory: SessionMemory,
   pose: Readonly<Pose>,
   nowMs: number,
   preferOlder: boolean,
-) {
+  maxCount: number,
+): ReliableReference[] {
   // Home is an odometry origin, not a physical surface to touch.
   const refs = memory.reliableReferences.filter(r => r.touches >= 1 && r.kind !== 'home');
   const scored = refs.map(ref => {
@@ -936,7 +1471,7 @@ function selectReference(
     return { ref, score };
   });
   scored.sort((a, b) => b.score - a.score || a.ref.id - b.ref.id);
-  return scored[0]?.ref;
+  return scored.slice(0, maxCount).map(s => s.ref);
 }
 
 function findStandoff(costMap: CostMap, anchor: Waypoint, headingRad: number, radiusM: number): Waypoint | undefined {

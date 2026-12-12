@@ -13,7 +13,7 @@ const { values } = parseArgs({ options: {
   noise: { type: 'string' }, out: { type: 'string' }, test: { type: 'boolean' },
   policy: { type: 'string' }, map: { type: 'string' },
   seconds: { type: 'string' }, v1: { type: 'boolean' },
-  variants: { type: 'string' }, 'seed-start': { type: 'string', default: '0' },
+  variants: { type: 'string' }, ablate: { type: 'string' }, 'seed-start': { type: 'string', default: '0' },
 } });
 const episodes = Number(values.episodes);
 const seedStart = Number(values['seed-start']);
@@ -35,14 +35,24 @@ const variants: Record<string, () => MissionOptions> = {
 const map = values.map ? offlineMap(values.map) : undefined;
 const model = values.policy ? offlinePolicy(values.policy) : undefined;
 if (map && !model) throw new Error('--map requires --policy');
+const ablations = values.ablate?.split(',') ?? [];
+if (ablations.some(name => (name !== 'map' && name !== 'memory') || !model || (name === 'map' && !map))) {
+  throw new Error('Ablations need the frozen model pair: --ablate map,memory');
+}
 if (model) {
   if ((model.manifest.metadata?.mapV2Sha256 ?? null) !== (map?.manifest.weights.sha256 ?? null)) {
     throw new Error('Provide the exact geometry model used for policy training');
   }
-  variants.gru = () => {
-    model.reset();
-    return { map, choose: frame => model.decide(Float32Array.from(frame.features), Uint8Array.from(frame.mask)) };
-  };
+  function gru(useMap: boolean, useMemory: boolean): MissionOptions {
+    model!.reset();
+    return { map: useMap ? map : undefined, choose: frame => {
+      if (!useMemory) model!.reset();
+      return model!.decide(Float32Array.from(frame.features), Uint8Array.from(frame.mask));
+    } };
+  }
+  variants.gru = () => gru(true, true);
+  if (ablations.includes('map')) variants['gru-no-map'] = () => gru(false, true);
+  if (ablations.includes('memory')) variants['gru-reset-memory'] = () => gru(true, false);
 }
 if (values.v1) {
   const policy = loadPolicy(resolve(import.meta.dir, '../artifacts/explore-policy'));

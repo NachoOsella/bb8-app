@@ -66,11 +66,32 @@ type NavigationOverlay = {
 
 const NO_ROUTE: Readonly<NavigationOverlay> = { plannedRoute: [], frontiers: [], goToTarget: null };
 const NOT_LIFTED = { lifted: false, autonomyNotice: null } as const;
+/**
+ * Every `autonomyNotice` text the runtime sets: why BB-8 stopped driving itself or must be put home,
+ * or how it arrived. The UI tells them apart by these values (`ui/notices.ts`), so change both together.
+ */
+export const AUTONOMY_NOTICE = {
+  lifted: 'BB-8 lifted \u2014 place at home',
+  reconnected: 'Reconnected \u2014 place at home',
+  sensorTimeout: 'Stopped: BB-8 stopped sending sensor data',
+  brainTimeout: 'Stopped: the phone fell behind',
+  brainError: 'Stopped: autonomy hit an error',
+  goToFailed: 'Could not reach target',
+  returnHomeFailed: 'Could not return home',
+  relocalizeFailed: 'Could not relocalize',
+  failed: 'Autonomy stopped',
+  /** Critical battery ended Patrol or autonomy. */
+  criticalBattery: 'Battery critical: BB-8 stopped driving itself',
+  patrolTimeLimit: 'Patrol ended after its time limit',
+  arrivedWithEvidence: 'Arrived home (evidence-supported)',
+  arrivedEstimated: 'Arrived home (estimated \u2014 verify spot)',
+} as const;
+
 /** Why the brain loop ended autonomy (ADR-031). */
 const BRAIN_STOP_TEXT: Record<BrainLoopEndReason, string> = {
-  'sensor-timeout': 'Stopped: BB-8 stopped sending sensor data',
-  'brain-timeout': 'Stopped: the phone fell behind',
-  'brain-error': 'Stopped: autonomy hit an error',
+  'sensor-timeout': AUTONOMY_NOTICE.sensorTimeout,
+  'brain-timeout': AUTONOMY_NOTICE.brainTimeout,
+  'brain-error': AUTONOMY_NOTICE.brainError,
 };
 
 type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: number; safeRoute: boolean }
@@ -330,7 +351,7 @@ export class Runtime {
           connection,
           ...this.liveMapState(),
           ...(keptMap
-            ? { lifted: true, autonomyNotice: { text: 'Reconnected \u2014 place at home', atMs: nowMs } }
+            ? { lifted: true, autonomyNotice: { text: AUTONOMY_NOTICE.reconnected, atMs: nowMs } }
             : { lastReanchorAtMs: null }),
           connectedDevice: this.snapshot.devices.find(device => device.id === id)
             ?? { id, name: null, rssi: null },
@@ -444,7 +465,12 @@ export class Runtime {
     this.controller.onPower(({ state, voltage, receivedAtMs }) => {
       this.telemetry.recordPower(state, voltage, receivedAtMs);
       this.log({ k: 'power', state, voltage }, receivedAtMs);
-      if (state === POWER_CRITICAL && this.cancelBrain('critical-battery')) void this.sendStop('brain');
+      if (state === POWER_CRITICAL) {
+        const driving = this.patrol !== undefined || this.autonomy !== undefined;
+        if (this.cancelBrain('critical-battery')) void this.sendStop('brain');
+        // Never silent (ADR-031); a gesture cut short needs no notice.
+        if (driving) this.update({ autonomyNotice: { text: AUTONOMY_NOTICE.criticalBattery, atMs: this.scheduler.now() } });
+      }
       if ((state === BATTERY_LOW || state === POWER_CRITICAL) && !this.batteryLowSaid) {
         this.batteryLowSaid = true;
         this.personality.react({ kind: 'lowBattery' });
@@ -1196,8 +1222,11 @@ export class Runtime {
     patrol.collision = false;
     if (!acceptOutput()) return;
     if (status === 'stopped') {
-      this.cancelPatrol(batteryState === POWER_CRITICAL ? 'critical-battery' : 'duration');
+      const critical = batteryState === POWER_CRITICAL;
+      this.cancelPatrol(critical ? 'critical-battery' : 'duration');
       void this.sendStop('brain');
+      const text = critical ? AUTONOMY_NOTICE.criticalBattery : AUTONOMY_NOTICE.patrolTimeLimit;
+      this.update({ autonomyNotice: { text, atMs: nowMs } });
     } else this.applyBrainCommand(command, nowMs);
   }
 
@@ -1255,9 +1284,9 @@ export class Runtime {
             this.personality.react({ kind: 'goalReached' });
           } else if (event.to === 'Manual' && event.reason === 'failed') this.personality.react({ kind: 'autonomyFailed' });
           if (event.to === 'Manual' && event.reason === 'failed') {
-            failureText = event.from === 'GoTo' ? 'Could not reach target'
-              : event.from === 'ReturnHome' ? 'Could not return home'
-              : event.from === 'Relocalize' ? 'Could not relocalize' : 'Autonomy stopped';
+            failureText = event.from === 'GoTo' ? AUTONOMY_NOTICE.goToFailed
+              : event.from === 'ReturnHome' ? AUTONOMY_NOTICE.returnHomeFailed
+              : event.from === 'Relocalize' ? AUTONOMY_NOTICE.relocalizeFailed : AUTONOMY_NOTICE.failed;
           }
           break;
         }
@@ -1271,8 +1300,8 @@ export class Runtime {
           break;
         case 'ReanchorRequested':
           reanchor = true;
-          if (event.arrivalConfidence === 'evidence') arrivalText = 'Arrived home (evidence-supported)';
-          else if (event.arrivalConfidence === 'estimated') arrivalText = 'Arrived home (estimated — verify spot)';
+          if (event.arrivalConfidence === 'evidence') arrivalText = AUTONOMY_NOTICE.arrivedWithEvidence;
+          else if (event.arrivalConfidence === 'estimated') arrivalText = AUTONOMY_NOTICE.arrivedEstimated;
           break;
         case 'PoseCorrection': {
           const applied = this.liveMap.applyPoseCorrection(event.dx, event.dy, nowMs);
@@ -1308,7 +1337,7 @@ export class Runtime {
       this.brainLoop.stop();
       if (nav.rl) this.ml.stopRlExplore();
     }
-    const notice = lifted ? { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs }
+    const notice = lifted ? { text: AUTONOMY_NOTICE.lifted, atMs: nowMs }
       : failureText ? { text: failureText, atMs: nowMs }
       : arrivalText ? { text: arrivalText, atMs: nowMs } : undefined;
     if (mode !== this.snapshot.mode || notice || cueText) this.update({

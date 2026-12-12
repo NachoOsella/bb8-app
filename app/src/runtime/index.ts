@@ -4,7 +4,7 @@ import { createRoomStorage } from './roomStorage';
 import type { AudioOutput } from './personality';
 import { createSessionStorage } from './sessionStorage';
 
-export { Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, type Steering } from './Runtime';
+export { AUTONOMY_NOTICE, Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, type Steering } from './Runtime';
 export type {
   ArrivalConfidence, Phase10Action, Phase10Decide, Phase10Stage, Phase10Status, ReturnRouteMode,
 } from '../brain/behaviors';

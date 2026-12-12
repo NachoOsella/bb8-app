@@ -71,7 +71,7 @@ STOP fires on touch-down (`Contact`), answers TalkBack's activate, and buzzes fo
 | 8 | Battery critical with nothing running | Battery critical. BB-8 won't drive itself until it's charged. | Dismiss | danger |
 | 9 | Battery low, once per connection | Battery low. Charge BB-8 soon. | Dismiss | warning |
 
-Banners are sticky: a dismissed event never returns, a condition's banner returns when its cause clears and comes back, and starting a new mode retires the notice about how the last one ended. Dismissals live in `NoticeProvider` above every screen, so a banner dismissed on the Map stays dismissed on Drive. Danger and warning banners are assertive live regions. Screens never repeat these banners; toasts that only make sense over the map stay in `MapNotice`. The runtime holds every notice text in `AUTONOMY_NOTICE`.
+Dismissing an error banner clears only that error (`lastError` and `sessionError` have separate clears), so one banner never erases another unseen. Banners are sticky: a dismissed event never returns, a condition's banner returns when its cause clears and comes back, and starting a new mode retires the notice about how the last one ended. Dismissals live in `NoticeProvider` above every screen, so a banner dismissed on the Map stays dismissed on Drive. Danger and warning banners are assertive live regions. Screens never repeat these banners; toasts that only make sense over the map stay in `MapNotice`. The runtime holds every notice text in `AUTONOMY_NOTICE`.
 
 ### Drive
 

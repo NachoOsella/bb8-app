@@ -159,7 +159,7 @@ describe('brain/ml Phase 10 parity, recurrence, and fail-closed gates', () => {
     });
 
     // Multi-step recurrence parity vs independent float64 reference.
-    let hRef = new Float64Array(PHASE10_POLICY_SCHEMA.gruHiddenDim);
+    let hRef: Float64Array = new Float64Array(PHASE10_POLICY_SCHEMA.gruHiddenDim);
     const firstRunLogits: Float32Array[] = [];
     for (const { f, m } of steps) {
       const out = new Float32Array(PHASE10_CANDIDATE_SLOTS);
@@ -190,7 +190,7 @@ describe('brain/ml Phase 10 parity, recurrence, and fail-closed gates', () => {
     for (let s = 0; s < steps.length; s++) {
       const out = new Float32Array(PHASE10_CANDIDATE_SLOTS);
       unwrap(policy.step(steps[s]!.f, steps[s]!.m, out));
-      expect(new Uint8Array(out.buffer)).toEqual(new Uint8Array(firstRunLogits[s]!.buffer));
+      expect(new Uint8Array(out.buffer)).toEqual(new Uint8Array(firstRunLogits[s]!.slice().buffer));
     }
   });
 

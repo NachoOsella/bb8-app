@@ -262,6 +262,7 @@ def _export_from_checkpoint(kind: str, checkpoint: Path, out_dir: Path, model_ve
         model.eval()
         metadata: dict[str, Any] = {
             'gates': {'sim': 'pending', 'real': 'pending'},
+            **ckpt.get('contract', {}),
             'actionSetVersion': POLICY_ACTION_SET_VERSION,
             'checkpoint': str(checkpoint),
         }

@@ -23,6 +23,8 @@ Example commands (from repository root; see docs/24-training.md):
 from __future__ import annotations
 
 import argparse
+import os
+import hashlib
 import json
 import math
 import platform
@@ -794,6 +796,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def train(args: argparse.Namespace) -> None:
+    geometry = os.getenv('BB8_PHASE10_MAP')
+    map_hash = None
+    if geometry:
+        folder = Path(geometry).resolve()
+        os.environ['BB8_PHASE10_MAP'] = str(folder)
+        map_hash = hashlib.sha256((folder / 'weights.bin').read_bytes()).hexdigest()
+        if json.loads((folder / 'manifest.json').read_text())['weights']['sha256'] != map_hash:
+            raise ValueError('Map v2 weights do not match the manifest')
+    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 2, 'bridgeVersion': 1,
+                'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -825,6 +837,9 @@ def train(args: argparse.Namespace) -> None:
     last_ckpt = run_dir / 'last.pt'
     if args.resume and last_ckpt.exists():
         state = torch.load(last_ckpt, map_location='cpu', weights_only=False)
+        if state.get('contract') != contract:
+            raise ValueError('Resume requires the original geometry weights and rollout contract')
+        gen.set_state(state['generator'])
         actor.load_state_dict(state['actor'])
         critic.load_state_dict(state['critic'])
         actor_opt.load_state_dict(state['actorOpt'])
@@ -840,7 +855,7 @@ def train(args: argparse.Namespace) -> None:
         print(f'resumed {args.run_name} at iteration {start_iter} (stage {curriculum.stage})', flush=True)
     else:
         config_info = {
-            'args': vars(args),
+            'args': vars(args), 'contract': contract,
             'gitRevision': git_revision(),
             'policyArchitecture': Phase10PolicyGRU.architecture,
             'featureVersion': POLICY_FEATURE_VERSION,
@@ -931,6 +946,7 @@ def train(args: argparse.Namespace) -> None:
                         'critic': critic.state_dict(),
                         'iteration': iteration,
                         'best': best,
+                        'contract': contract,
                         'training': {
                             'runName': args.run_name,
                             'bestIteration': iteration,
@@ -950,6 +966,7 @@ def train(args: argparse.Namespace) -> None:
             torch.save({
                 'actor': actor.state_dict(),
                 'critic': critic.state_dict(),
+                'contract': contract, 'generator': gen.get_state(),
                 'actorOpt': actor_opt.state_dict(),
                 'criticOpt': critic_opt.state_dict(),
                 'curriculum': curriculum.state_dict(),
@@ -1000,6 +1017,7 @@ def train(args: argparse.Namespace) -> None:
         metadata={
             'gates': {'sim': 'pending', 'real': 'pending'},
             'actionSetVersion': POLICY_ACTION_SET_VERSION,
+            **loaded['contract'],
             'training': loaded.get('training', summary),
         },
     )

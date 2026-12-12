@@ -98,9 +98,73 @@ export type Phase10Stats = {
   actions: number[];
 };
 
+export type CandidateDropReason =
+  | 'kept'
+  | 'duplicate'
+  | 'cooldown'
+  | 'unreachable'
+  | 'budget'
+  | 'must-return'
+  | 'truncated';
+
+/** Pre- and post-truncation candidate diagnostic record emitted in DecisionTrace. */
+export type CandidateTrace = Readonly<{
+  id: string;
+  action: Phase10Action;
+  target: readonly [number, number];
+  hypothesisId: number | null;
+  referenceId: number | null;
+  zoneId: number | null;
+  reachable: boolean;
+  distanceM: number;
+  travelTimeS: number;
+  homeCostS: number;
+  returnFromTargetUpperS: number | null;
+  infoGain: number;
+  expectedAreaM2: number;
+  uncertainty: number;
+  novelty: number;
+  heuristicScore: number;
+  preTruncRank: number | null;
+  slot: number | null;
+  dropReason: CandidateDropReason;
+}>;
+
+export type DecisionSelector = 'heuristic' | 'policy' | 'fallback' | 'controller';
+
+/** Read-only per-decision diagnostic trace (M0 instrumentation, raw unsaturated scalars). */
+export type DecisionTrace = Readonly<{
+  missionId: string;
+  sequence: number;
+  tMs: number;
+  frameEpoch: number;
+  mapRevision: number;
+  pose: readonly [number, number, number];
+  confidence: number;
+  activeZone: number | null;
+  remainingS: number;
+  homeEtaRawS: number | null;
+  homeEtaUpperS: number | null;
+  /** Remaining exploration margin in seconds (remainingS - requiredReturnS); <= 0 triggers budget return. */
+  reserveS: number;
+  routeId: number | null;
+  routeMode: string;
+  legalCount: number;
+  selectedSlot: number | null;
+  selectedAction: Phase10Action | null;
+  selectedBy: DecisionSelector;
+  returnReason: string | null;
+  candidates: readonly CandidateTrace[];
+}>;
+
+export type DecisionObserver = (trace: DecisionTrace) => void;
+
 export type Phase10ExploreOptions = {
   decide?: Phase10Decide;
   budgetMs?: number;
+  onDecision?: DecisionObserver;
+  useUnifiedHomePlan?: boolean;
+  missionId?: string;
 };
 
 /** Concrete reachable candidate produced by CandidatePlanner and exposed to heuristic or Phase10Decide. */

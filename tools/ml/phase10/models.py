@@ -6,6 +6,10 @@ Only change tensor layouts alongside the TypeScript code and a new architecture 
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import math
+
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -353,3 +357,568 @@ class MapCompleterV2(nn.Module):
         out.append(('head.weight', self.head.weight.permute(2, 3, 1, 0)))  # [7,16,1,1] -> [1,1,16,7]
         out.append(('head.bias', self.head.bias))
         return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Phase 12A / Spatial Policy v2 contract, ablations (L1, M1, S1/G1), and PrivilegedCriticV2.
+# Exact layer-for-layer mirror of app/src/shared/phase10.ts & app/src/brain/ml/phase10SpatialPolicy.ts.
+
+SPATIAL_V2_VERSION = 2
+SPATIAL_GRID_SIZE = 32
+SPATIAL_CHANNELS = 8
+SPATIAL_CELL_M = 0.10
+SPATIAL_PATCH_LEN = SPATIAL_GRID_SIZE * SPATIAL_GRID_SIZE * SPATIAL_CHANNELS  # 8192
+SPATIAL_PATCH_CHANNELS: tuple[str, ...] = (
+    'observedOccupied',
+    'observedFree',
+    'unknownOrOutOfCrop',
+    'visitRecency',
+    'trustedTrail',
+    'openingSupport',
+    'repeatContactsFailures',
+    'reliableReferences',
+)
+
+GRAPH_NEIGHBORS = 4
+GRAPH_NEIGHBOR_FEATURES: tuple[str, ...] = (
+    'costM',
+    'sinBearing',
+    'cosBearing',
+    'utility',
+    'unexploredBehind',
+    'traversableConfidence',
+    'failureCount',
+    'etaLog',
+)
+GRAPH_NEIGHBOR_DIM = len(GRAPH_NEIGHBOR_FEATURES)  # 8
+
+GRAPH_SUMMARY_FEATURES: tuple[str, ...] = (
+    'distantPendingZones',
+    'distantPendingWork',
+    'minDistantReturnEtaLog',
+    'graphConnectivity',
+)
+GRAPH_SUMMARY_DIM = len(GRAPH_SUMMARY_FEATURES)  # 4
+
+CANDIDATE_SCALAR_FEATURES_V2: tuple[str, ...] = (
+    'radialDistance',
+    'routeLength',
+    'routeCost',
+    'turnCount',
+    'sinBearing',
+    'cosBearing',
+    'expectedArea',
+    'infoGain',
+    'segmentUncertainty',
+    'etaLog',
+    'etaSaturated',
+    'etaUncertain',
+    'returnRisk',
+    'pendingWorkBehind',
+    'sideFailures',
+    'uncertaintyReduction',
+    'attempts',
+    'visits',
+    'confidence',
+    'novelty',
+    'heuristicScore',
+    'evidenceSupport',
+)
+CANDIDATE_V2_DIM = ACTION_COUNT + len(CANDIDATE_SCALAR_FEATURES_V2)  # 32
+
+SPATIAL_V2_MAX_WEIGHT_BYTES = 500_000
+SPATIAL_POLICY_V2_MODEL_ID = 'phase10-spatial-policy-v2'
+SPATIAL_POLICY_V2_ARCHITECTURE = 'phase10-spatial-policy-v2'
+SPATIAL_POLICY_V2_FEATURE_VERSION = SPATIAL_V2_VERSION
+SPATIAL_POLICY_V2_ACTION_SET_VERSION = SPATIAL_V2_VERSION
+
+SPATIAL_CONV0_OUT = 12
+SPATIAL_SEP1_OUT = 16
+SPATIAL_SEP2_OUT = 24
+SPATIAL_QUAD_DIM = 4 * SPATIAL_SEP2_OUT  # 96
+SPATIAL_EMBED_DIM = 32
+SPATIAL_CAND_EMBED_DIM = 32
+SPATIAL_GRAPH_EMBED_DIM = 16
+SPATIAL_GRU_HIDDEN_DIM = 64
+SPATIAL_SCORE_HIDDEN_DIM = 32
+SPATIAL_CTX_IN = (
+    GLOBAL_DIM
+    + SPATIAL_EMBED_DIM
+    + SPATIAL_CAND_EMBED_DIM * 2
+    + SPATIAL_GRAPH_EMBED_DIM
+    + GRAPH_SUMMARY_DIM
+)  # 132
+SPATIAL_SCORE_IN = SPATIAL_CAND_EMBED_DIM + SPATIAL_GRU_HIDDEN_DIM + SPATIAL_EMBED_DIM  # 128
+
+LINEAR_POLICY_ARCHITECTURE = 'phase10-linear-policy-l1'
+MLP_POLICY_ARCHITECTURE = 'phase10-mlp-policy-m1'
+
+
+def encode_log_eta(eta_s: float, t_max_s: float = 180.0) -> float:
+    """Log-compress ETA in seconds to [0, 1], matching encodeLogEta in app/src/shared/phase10.ts."""
+    if not math.isfinite(eta_s):
+        return 0.0 if eta_s == float('-inf') else 1.0
+    if not math.isfinite(t_max_s) or t_max_s <= 0.0:
+        return 1.0 if eta_s > 0.0 else 0.0
+    ratio = math.log1p(max(0.0, eta_s)) / math.log1p(t_max_s)
+    return min(1.0, max(0.0, ratio))
+
+
+def quantize_world_to_cell(coord_m: float, cell_m: float) -> int:
+    """World-to-cell quantization matching quantizeWorldToCell in app/src/brain/ml/phase10SpatialPolicy.ts."""
+    idx = math.floor(coord_m / cell_m + 1e-9)
+    return 0 if idx == 0 else int(idx)
+
+
+def spatial_v2_preprocessing_hash() -> str:
+    """Deterministic SHA-256 hash of the v2 spatial/candidate/graph feature schema."""
+    contract = {
+        'version': SPATIAL_V2_VERSION,
+        'gridSize': SPATIAL_GRID_SIZE,
+        'cellM': SPATIAL_CELL_M,
+        'spatialChannels': list(SPATIAL_PATCH_CHANNELS),
+        'globalFeatures': list(GLOBAL_FEATURES),
+        'actions': list(ACTIONS),
+        'candidateScalarFeaturesV2': list(CANDIDATE_SCALAR_FEATURES_V2),
+        'graphNeighbors': GRAPH_NEIGHBORS,
+        'graphNeighborFeatures': list(GRAPH_NEIGHBOR_FEATURES),
+        'graphSummaryFeatures': list(GRAPH_SUMMARY_FEATURES),
+    }
+    raw = json.dumps(contract, separators=(',', ':'), sort_keys=True).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _to_nchw_patch(spatial_patch: torch.Tensor) -> torch.Tensor:
+    """Accept either NCHW [B, 8, 32, 32] or NHWC [B, 32, 32, 8] and return contiguous NCHW."""
+    if spatial_patch.ndim != 4:
+        raise ValueError(f'expected 4D spatial_patch, got shape {tuple(spatial_patch.shape)}')
+    if spatial_patch.shape[1] == SPATIAL_CHANNELS and spatial_patch.shape[2] == SPATIAL_GRID_SIZE and spatial_patch.shape[3] == SPATIAL_GRID_SIZE:
+        return spatial_patch
+    if spatial_patch.shape[1] == SPATIAL_GRID_SIZE and spatial_patch.shape[2] == SPATIAL_GRID_SIZE and spatial_patch.shape[3] == SPATIAL_CHANNELS:
+        return spatial_patch.permute(0, 3, 1, 2).contiguous()
+    raise ValueError(
+        f'spatial_patch shape {tuple(spatial_patch.shape)} must be '
+        f'[B, {SPATIAL_CHANNELS}, {SPATIAL_GRID_SIZE}, {SPATIAL_GRID_SIZE}] or '
+        f'[B, {SPATIAL_GRID_SIZE}, {SPATIAL_GRID_SIZE}, {SPATIAL_CHANNELS}]'
+    )
+
+
+def _encode_candidates_v2_and_pool(
+    cand_fc1: nn.Linear,
+    cand_fc2: nn.Linear,
+    candidate_features: torch.Tensor,
+    candidate_mask: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Shared 2-layer candidate MLP over [B, 12, D] + masked mean & masked max aggregation."""
+    valid = candidate_mask > 0.5
+    valid_f = valid.to(candidate_features.dtype).unsqueeze(-1)
+    h1 = F.relu(cand_fc1(candidate_features))
+    cand_emb = F.relu(cand_fc2(h1)) * valid_f
+    valid_count = valid_f.sum(dim=1).clamp(min=1.0)
+    cand_mean = cand_emb.sum(dim=1) / valid_count
+    masked_for_max = cand_emb.masked_fill(~valid.unsqueeze(-1), MASKED_LOGIT)
+    has_valid = valid.any(dim=1, keepdim=True)
+    cand_max = torch.where(has_valid, masked_for_max.max(dim=1).values, torch.zeros_like(cand_mean))
+    return cand_emb, cand_mean, cand_max, valid
+
+
+def _encode_graph_neighbors_and_pool(
+    graph_fc1: nn.Linear,
+    graph_fc2: nn.Linear,
+    graph_neighbors: torch.Tensor,
+    graph_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Shared 2-layer graph-neighbor MLP over [B, 4, 8] -> masked mean [B, 16] (0 when no neighbors)."""
+    valid = graph_mask > 0.5
+    valid_f = valid.to(graph_neighbors.dtype).unsqueeze(-1)
+    h1 = F.relu(graph_fc1(graph_neighbors))
+    graph_emb = F.relu(graph_fc2(h1)) * valid_f
+    valid_count = valid_f.sum(dim=1)
+    has_valid = valid_count > 0.5
+    safe_denom = valid_count.clamp(min=1.0)
+    return torch.where(has_valid, graph_emb.sum(dim=1) / safe_denom, torch.zeros_like(graph_emb[:, 0]))
+
+
+class LinearPolicyNet(nn.Module):
+    """Ablation L1 (Section 9.2): permutation-equivariant linear model over candidate features and
+    centered pairwise differences relative to the masked candidate set mean.
+
+    Tests whether recalibrating linear weights over candidate features suffices before adding
+    non-linear MLP, recurrent memory, spatial context, or graph neighbors.
+    """
+
+    architecture = LINEAR_POLICY_ARCHITECTURE
+    feature_version = SPATIAL_V2_VERSION
+    action_set_version = SPATIAL_POLICY_V2_ACTION_SET_VERSION
+    hidden_size = 0
+
+    def __init__(self, candidate_dim: int = CANDIDATE_V2_DIM) -> None:
+        super().__init__()
+        self.candidate_dim = int(candidate_dim)
+        self.cand_linear = nn.Linear(self.candidate_dim, 1, bias=True)
+        self.diff_linear = nn.Linear(self.candidate_dim, 1, bias=False)
+
+    def init_hidden(self, batch_size: int, device: torch.device | None = None) -> torch.Tensor:
+        return torch.zeros((batch_size, 1), dtype=torch.float32, device=device)
+
+    def step(
+        self,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch = candidate_features.shape[0]
+        next_h = self.init_hidden(batch, device=candidate_features.device) if hidden is None else hidden
+        valid = candidate_mask > 0.5
+        valid_f = valid.to(candidate_features.dtype).unsqueeze(-1)
+        valid_count = valid_f.sum(dim=1, keepdim=True).clamp(min=1.0)
+        cand_mean = (candidate_features * valid_f).sum(dim=1, keepdim=True) / valid_count
+        diff = (candidate_features - cand_mean) * valid_f
+        raw_logits = (self.cand_linear(candidate_features) + self.diff_linear(diff)).squeeze(-1)
+        logits = raw_logits.masked_fill(~valid, MASKED_LOGIT)
+        return logits, next_h
+
+    def forward_sequence(
+        self,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        del step_mask
+        batch, seq_len, slots, dim = candidate_features.shape
+        flat_c = candidate_features.reshape(batch * seq_len, slots, dim)
+        flat_m = candidate_mask.reshape(batch * seq_len, slots)
+        flat_logits, _ = self.step(flat_c, flat_m)
+        h = self.init_hidden(batch, device=candidate_features.device) if hidden is None else hidden
+        return flat_logits.reshape(batch, seq_len, slots), h
+
+
+class MlpPolicyNet(nn.Module):
+    """Ablation M1 (Section 9.2): memoryless shared candidate MLP with masked set aggregation.
+
+    Tests whether non-linear per-candidate scoring + global/set context reaches strong performance
+    without recurrent memory (unlike R0 which only resets a GRU trained with memory).
+    """
+
+    architecture = MLP_POLICY_ARCHITECTURE
+    feature_version = SPATIAL_V2_VERSION
+    action_set_version = SPATIAL_POLICY_V2_ACTION_SET_VERSION
+    hidden_size = 0
+
+    def __init__(self, candidate_dim: int = CANDIDATE_V2_DIM) -> None:
+        super().__init__()
+        self.candidate_dim = int(candidate_dim)
+        ctx_in = GLOBAL_DIM + SPATIAL_CAND_EMBED_DIM * 2  # 80
+        score_in = SPATIAL_CAND_EMBED_DIM + SPATIAL_GRU_HIDDEN_DIM  # 96
+        self.cand_fc1 = nn.Linear(self.candidate_dim, SPATIAL_CAND_EMBED_DIM)
+        self.cand_fc2 = nn.Linear(SPATIAL_CAND_EMBED_DIM, SPATIAL_CAND_EMBED_DIM)
+        self.ctx_fc = nn.Linear(ctx_in, SPATIAL_GRU_HIDDEN_DIM)
+        self.score_fc1 = nn.Linear(score_in, SPATIAL_SCORE_HIDDEN_DIM)
+        self.score_fc2 = nn.Linear(SPATIAL_SCORE_HIDDEN_DIM, 1)
+
+    def init_hidden(self, batch_size: int, device: torch.device | None = None) -> torch.Tensor:
+        return torch.zeros((batch_size, 1), dtype=torch.float32, device=device)
+
+    def step(
+        self,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch = global_features.shape[0]
+        next_h = self.init_hidden(batch, device=global_features.device) if hidden is None else hidden
+        cand_emb, cand_mean, cand_max, valid = _encode_candidates_v2_and_pool(
+            self.cand_fc1, self.cand_fc2, candidate_features, candidate_mask
+        )
+        ctx = F.relu(self.ctx_fc(torch.cat([global_features, cand_mean, cand_max], dim=-1)))
+        ctx_exp = ctx.unsqueeze(1).expand(-1, CANDIDATE_SLOTS, -1)
+        score_in = torch.cat([cand_emb, ctx_exp], dim=-1)
+        raw_logits = self.score_fc2(F.relu(self.score_fc1(score_in))).squeeze(-1)
+        logits = raw_logits.masked_fill(~valid, MASKED_LOGIT)
+        return logits, next_h
+
+    def forward_sequence(
+        self,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        del step_mask
+        batch, seq_len, slots, dim = candidate_features.shape
+        flat_g = global_features.reshape(batch * seq_len, GLOBAL_DIM)
+        flat_c = candidate_features.reshape(batch * seq_len, slots, dim)
+        flat_m = candidate_mask.reshape(batch * seq_len, slots)
+        flat_logits, _ = self.step(flat_g, flat_c, flat_m)
+        h = self.init_hidden(batch, device=global_features.device) if hidden is None else hidden
+        return flat_logits.reshape(batch, seq_len, slots), h
+
+
+class SpatialPolicyNetV2(nn.Module):
+    """Phase 12A compact hybrid spatial + candidate-set + graph-neighbor recurrent policy (S1/G1).
+
+    Exact layer-for-layer PyTorch mirror of app/src/brain/ml/phase10SpatialPolicy.ts:
+      - Spatial encoder on 32x32x8: Conv3x3 (8->12, s2) + ReLU -> SepConv (12->16, s2)
+        -> SepConv (16->24, s2) -> 2x2 quadrant avg-pool (96, NHWC order) -> Linear(96->32) + ReLU.
+      - Shared 2-layer candidate MLP (32->32->32) + masked mean & masked max aggregation.
+      - Shared 2-layer graph-neighbor MLP (8->16->16) over 4 masked neighbors -> masked mean + 4 summary.
+      - GRUCell(64) combining global(16) + spatial(32) + candMean(32) + candMax(32) + graphMean(16) + summary(4).
+      - Shared per-candidate scoring head on [candEmb(32), next_h(64), spatialEmb(32)] -> 1 logit/slot.
+
+    Set `use_graph=False` for the S1 ablation (zeroes graph inputs while keeping the identical schema).
+    45,037 Float32 parameters = 180,148 bytes (well under the 500 KB budget).
+    """
+
+    architecture = SPATIAL_POLICY_V2_ARCHITECTURE
+    feature_version = SPATIAL_POLICY_V2_FEATURE_VERSION
+    action_set_version = SPATIAL_POLICY_V2_ACTION_SET_VERSION
+    hidden_size = SPATIAL_GRU_HIDDEN_DIM
+
+    def __init__(self, *, use_graph: bool = True) -> None:
+        super().__init__()
+        self.use_graph = bool(use_graph)
+        self.spatial_conv0 = nn.Conv2d(SPATIAL_CHANNELS, SPATIAL_CONV0_OUT, kernel_size=3, stride=2, padding=1, bias=True)
+        self.spatial_sep1 = SepConv(SPATIAL_CONV0_OUT, SPATIAL_SEP1_OUT, stride=2)
+        self.spatial_sep2 = SepConv(SPATIAL_SEP1_OUT, SPATIAL_SEP2_OUT, stride=2)
+        self.spatial_fc = nn.Linear(SPATIAL_QUAD_DIM, SPATIAL_EMBED_DIM)
+
+        self.cand_fc1 = nn.Linear(CANDIDATE_V2_DIM, SPATIAL_CAND_EMBED_DIM)
+        self.cand_fc2 = nn.Linear(SPATIAL_CAND_EMBED_DIM, SPATIAL_CAND_EMBED_DIM)
+
+        self.graph_fc1 = nn.Linear(GRAPH_NEIGHBOR_DIM, SPATIAL_GRAPH_EMBED_DIM)
+        self.graph_fc2 = nn.Linear(SPATIAL_GRAPH_EMBED_DIM, SPATIAL_GRAPH_EMBED_DIM)
+
+        self.ctx_fc = nn.Linear(SPATIAL_CTX_IN, SPATIAL_GRU_HIDDEN_DIM)
+        self.gru = nn.GRUCell(SPATIAL_GRU_HIDDEN_DIM, SPATIAL_GRU_HIDDEN_DIM)
+
+        self.score_fc1 = nn.Linear(SPATIAL_SCORE_IN, SPATIAL_SCORE_HIDDEN_DIM)
+        self.score_fc2 = nn.Linear(SPATIAL_SCORE_HIDDEN_DIM, 1)
+
+    def init_hidden(self, batch_size: int, device: torch.device | None = None) -> torch.Tensor:
+        return torch.zeros((batch_size, SPATIAL_GRU_HIDDEN_DIM), dtype=torch.float32, device=device)
+
+    def encode_spatial(self, spatial_patch: torch.Tensor) -> torch.Tensor:
+        x = _to_nchw_patch(spatial_patch)
+        x = F.relu(self.spatial_conv0(x))
+        x = self.spatial_sep1(x)
+        x = self.spatial_sep2(x)
+        quad = F.avg_pool2d(x, kernel_size=2, stride=2)  # [B, 24, 2, 2]
+        quad_nhwc = quad.permute(0, 2, 3, 1).reshape(x.shape[0], SPATIAL_QUAD_DIM)
+        return F.relu(self.spatial_fc(quad_nhwc))
+
+    def step(
+        self,
+        spatial_patch: torch.Tensor,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        graph_neighbors: torch.Tensor,
+        graph_mask: torch.Tensor,
+        graph_summary: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch = global_features.shape[0]
+        if hidden is None:
+            hidden = self.init_hidden(batch, device=global_features.device)
+        spatial_emb = self.encode_spatial(spatial_patch)
+        cand_emb, cand_mean, cand_max, valid = _encode_candidates_v2_and_pool(
+            self.cand_fc1, self.cand_fc2, candidate_features, candidate_mask
+        )
+        if self.use_graph:
+            graph_mean = _encode_graph_neighbors_and_pool(
+                self.graph_fc1, self.graph_fc2, graph_neighbors, graph_mask
+            )
+            g_summary = graph_summary
+        else:
+            graph_mean = torch.zeros((batch, SPATIAL_GRAPH_EMBED_DIM), dtype=global_features.dtype, device=global_features.device)
+            g_summary = torch.zeros_like(graph_summary)
+
+        ctx_in = torch.cat([global_features, spatial_emb, cand_mean, cand_max, graph_mean, g_summary], dim=-1)
+        gru_in = F.relu(self.ctx_fc(ctx_in))
+        next_h = self.gru(gru_in, hidden)
+
+        h_exp = next_h.unsqueeze(1).expand(-1, CANDIDATE_SLOTS, -1)
+        sp_exp = spatial_emb.unsqueeze(1).expand(-1, CANDIDATE_SLOTS, -1)
+        score_in = torch.cat([cand_emb, h_exp, sp_exp], dim=-1)
+        raw_logits = self.score_fc2(F.relu(self.score_fc1(score_in))).squeeze(-1)
+        logits = raw_logits.masked_fill(~valid, MASKED_LOGIT)
+        return logits, next_h
+
+    def forward_sequence(
+        self,
+        spatial_patch: torch.Tensor,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        graph_neighbors: torch.Tensor,
+        graph_mask: torch.Tensor,
+        graph_summary: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Unroll over [B, T, ...] sequences while freezing hidden state on padded steps (step_mask==0)."""
+        batch, seq_len = global_features.shape[0], global_features.shape[1]
+        h = self.init_hidden(batch, device=global_features.device) if hidden is None else hidden
+        outputs: list[torch.Tensor] = []
+        for t in range(seq_len):
+            logits_t, next_h = self.step(
+                spatial_patch[:, t],
+                global_features[:, t],
+                candidate_features[:, t],
+                candidate_mask[:, t],
+                graph_neighbors[:, t],
+                graph_mask[:, t],
+                graph_summary[:, t],
+                h,
+            )
+            if step_mask is not None:
+                active = (step_mask[:, t] > 0.5).unsqueeze(-1)
+                h = torch.where(active, next_h, h)
+            else:
+                h = next_h
+            outputs.append(logits_t)
+        return torch.stack(outputs, dim=1), h
+
+    def export_tensors(self) -> list[tuple[str, torch.Tensor]]:
+        """(name, tensor view in TypeScript NHWC / [in, out] layout) matching phase10SpatialPolicy.ts."""
+        return [
+            ('spatial_conv0.weight', self.spatial_conv0.weight.permute(2, 3, 1, 0)),      # [3, 3, 8, 12]
+            ('spatial_conv0.bias', self.spatial_conv0.bias),                              # [12]
+            ('spatial_sep1.dw.weight', self.spatial_sep1.dw.weight.permute(2, 3, 0, 1)),  # [3, 3, 12, 1]
+            ('spatial_sep1.dw.bias', self.spatial_sep1.dw.bias),                          # [12]
+            ('spatial_sep1.pw.weight', self.spatial_sep1.pw.weight.permute(2, 3, 1, 0)),  # [1, 1, 12, 16]
+            ('spatial_sep1.pw.bias', self.spatial_sep1.pw.bias),                          # [16]
+            ('spatial_sep2.dw.weight', self.spatial_sep2.dw.weight.permute(2, 3, 0, 1)),  # [3, 3, 16, 1]
+            ('spatial_sep2.dw.bias', self.spatial_sep2.dw.bias),                          # [16]
+            ('spatial_sep2.pw.weight', self.spatial_sep2.pw.weight.permute(2, 3, 1, 0)),  # [1, 1, 16, 24]
+            ('spatial_sep2.pw.bias', self.spatial_sep2.pw.bias),                          # [24]
+            ('spatial_fc.weight', self.spatial_fc.weight.t()),                            # [96, 32]
+            ('spatial_fc.bias', self.spatial_fc.bias),                                    # [32]
+            ('cand_fc1.weight', self.cand_fc1.weight.t()),                                # [32, 32]
+            ('cand_fc1.bias', self.cand_fc1.bias),                                        # [32]
+            ('cand_fc2.weight', self.cand_fc2.weight.t()),                                # [32, 32]
+            ('cand_fc2.bias', self.cand_fc2.bias),                                        # [32]
+            ('graph_fc1.weight', self.graph_fc1.weight.t()),                              # [8, 16]
+            ('graph_fc1.bias', self.graph_fc1.bias),                                      # [16]
+            ('graph_fc2.weight', self.graph_fc2.weight.t()),                              # [16, 16]
+            ('graph_fc2.bias', self.graph_fc2.bias),                                      # [16]
+            ('ctx_fc.weight', self.ctx_fc.weight.t()),                                    # [132, 64]
+            ('ctx_fc.bias', self.ctx_fc.bias),                                            # [64]
+            ('gru.weight_ih', self.gru.weight_ih.t()),                                    # [64, 192]
+            ('gru.bias_ih', self.gru.bias_ih),                                            # [192]
+            ('gru.weight_hh', self.gru.weight_hh.t()),                                    # [64, 192]
+            ('gru.bias_hh', self.gru.bias_hh),                                            # [192]
+            ('score_fc1.weight', self.score_fc1.weight.t()),                              # [128, 32]
+            ('score_fc1.bias', self.score_fc1.bias),                                      # [32]
+            ('score_fc2.weight', self.score_fc2.weight.t()),                              # [32, 1]
+            ('score_fc2.bias', self.score_fc2.bias),                                      # [1]
+        ]
+
+
+class PrivilegedCriticV2(nn.Module):
+    """Training-only recurrent asymmetric critic for Phase 12A Spatial Policy v2 (Section 9.5).
+
+    Strictly separate from SpatialPolicyNetV2: owns its own spatial, candidate, graph, and
+    privileged encoders with ZERO shared parameters or normalizers with the actor. Privileged
+    simulator truth enters ONLY this critic and is never exported to app artifacts.
+    """
+
+    hidden_size = SPATIAL_GRU_HIDDEN_DIM
+
+    def __init__(self, privileged_dim: int = PRIVILEGED_DIM) -> None:
+        super().__init__()
+        self.privileged_dim = int(privileged_dim)
+        self.spatial_conv0 = nn.Conv2d(SPATIAL_CHANNELS, SPATIAL_CONV0_OUT, kernel_size=3, stride=2, padding=1, bias=True)
+        self.spatial_sep1 = SepConv(SPATIAL_CONV0_OUT, SPATIAL_SEP1_OUT, stride=2)
+        self.spatial_sep2 = SepConv(SPATIAL_SEP1_OUT, SPATIAL_SEP2_OUT, stride=2)
+        self.spatial_fc = nn.Linear(SPATIAL_QUAD_DIM, SPATIAL_EMBED_DIM)
+
+        self.cand_fc1 = nn.Linear(CANDIDATE_V2_DIM, SPATIAL_CAND_EMBED_DIM)
+        self.cand_fc2 = nn.Linear(SPATIAL_CAND_EMBED_DIM, SPATIAL_CAND_EMBED_DIM)
+
+        self.graph_fc1 = nn.Linear(GRAPH_NEIGHBOR_DIM, SPATIAL_GRAPH_EMBED_DIM)
+        self.graph_fc2 = nn.Linear(SPATIAL_GRAPH_EMBED_DIM, SPATIAL_GRAPH_EMBED_DIM)
+
+        self.priv_fc = nn.Linear(self.privileged_dim, 16)
+        self.ctx_fc = nn.Linear(SPATIAL_CTX_IN + 16, SPATIAL_GRU_HIDDEN_DIM)
+        self.gru = nn.GRUCell(SPATIAL_GRU_HIDDEN_DIM, SPATIAL_GRU_HIDDEN_DIM)
+
+        self.val_fc1 = nn.Linear(SPATIAL_GRU_HIDDEN_DIM, SPATIAL_GRU_HIDDEN_DIM)
+        self.val_fc2 = nn.Linear(SPATIAL_GRU_HIDDEN_DIM, 1)
+
+    def init_hidden(self, batch_size: int, device: torch.device | None = None) -> torch.Tensor:
+        return torch.zeros((batch_size, SPATIAL_GRU_HIDDEN_DIM), dtype=torch.float32, device=device)
+
+    def step(
+        self,
+        spatial_patch: torch.Tensor,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        graph_neighbors: torch.Tensor,
+        graph_mask: torch.Tensor,
+        graph_summary: torch.Tensor,
+        privileged: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch = global_features.shape[0]
+        if hidden is None:
+            hidden = self.init_hidden(batch, device=global_features.device)
+        x = _to_nchw_patch(spatial_patch)
+        x = self.spatial_sep2(self.spatial_sep1(F.relu(self.spatial_conv0(x))))
+        quad = F.avg_pool2d(x, kernel_size=2, stride=2).permute(0, 2, 3, 1).reshape(batch, SPATIAL_QUAD_DIM)
+        spatial_emb = F.relu(self.spatial_fc(quad))
+        _cand_emb, cand_mean, cand_max, _valid = _encode_candidates_v2_and_pool(
+            self.cand_fc1, self.cand_fc2, candidate_features, candidate_mask
+        )
+        graph_mean = _encode_graph_neighbors_and_pool(
+            self.graph_fc1, self.graph_fc2, graph_neighbors, graph_mask
+        )
+        priv_emb = F.relu(self.priv_fc(privileged))
+        ctx_in = torch.cat(
+            [global_features, spatial_emb, cand_mean, cand_max, graph_mean, graph_summary, priv_emb],
+            dim=-1,
+        )
+        gru_in = F.relu(self.ctx_fc(ctx_in))
+        next_h = self.gru(gru_in, hidden)
+        value = self.val_fc2(F.relu(self.val_fc1(next_h))).squeeze(-1)
+        return value, next_h
+
+    def forward_sequence(
+        self,
+        spatial_patch: torch.Tensor,
+        global_features: torch.Tensor,
+        candidate_features: torch.Tensor,
+        candidate_mask: torch.Tensor,
+        graph_neighbors: torch.Tensor,
+        graph_mask: torch.Tensor,
+        graph_summary: torch.Tensor,
+        privileged: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch, seq_len = global_features.shape[0], global_features.shape[1]
+        h = self.init_hidden(batch, device=global_features.device) if hidden is None else hidden
+        values: list[torch.Tensor] = []
+        for t in range(seq_len):
+            val_t, next_h = self.step(
+                spatial_patch[:, t],
+                global_features[:, t],
+                candidate_features[:, t],
+                candidate_mask[:, t],
+                graph_neighbors[:, t],
+                graph_mask[:, t],
+                graph_summary[:, t],
+                privileged[:, t],
+                h,
+            )
+            if step_mask is not None:
+                active = (step_mask[:, t] > 0.5).unsqueeze(-1)
+                h = torch.where(active, next_h, h)
+            else:
+                h = next_h
+            values.append(val_t)
+        return torch.stack(values, dim=1), h

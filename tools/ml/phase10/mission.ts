@@ -86,6 +86,7 @@ export type MissionOptions = {
   map?: Phase10MapCompleterModel;
   classic?: boolean; baseline?: Pick<EpisodeOptions, 'decide' | 'completer'>; choose?: (frame: Frame) => number; lookahead?: boolean;
   impactNoiseDeg?: number; maxDurationMs?: number; localization?: boolean;
+  batteryRuntimeMs?: number; falseContactRate?: number;
   /** Measurement only. Not exposed to the policy or reward. */
   coverageSnapshots?: boolean;
 };
@@ -95,8 +96,15 @@ export type MissionOptions = {
 export function mission(spec: Scenario, options: MissionOptions = {}) {
   const world = scenario(spec);
   const hints = options.map && new GeometryHints(options.map);
-  const config: EpisodeOptions = { ...world, ...options.baseline, localization: options.localization ?? true, reward, maxDurationMs: options.maxDurationMs };
-  if (options.impactNoiseDeg !== undefined) config.noise = { ...world.noise, impactDirectionNoiseDeg: options.impactNoiseDeg };
+  const config: EpisodeOptions = {
+    ...world, ...options.baseline, localization: options.localization ?? true, reward,
+    maxDurationMs: options.maxDurationMs, batteryRuntimeMs: options.batteryRuntimeMs,
+  };
+  if (options.impactNoiseDeg !== undefined || options.falseContactRate !== undefined) config.noise = {
+    ...world.noise,
+    ...(options.impactNoiseDeg !== undefined && { impactDirectionNoiseDeg: options.impactNoiseDeg }),
+    ...(options.falseContactRate !== undefined && { headCollisionRate: options.falseContactRate }),
+  };
   let latest!: EpisodeView;
   let lastHeading = Math.PI / 2;
   let turns = 0;

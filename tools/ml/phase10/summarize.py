@@ -76,7 +76,7 @@ def main() -> None:
     p.add_argument('--reference', default='heuristic')
     args = p.parse_args()
     documents = [json.loads(path.read_text()) for path in args.reports]
-    provenance_keys = ('split', 'policyHash', 'mapHash', 'impactNoiseDeg', 'maxDurationMs')
+    provenance_keys = ('split', 'policyHash', 'mapHash', 'impactNoiseDeg', 'maxDurationMs', 'batteryRuntimeMs', 'falseContactRate')
     settings = {key: documents[0].get(key) for key in provenance_keys}
     if any({key: d.get(key) for key in provenance_keys} != settings for d in documents):
         raise ValueError('Cannot pool different splits, model hashes, or stress settings')

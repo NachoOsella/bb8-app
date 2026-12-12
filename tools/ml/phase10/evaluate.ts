@@ -10,7 +10,7 @@ import { mission, type MissionOptions } from './mission';
 
 const { values } = parseArgs({ options: {
   episodes: { type: 'string', default: '10' }, stages: { type: 'string', default: '1,2,3,4,5,6,7,8,9,10' },
-  noise: { type: 'string' }, out: { type: 'string' }, test: { type: 'boolean' },
+  noise: { type: 'string' }, 'battery-seconds': { type: 'string' }, 'false-contact-rate': { type: 'string' }, out: { type: 'string' }, test: { type: 'boolean' },
   policy: { type: 'string' }, map: { type: 'string' },
   seconds: { type: 'string' }, v1: { type: 'boolean' },
   variants: { type: 'string' }, ablate: { type: 'string' }, 'seed-start': { type: 'string', default: '0' },
@@ -20,10 +20,14 @@ const seedStart = Number(values['seed-start']);
 const stages = values.stages!.split(',').map(Number);
 const split = values.test ? 'test' : 'val';
 const impactNoiseDeg = values.noise === undefined ? undefined : Number(values.noise);
+const batteryRuntimeMs = values['battery-seconds'] === undefined ? undefined : 1000 * Number(values['battery-seconds']);
+const falseContactRate = values['false-contact-rate'] === undefined ? undefined : Number(values['false-contact-rate']);
 const maxDurationMs = values.seconds === undefined ? undefined : 1000 * Number(values.seconds);
 if (!Number.isInteger(episodes) || episodes < 1 || !Number.isInteger(seedStart) || seedStart < 0 || seedStart + episodes > 166666 ||
     new Set(stages).size !== stages.length || stages.some(s => !Number.isInteger(s) || s < 1 || s > 10) ||
     (impactNoiseDeg !== undefined && !(impactNoiseDeg >= 0 && impactNoiseDeg <= 360)) ||
+    (batteryRuntimeMs !== undefined && !(batteryRuntimeMs >= 15_000 && batteryRuntimeMs <= 960_000)) ||
+    (falseContactRate !== undefined && !(falseContactRate >= 0 && falseContactRate <= 1)) ||
     (maxDurationMs !== undefined && !(maxDurationMs > 0 && maxDurationMs <= 960000))) throw new Error('Invalid evaluation options');
 
 type Row = { stage: number; seed: number; variant: string; success: boolean; metrics: Record<string, number> };
@@ -72,7 +76,7 @@ for (const stage of stages) {
   for (let seed = seedStart; seed < seedStart + episodes; seed++) {
     for (const variant of chosen) {
       const { metrics, success } = mission({ stage, seed, split }, {
-        ...variants[variant]!(), impactNoiseDeg, maxDurationMs, coverageSnapshots: true,
+        ...variants[variant]!(), impactNoiseDeg, maxDurationMs, batteryRuntimeMs, falseContactRate, coverageSnapshots: true,
       });
       if (variant === 'heuristic' && !metrics.decisions) throw new Error('Phase 10 planner never reached a decision');
       rows.push({ stage, seed, variant, metrics, success });
@@ -123,5 +127,5 @@ const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includ
       interval95: sorted.length ? [sorted[25], sorted[974]] : null }];
   })) };
 });
-if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, summaries, paired, rows }, null, 2));
+if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, batteryRuntimeMs, falseContactRate, summaries, paired, rows }, null, 2));
 console.table(summaries);

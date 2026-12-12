@@ -113,6 +113,8 @@ export type EpisodeOptions = {
   /** Use the completer even if its manifest says untrained (timing runs only). */
   allowUntrainedCompleter?: boolean;
   maxDurationMs?: number;
+  /** Optional fixed virtual battery life for controlled robustness runs. */
+  batteryRuntimeMs?: number;
   /** "Better localization & return home" (doc 21): WallLineCorrector odometry and persistent ReturnHome. */
   localization?: boolean;
   /** Overrides on the episode's randomized noise (robustness runs, e.g. impactDirectionNoiseDeg). */
@@ -192,7 +194,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   const noise = { ...randomNoise(episodeSeed), ...options.noise };
   const simulator = new Simulator(room, episodeSeed, noise, options.dynamics);
   const batteryRng = createRng(mixSeed(episodeSeed, BATTERY_STREAM));
-  const batteryRuntimeMs = Math.round(BATTERY_MODEL.minRuntimeMs +
+  const batteryRuntimeMs = options.batteryRuntimeMs ?? Math.round(BATTERY_MODEL.minRuntimeMs +
     (BATTERY_MODEL.maxRuntimeMs - BATTERY_MODEL.minRuntimeMs) * batteryRng());
   const mapper = new BaselineMapper();
   const controller = new AutonomyController();

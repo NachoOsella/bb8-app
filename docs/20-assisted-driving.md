@@ -2,12 +2,12 @@
 
 Status (2026-12-11, branch `feat/rl-experience`): simulator dynamics, the assist, the learned dynamics estimator,
 the tools and the app wiring are in place. **The assist failed its simulator gate (§5), so the app does not offer
-it**: the Setup switch "Assisted driving" stays Off and says why. Nothing here was run on a BB-8 or a phone.
+it**: the switch Menu → Experimental → "Assisted driving" stays Off and says why. Nothing here was run on a BB-8 or a phone.
 The research this builds on is in the appendix, [doc 20a](20a-research-c-driving-experiments.md).
 
 ## 1. What changes for the user
 
-- Setup gets an **Assisted driving** switch (off by default, not persisted). Only when the shipped model's manifest
+- The Menu (Experimental, folded) gets an **Assisted driving** switch (off by default, not persisted). Only when the shipped model's manifest
   says the simulator gate passed, switching it on makes the joystick **slow down or bend by up to 75°** when BB-8's
   predicted path (with its latency, braking and sideways drift) would come within 3 cm of an obstacle already on the
   map. It never drives faster than the thumb and never moves with the stick released; STOP, battery, lift handling
@@ -195,12 +195,12 @@ not knowing the dynamics.
   finger moves in between reuse the last bend and slow-down. A decision over 40 ms turns it off until reconnect.
   The estimator's window is sampled at 10 Hz from the commands the controller actually sent.
 - Loading (`loadAssist`), from the bundled `dynamicsEstimator` manifest: `gates.nominalSim` not `passed` → the assist
-  is **unavailable** (Setup notice). `nominalSim` passed but `gates.sim` not → nominal ("typical") parameters. Both
+  is **unavailable** (Menu notice under the switch). `nominalSim` passed but `gates.sim` not → nominal ("typical") parameters. Both
   passed → learned.
 - Recording lines (`recorder/schema.ts`): `{"k":"assist","event":"loaded"|"unavailable","mode",…}` once per
   connection, and `{"k":"assist","event":"intervention","kind","speed","stickSpeed","bendDeg"}` on each change of
   intervention kind (repeated at most every 500 ms while it lasts). Replay and stats ignore them.
-- Setup row "Assisted driving" (styled like Predicted walls); Diagnostics block "Assisted driving" (state, last
+- Menu → Experimental row "Assisted driving" (a `ToggleRow` like Predicted walls, its notice under it); Diagnostics block "Assisted driving" (state, last
   intervention, notice). Snapshot fields `assistedDriving`, `assistModel`, `assistIntervention`, `assistNotice`.
 - Velocity comes from the streamed sample in the locator frame, which is the baseline mapper's map frame; with SLAM a
   correction can rotate the map frame and that rotation is not applied (§9).
@@ -224,7 +224,7 @@ realistic simulator dynamics opt-in**
 - *Decision*: add an opt-in realistic drive model to the simulator (`shared/dynamics.ts`, Simulator 4th argument;
   default unchanged). Add a predictive, map-aware joystick assist that can only slow the stick or bend it ≤ 75°,
   using only cells the mapper marked occupied, and an MLP that estimates the robot's dynamics from 3 s of commands
-  and samples. Ship both behind a Setup switch, off by default, offered only if the simulator gate (§5.1) recorded
+  and samples. Ship both behind a switch (then in Setup, now Menu → Experimental), off by default, offered only if the simulator gate (§5.1) recorded
   in the model manifest passed; the nominal assist has its own gate (`gates.nominalSim`), and if it fails nothing
   is offered, since a predictor that does not help is extra behaviour with no benefit.
 - *Why*: research-c showed a 13× bump reduction in Python with a perfect map and true pose; the owner asked for
@@ -278,7 +278,7 @@ With the current artifacts only rows 1–2 apply; rows 3–9 are for a build who
 
 | # | Action | Expected result | Pass |
 |---|---|---|---|
-| 1 | Connect. Setup → **Assisted driving**. | The switch stays **Off**; the notice says it did not pass its simulator gate. Diagnostics shows the same notice. | [ ] |
+| 1 | Connect. Menu → Experimental → **Assisted driving**. | The switch stays **Off**; the notice says it did not pass its simulator gate. Diagnostics shows the same notice. | [ ] |
 | 2 | Drive with the joystick for 30 s. | Driving is exactly as before. | [ ] |
 | 3 | Load a saved room, switch Assisted driving On, start recording. | Switch **On**; Diagnostics "On, learned dynamics" (or "typical dynamics"). | [ ] |
 | 4 | Drive at Med toward a mapped wall, thumb held still. | BB-8 slows and/or veers along the wall before reaching it; it never speeds up. | [ ] |

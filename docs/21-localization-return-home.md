@@ -1,11 +1,11 @@
 # 21 — Better localization & return home (heading-drift correction, wall re-anchoring, persistent ReturnHome)
 
-Status: implemented behind a Setup toggle, **off by default**; simulator gate in §6. Nothing here was run on the
+Status: implemented behind a Menu toggle (Experimental → **Better return home**), **off by default**; simulator gate in §6. Nothing here was run on the
 real BB-8 or a phone (§8).
 
 ## 1. What changes for the user
 
-With **Setup → Better localization & return home** on, the baseline map stops slowly rotating and stretching as
+With **Menu → Experimental → Better return home** on, the baseline map stops slowly rotating and stretching as
 BB-8 explores: every bump against a wall is used to measure how much BB-8's heading has drifted, the whole path is
 redrawn with that correction, and walls BB-8 has touched a few times pull its position back onto them. When the
 battery gets low (or exploration finishes), BB-8 **keeps trying to get home** instead of stopping with
@@ -91,7 +91,7 @@ ReturnHome runs and still end it at once; a 5-minute backstop ends retrying when
 
 ### 2.4 App integration
 
-- Setup: **Better localization & return home** (off by default, not persisted, like Predicted walls). Turning it
+- Menu → Experimental: **Better return home** (shown as "Better localization & return home" before ADR-049; off by default, not persisted, like Predicted walls). Turning it
   on takes effect the next time the map starts at home (connect, I'm at home, Reset map, loading a room).
 - Diagnostics → **Localization**: Correcting / Raw odometry (and why), turn bias (%), heading correction (°), bumps
   and the share that agree with square walls, the estimated bump-direction error (°), wall lines (seen / fixed),
@@ -109,7 +109,7 @@ ReturnHome runs and still end it at once; a 5-minute backstop ends retrying when
 - *Decision:* add a rule-based online estimator of the gyro turn bias from firmware collision directions
   (Manhattan-wall consistency, robust MAP fit, inlier-gated fallback to raw odometry), history re-integration and
   wall-line re-anchoring for the baseline mapper, plus a ReturnHome mode that retries (bug approach with back-off
-  and sidestep, relaxed replanning) until critical battery, STOP, a lift or 5 minutes. Both behind one Setup
+  and sidestep, relaxed replanning) until critical battery, STOP, a lift or 5 minutes. Both behind one Menu
   toggle, off by default.
 - *Why:* research A showed heading drift, not slip, causes most map error and the 9B return-home failures, and
   that a learned estimator has no headroom in the simulator (the remaining question is sim-to-real, which needs

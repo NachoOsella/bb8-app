@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { Gamepad } from '../../../modules/bb8-gamepad';
 import { GamepadDriver } from '../../runtime/gamepad';
-import { SPEED_VALUES } from '../components/SpeedSwitch';
+import { TOP_SPEEDS } from '../format';
 import { useRuntime } from './useRuntime';
 
 const TICK_MS = 100;
+/** The Top speed stops, slowest first, for the D-pad. */
+const SPEED_VALUES: readonly number[] = TOP_SPEEDS.map(speed => speed.value);
 
 /**
  * Drives BB-8 with a Bluetooth gamepad while the Drive screen is mounted (ADR-048). Returns the

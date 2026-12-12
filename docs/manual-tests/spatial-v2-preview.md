@@ -9,12 +9,12 @@ occupancy or writes motion commands directly.
    (`bunx --bun expo run:android` on an Android setup). Do not use a release build for this test.
 2. Use a clear, bounded floor away from edges. Connect with the robot at a marked home position
    and heading. It should stay still on connect. Check manual STOP first.
-3. In Setup, **Spatial v2 AI (Preview)** should be on. In Map tap **Explore (AI preview)**. After
-   the first learned decision, Diagnostics can show **Last decision: Spatial v2**. A guard can
+3. In Menu → Experimental, **Spatial v2 AI (preview)** should be on. In Map tap **Explore (AI)**. After
+   the first learned decision, Diagnostics can show **Decided by: Spatial v2**. A guard can
    still select an action without calling the model. If corrected localization is unavailable,
    follow the notice and re-anchor at home rather than assuming AI ran.
 4. While moving, tap STOP. Verify it stops immediately and doesn't resume by itself. To compare
-   with Classic, turn **Spatial v2 AI (Preview)** off in Setup and explicitly start Explore again.
+   with Classic, turn **Spatial v2 AI (preview)** off in Menu → Experimental and explicitly start Explore again.
 5. Record sessions separately with the same starting pose, note contacts, and measure the actual
    return distance. Do not infer physical reliability from the simulator.
 

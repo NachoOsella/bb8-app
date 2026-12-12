@@ -3,8 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Canvas, DashPathEffect, LinearGradient, Path, useCanvasSize, vec } from 'react-native-skia';
 import { measure, MODES } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, EDGE, fonts } from '../theme';
-import { Label, Reading } from './Type';
+import { colors, EDGE, space, type } from '../theme';
+import { Caption, Label, Reading } from './Type';
 
 const POINTS = 60; // 15 seconds of readings
 const TOP = 10; // room for the pins' heads
@@ -47,23 +47,26 @@ function Chart({ kept }: { kept: RefObject<Trace> }) {
   }, [points, width, height]);
 
   return (
-    <View style={styles.row}>
+    <View style={styles.column}>
       <View
         accessible accessibilityRole="image" accessibilityLabel="Speed over the last 15 seconds"
         style={styles.chart} onLayout={onLayout}
       >
         <Canvas style={StyleSheet.absoluteFill}>
-          <Path path={drawn.grid} style="stroke" strokeWidth={1} color={colors.lineDim}><DashPathEffect intervals={[1, 5]} /></Path>
+          <Path path={drawn.grid} style="stroke" strokeWidth={1} color={colors.hairline}><DashPathEffect intervals={[1, 5]} /></Path>
           <Path path={drawn.shake} color={colors.coralDeep} />
           <Path path={drawn.speed}>
             <LinearGradient start={vec(0, TOP)} end={vec(0, height)} colors={[colors.coral, `${colors.coral}59`]} />
           </Path>
-          <Path path={drawn.base} style="stroke" strokeWidth={1} color={colors.line} />
-          <Path path={drawn.pins} style="stroke" strokeWidth={1} color={colors.white} />
-          <Path path={drawn.heads} color={colors.white} />
+          <Path path={drawn.base} style="stroke" strokeWidth={1} color={colors.stroke} />
+          <Path path={drawn.pins} style="stroke" strokeWidth={1} color={colors.textPrimary} />
+          <Path path={drawn.heads} color={colors.textPrimary} />
         </Canvas>
       </View>
-      <ModeTab />
+      <View style={styles.legend}>
+        <Caption>Last 15 s. Bright: speed. Dark: shaking.</Caption>
+        <Driver />
+      </View>
     </View>
   );
 }
@@ -109,39 +112,28 @@ function Readings() {
 function Measured({ name, unit, children }: { name: string; unit?: string; children: ReactNode }) {
   return (
     <View accessible accessibilityLabel={`${name} ${String(children)} ${unit ?? ''}`} style={styles.measured}>
-      <Label>{name}</Label>
-      <Reading style={styles.value}>
+      <Reading>
         {children}
         {unit && <Text style={styles.unit}>{unit === '°' ? unit : ` ${unit}`}</Text>}
       </Reading>
+      <Label>{name}</Label>
     </View>
   );
 }
 
-/** Who is driving. */
-function ModeTab() {
+/** Who is driving: a word, where the trace's vertical tab used to be. */
+function Driver() {
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
   const own = mode === 'manual' ? null : MODES[mode];
-  return (
-    <View accessible accessibilityLabel={own?.label ?? 'Manual driving'} style={[styles.tab, own && styles.tabLit]}>
-      <View style={styles.tabText}>
-        <Label maxFontSizeMultiplier={1} color={own ? colors.inkOnCream : colors.white}>
-          {own?.tab ?? 'Manual'}
-        </Label>
-      </View>
-    </View>
-  );
+  return <Caption color={own ? colors.cream : colors.textSecondary}>{own?.label ?? 'You drive'}</Caption>;
 }
 
 const styles = StyleSheet.create({
-  panel: { flexGrow: 1, paddingHorizontal: EDGE, paddingVertical: 10, gap: 8 },
-  readings: { flexDirection: 'row', gap: 12 },
-  measured: { flex: 1 },
-  value: { fontSize: 26, lineHeight: 31 },
-  unit: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14 },
-  row: { flexGrow: 1, minHeight: 56, flexDirection: 'row', gap: 12 },
-  chart: { flex: 1 },
-  tab: { width: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.line },
-  tabLit: { backgroundColor: colors.cream },
-  tabText: { width: 70, alignItems: 'center', transform: [{ rotate: '-90deg' }] },
+  panel: { flexGrow: 1, paddingHorizontal: EDGE, gap: space.md },
+  readings: { flexDirection: 'row', gap: space.md },
+  measured: { flex: 1, gap: space.xs },
+  unit: { ...type.caption, color: colors.textSecondary },
+  column: { flexGrow: 1, minHeight: 96, gap: space.xs },
+  chart: { flex: 1, minHeight: 80 },
+  legend: { flexDirection: 'row', justifyContent: 'space-between', gap: space.sm },
 });

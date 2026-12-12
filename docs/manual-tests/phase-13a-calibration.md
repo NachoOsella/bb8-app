@@ -22,7 +22,7 @@ Related procedures: [phase-10](phase-10.md), [localization-return-home](localiza
 - [ ] Session recording enabled. **One recording per attempt.**
 - [ ] Tape measure (cm). Optional: an overhead video with a fixed scale, only with consent of anyone in frame.
 - [ ] Write down floor type (tile, wood, rug). **Never mix floor types in one session.**
-- [ ] Write down which switches are on: **Better localization & return home**, **Phase 10 autonomy (Exp)**.
+- [ ] Write down which switches are on: Menu → Experimental → **Better return home**, **Smarter exploring** (Phase 10).
 
 Stop the case at once if STOP, lift detection or manual control fails, and keep the recording. For
 other failures, write down the attempt and retry at most twice. Keep failed attempts; do not pick
@@ -81,10 +81,10 @@ visible motion and the video together.
 
 | # | Action | Expected result | Pass |
 |---|---|---|---|
-| C1 | Photograph the layout. Start a recording at the home cross with **Better localization** off and **Phase 10 autonomy (Exp)** off. Explore about 2 minutes, then press **Return home**. | Classic return runs. | [ ] |
+| C1 | Photograph the layout. Start a recording at the home cross with **Better return home** off and **Smarter exploring** off. Explore about 2 minutes, then press **Go home**. | Classic return runs. | [ ] |
 | C2 | When BB-8 stops, measure the distance from its centre to the cross (cm) **before moving it**. Write down whether the HUD declared arrival. | — | [ ] |
-| C3 | Repeat from the cross with **Better localization & return home** on. | — | [ ] |
-| C4 | Repeat with **Phase 10 autonomy (Exp)** on; let the budget or a manual request start the return. | The HUD shows the return reason and `Home · evidence` or `Home · estimated` only if it arrived. | [ ] |
+| C3 | Repeat from the cross with **Better return home** on. | — | [ ] |
+| C4 | Repeat with **Smarter exploring** on; let the budget or a manual request start the return. | The HUD card shows the return reason and, unfolded, *Home spot confirmed* or *Home spot estimated* only if it arrived. | [ ] |
 | C5 | Alternate the order of variants between blocks (for example A-B-C, then C-B-A) so battery level does not favour one. | — | [ ] |
 
 For each run, write down what started the return (manual, budget, battery, recovery), when the HUD
@@ -96,8 +96,8 @@ the physical distance and any human intervention.
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | D1 | Choose a wide doorway between two cleared areas. Measure its clear width (cm) and the home position. | — | [ ] |
-| D2 | With **Phase 10 autonomy (Exp)** on, explore from home. Press **Mark** at: doorway detected in the HUD, approach, physical crossing, new zone shown, return start, end. | — | [ ] |
-| D3 | After BB-8 has crossed, request **Return home**. Observe whether it reuses the doorway. Measure the final distance to the cross. | — | [ ] |
+| D2 | With **Smarter exploring** on, explore from home. Tap a recording mark (Bump, Corner or Slip: each saves a timestamped `mark` line; note which moment each tap was) at: doorway detected in the HUD card, approach, physical crossing, new zone shown, return start, end. | — | [ ] |
+| D3 | After BB-8 has crossed, request **Go home**. Observe whether it reuses the doorway. Measure the final distance to the cross. | — | [ ] |
 | D4 | Repeat letting the return start on its own. | — | [ ] |
 | D5 | In a later session, move a chair before starting (never during motion) and repeat D2–D4. | Contacts with the moved chair are recorded as unexpected; the robot still returns. | [ ] |
 

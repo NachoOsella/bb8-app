@@ -131,7 +131,7 @@ headingSphero = norm360(90 − θ_target·180/π)   with norm360(a) = ((a % 360)
 
 - **Battery:** state 3 (low) → `ReturnHome`; if that fails → `Idle`. State 4 (critical) → immediate `stop`.
 - **Global speed limit** for autonomous modes. `RlExplore` chooses actions, not motor commands; existing classical behaviors execute them and retain their safety checks.
-- Keep `Explore` as the default and fallback. `RlExplore` runs only when the user picks RL on the Map's Classic / RL switch, which appears only when both models validate and the policy's manifest records a passed simulator gate (ADR-028); it becomes a candidate for default only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
+- Keep `Explore` as the default and fallback. `RlExplore` runs only when the user picks RL under *Explore with* in Map options (Classic / RL), which appears only when both models validate and the policy's manifest records a passed simulator gate (ADR-028); it becomes a candidate for default only after its model beats the classical baseline in held-out simulator evaluation and real-session comparisons (doc 18).
 - **Robot lifted or overturned:** any one of these signals, each lasting longer than it does in normal driving:
   - free fall: acceleration magnitude < 0.45 g for 250 ms;
   - tipped or overturned: signed `az < 0.5 g` for 800 ms (upright reads +1 g, upside down −1 g);

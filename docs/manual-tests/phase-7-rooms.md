@@ -13,13 +13,13 @@
 
 | # | Action | Expected result | Pass |
 |---|---|---|---|
-| 1 | Day 1. Connect at home, open Map and run **Explore** for about 5 minutes, then **Return home**. | A map of part of the room is drawn. | [ ] |
+| 1 | Day 1. Connect at home, open Map and run **Explore** for about 5 minutes, then **Go home**. | A map of part of the room is drawn. | [ ] |
 | 2 | Tap **Rooms**. | The sheet says "This map is not saved" and lists no rooms. | [ ] |
 | 3 | Tap **Save room**, name it (for example "Living"), and save. | The room appears in the list with "Live", today's time and a size in meters. | [ ] |
 | 4 | Close the app completely and open it again. Connect, open Map, then Rooms. | "Living" is still listed. The live map is empty and not saved. | [ ] |
 | 5 | Day 2 (or at least a few hours later). Put BB-8 on the tape, facing the arrow. Connect, open Rooms, tap **Living**. | It asks you to put BB-8 on the home spot, facing the way it faced there. | [ ] |
 | 6 | Tap **BB-8 is at home**. | The Map sheet opens with day 1's map and BB-8 at home on it. Rooms now says "This map: Living". | [ ] |
-| 7 | Run **Explore** for about 5 minutes, then **Return home**. | New walls line up with day 1's walls; no wall appears doubled or turned. | [ ] |
+| 7 | Run **Explore** for about 5 minutes, then **Go home**. | New walls line up with day 1's walls; no wall appears doubled or turned. | [ ] |
 | 8 | In Rooms, tap **Save**. | "Living" now shows the new time and, if the map grew, a larger size. | [ ] |
 | 9 | Tap **Save as new**, name it "Test", then delete "Test" with **Delete** and confirm. | "Test" appears, then disappears; "Living" stays. | [ ] |
 | 10 | Start a recording, stop it after a few seconds, and share the session file. | Its first line has `"room":{"id":"room-…","startedAtHome":true}`. | [ ] |

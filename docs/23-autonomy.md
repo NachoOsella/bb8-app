@@ -1,6 +1,6 @@
 # 23 — Phase 10 Autonomy: Session Memory, Structural Hypotheses, Candidate Ranking, and HUD
 
-Status: robot-side autonomy and HUD implemented behind an explicit experimental opt-in (**Setup → Phase 10 autonomy (Exp)**, off by default, classic `Explore` fallback). Phase 11 planner modules (§10, ADR-034–ADR-039) run inside the same opt-in. Pure deterministic TypeScript in `app/src/brain/autonomy/`; no real-robot or phone verification yet (§9).
+Status: robot-side autonomy and HUD implemented behind an explicit experimental opt-in (**Menu → Experimental → Smarter exploring**, off by default, classic `Explore` fallback). Phase 11 planner modules (§10, ADR-034–ADR-039) run inside the same opt-in. Pure deterministic TypeScript in `app/src/brain/autonomy/`; no real-robot or phone verification yet (§9).
 
 ## 1. Overview and Layer Placement
 
@@ -21,7 +21,7 @@ Phase 10 upgrades autonomous exploration from reactive frontier-hopping + high-r
 - **`app/src/expression/`**, **`app/src/runtime/`**, **`app/src/ui/`**:
   - `Runtime.setPhase10Autonomy(on)` defaults to off on launch. [Model loading](24-training.md) requires both gates and corrected baseline localization.
   - Compatible with **Better localization & return home** (doc 21): `Runtime` forwards `liveMap.localizationState` into `BehaviorContext.localization` and keeps `persistentReturnHome` active.
-  - `RuntimeSnapshot.phase10` drives the Map HUD strip, next-target crosshair, Diagnostics block, and meaningful transitions through existing synthesized sounds, LED flashes, and safe gestures (`Expression.ts` / `Personality`).
+  - `RuntimeSnapshot.phase10` drives the Map's HUD card, Drive's task card, the next-target crosshair, Diagnostics block, and meaningful transitions through existing synthesized sounds, LED flashes, and safe gestures (`Expression.ts` / `Personality`).
 
 ## 2. Bounded Session Memory (`SessionMemory.ts`)
 
@@ -168,9 +168,9 @@ The return reserve and low-battery/manual return override still apply independen
 - **Brain events**: `Phase10Cue` (personality, below) and, only in `boundedCorrection` mode, `PoseCorrection` (`dx`, `dy` in m, ≤ 0.15 m), which the runtime applies through the wall-line localization path and logs as `diag loop-closure-correction` (§10.4).
 - **Runtime**: `runtime.setPhase10Autonomy(on: boolean)`, `RuntimeSnapshot.phase10Autonomy`, `RuntimeSnapshot.phase10`.
 - **HUD**:
-  - **Setup**: `Phase 10 autonomy (Exp)` toggle (default off).
-  - **Map**: compact HUD strip showing current intent (plus `(direct)` / `(breadcrumbs)` during return), confidence %, pending zones, target coordinates, and arrival support (`Home · evidence` vs `Home · estimated`); `MapCanvas` renders `phase10.nextTarget` when active.
-  - **Diagnostics**: `Phase 10 autonomy` block showing stage, intent, confidence, budget reserve, pending zones, arrival confidence, loop recoveries, and W/C/O hypothesis counts.
+  - **Menu → Experimental**: **Smarter exploring** switch (default off).
+  - **Map**: HUD card (top left) with the mode, the intent line (plus `(direct)` / `(breadcrumbs)` in the summary during return), the cue line and a low-confidence warning; a tap unfolds confidence, zones left, next target, route home and arrival support ("Home spot confirmed / estimated"); `MapCanvas` renders `phase10.nextTarget` when active. Drive's task card shows the same intent and cue lines (doc 09).
+  - **Diagnostics**: `Smarter exploring (Phase 10)` block showing stage, intent, confidence, budget reserve, pending zones, arrival confidence, loop recoveries, and W/C/O hypothesis counts.
 - **Personality cues** (`Phase10Cue`, kinds in `shared/phase10.ts` `PHASE10_CUE_KINDS`): every cue goes through the 13B `AutonomyCueGate` (`expression/autonomyCues.ts`, ADR-042; rules and sounds in doc 10 §13B), which may keep it quiet. The brain emits:
   - `openingDiscovered` when a crossing enters a zone with ≤ 2 visit samples or an `InvestigateOpening` crossing records a new zone; `cornerConfirmed` after a corner touch; `loopClosed` when a perimeter trace closes its loop (not the loop-closure engine of §10.4); `localizationDegraded` / `localizationRecovered` (confidence below 0.48 / back above the recovered threshold), `loopRecovery` (loop detector or ladder level 3), `returnHomeStarted`, and `arrivedHomeEvidence` / `arrivedHomeEstimated` from the arrival classification.
   - New in 13B: `openingSelected` the first time a decision picks `InvestigateOpening` for a given opening hypothesis; `obstacleProbed` when an `InspectObstacle` probe completes; `recoveryResolved` when the ladder level returns to 0; `goalsExhausted` once per mission when the return reason is `complete`.
@@ -196,7 +196,7 @@ All independent protections remain upstream of Phase 10:
 ## 10. Phase 11 planner modules
 
 All modules are pure and deterministic, bounded in memory, and never write `ChunkedGrid`, `CostMap`
-or SLAM state. They run only inside `Phase10Explore`, so they inherit the Setup opt-in (off by
+or SLAM state. They run only inside `Phase10Explore`, so they inherit the Menu → Experimental opt-in (off by
 default). `AutonomyController.startExplore` passes `decide`, `geometryHints` and `budgetMs`; the
 other `Phase10ExploreOptions` keep their defaults on the phone.
 

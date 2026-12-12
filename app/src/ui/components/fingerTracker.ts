@@ -17,8 +17,11 @@ export const touchesOnly = {
   disableReanimated: true, cancelsJSResponder: false, manualActivation: true,
 } satisfies PanGestureConfig;
 
-/** Follows the one finger that lands inside a circular well, ignoring every other finger. */
-export function trackFinger(size: number, { onDrag, onEnd }: Handlers) {
+/**
+ * Follows the one finger that lands inside a circular well, ignoring every other finger. `size` is
+ * read at every touch, so the well can change size without a new gesture (a new one would end the drag).
+ */
+export function trackFinger(size: () => number, { onDrag, onEnd }: Handlers) {
   let finger: number | undefined;
 
   const release = () => { finger = undefined; };
@@ -36,17 +39,18 @@ export function trackFinger(size: number, { onDrag, onEnd }: Handlers) {
     onTouchesDown: ({ changedTouches }) => {
       const touch = changedTouches[0];
       if (!touch || finger !== undefined) return;
-      const x = touch.x - size / 2;
-      const y = touch.y - size / 2;
+      const half = size() / 2;
+      const x = touch.x - half;
+      const y = touch.y - half;
       // The view is square. Its corners must stay dead: one of them is next to STOP, and a near
       // miss there would otherwise drive at full speed.
-      if (Math.hypot(x, y) > size / 2) return;
+      if (Math.hypot(x, y) > half) return;
       finger = touch.id;
       onDrag(x, y);
     },
     onTouchesMove: ({ changedTouches }) => {
       const touch = changedTouches.find(({ id }) => id === finger);
-      if (touch) onDrag(touch.x - size / 2, touch.y - size / 2);
+      if (touch) onDrag(touch.x - size() / 2, touch.y - size() / 2);
     },
     onTouchesUp: endIfLifted,
     onTouchesCancel: endIfLifted,

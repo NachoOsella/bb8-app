@@ -1,15 +1,21 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import type { ConnectionState } from '../../runtime';
+import { Button } from '../components/Button';
 import { Faceplate } from '../components/Faceplate';
-import { HeaderLink } from '../components/HeaderLink';
-import { HexButton } from '../components/HexButton';
 import { Scope } from '../components/Scope';
-import { Body, Title } from '../components/Type';
+import { MenuButton, TopBar } from '../components/TopBar';
+import { Body } from '../components/Type';
 import { connectionStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import type { SheetName } from '../sheets/Sheet';
-import { colors, fonts, space } from '../theme';
+import { colors, EDGE, space } from '../theme';
 
+/**
+ * No robot yet: find one and connect. The scope and the list show what is in reach; the dock, where
+ * STOP and the dial will be, holds the one thing this screen is for. Bluetooth off, permissions and
+ * reconnecting are banners in the notice slot, not repeated here.
+ */
 export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   const runtime = useRuntime();
   const scanning = useRuntimeSnapshot(snapshot => snapshot.scanning);
@@ -23,8 +29,7 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
   const targetId = connectingId ?? devices.find(({ id }) => id === chosenId)?.id ?? devices[0]?.id;
   const targetName = devices.find(({ id }) => id === targetId)?.name ?? 'BB-8';
   const connecting = connectingId !== undefined;
-  const status = reconnecting && connection.kind === 'disconnected'
-    ? { label: 'Connection lost \u2014 reconnecting…', color: colors.warning } : connectionStatus(connection);
+  const status = statusLine(connection, scanning, reconnecting);
 
   const connect = () => {
     if (connecting) void runtime.disconnect();
@@ -33,54 +38,44 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
 
   return (
     <Faceplate
-      header={(
-        <>
-          <Title>Find your BB-8</Title>
-          <Body accessibilityLiveRegion="polite" color={scanning ? colors.cyan : status.color}>
-            {scanning ? 'Scanning nearby…' : status.label}
-          </Body>
-          <View style={styles.links}>
-            <HeaderLink label="Stats" onPress={() => onOpen('sessions')} />
-            <HeaderLink label="Diagnostics" onPress={() => onOpen('diagnostics')} />
+      topBar={(
+        <TopBar
+          title="Find your BB-8"
+          trailing={<MenuButton onPress={() => onOpen('setup')} />}
+        />
+      )}
+      deck={{
+        dock: (
+          <View style={styles.dock}>
+            {/* With nothing to connect to yet, scanning is the one thing to do. */}
+            <Button
+              variant={targetId || scanning ? 'secondary' : 'primary'}
+              label={scanning ? 'Stop scan' : 'Scan'}
+              accessibilityLabel={scanning ? 'Stop scanning' : 'Scan for BB-8'}
+              disabled={connecting}
+              size="large"
+              onPress={() => void (scanning ? runtime.stopScan() : runtime.startScan())}
+              style={targetId ? styles.scan : styles.wide}
+            />
+            {targetId !== undefined && (
+              <Button
+                variant="primary"
+                size="large"
+                label={connecting ? 'Cancel' : `Connect ${targetName}`}
+                accessibilityLabel={connecting ? `${status?.text ?? ''} Cancel connecting to ${targetName}` : `Connect ${targetName}`}
+                onPress={connect}
+                style={styles.wide}
+              />
+            )}
           </View>
-        </>
-      )}
-      main={size => (
-        <HexButton
-          size={size}
-          fill={targetId ? colors.coralDeep : colors.panel}
-          pressedFill={colors.coralDim}
-          stroke={targetId ? colors.cream : colors.lineDim}
-          disabled={!targetId}
-          accessibilityLabel={connecting ? `${status.label} Cancel connecting to ${targetName}` : `Connect ${targetName}`}
-          accessibilityState={{ disabled: !targetId, busy: connecting }}
-          onPress={connect}
-        >
-          <Text maxFontSizeMultiplier={1.2} style={[styles.connect, !targetId && styles.unavailable]}>
-            {connecting ? status.label : 'Connect'}
-          </Text>
-          {targetId && (
-            <Body maxFontSizeMultiplier={1.2} color={colors.cream}>{connecting ? 'Tap to cancel' : targetName}</Body>
-          )}
-        </HexButton>
-      )}
-      side={size => (
-        <HexButton
-          size={size}
-          fill={colors.panel}
-          pressedFill={colors.pressed}
-          stroke={connecting ? colors.lineDim : colors.cyan}
-          disabled={connecting}
-          accessibilityLabel={scanning ? 'Stop scan' : 'Scan'}
-          accessibilityState={{ disabled: connecting }}
-          onPress={() => void (scanning ? runtime.stopScan() : runtime.startScan())}
-        >
-          <Text maxFontSizeMultiplier={1.2} style={[styles.scan, connecting && styles.unavailable]}>
-            {scanning ? 'Stop\nscan' : 'Scan'}
-          </Text>
-        </HexButton>
-      )}
+        ),
+      }}
     >
+      {status && (
+        <Body accessibilityLiveRegion="polite" numberOfLines={1} color={status.color} style={styles.status}>
+          {status.text}
+        </Body>
+      )}
       <Scope
         devices={devices}
         selectedId={targetId}
@@ -92,9 +87,20 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
   );
 }
 
+/**
+ * One line on what is happening. Work in progress reads in primary text, failures in danger. None
+ * while reconnecting: the banner above says it, with its way out.
+ */
+function statusLine(connection: ConnectionState, scanning: boolean, reconnecting: boolean): { text: string; color: string } | null {
+  if (reconnecting && connection.kind === 'disconnected') return null;
+  if (scanning && !('deviceId' in connection)) return { text: 'Scanning nearby…', color: colors.cyan };
+  const { label, color } = connectionStatus(connection);
+  return { text: label, color: color === colors.warning ? colors.textPrimary : color };
+}
+
 const styles = StyleSheet.create({
-  links: { flexDirection: 'row', gap: space.lg, marginTop: space.xs },
-  connect: { color: colors.white, fontFamily: fonts.medium, fontSize: 28, lineHeight: 34, textAlign: 'center' },
-  scan: { color: colors.white, fontFamily: fonts.medium, fontSize: 17, lineHeight: 21, textAlign: 'center' },
-  unavailable: { color: colors.muted },
+  status: { paddingHorizontal: EDGE, paddingTop: space.md },
+  dock: { flexDirection: 'row', gap: space.sm },
+  scan: { minWidth: 112 },
+  wide: { flex: 1 },
 });

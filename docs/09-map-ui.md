@@ -1,28 +1,124 @@
 # 09 — UI and live map
 
-> The [experimental autonomy HUD](23-autonomy.md) reports the current intent, target, pending zones and confidence. An estimated arrival does not confirm charging.
+> The [experimental autonomy HUD card](23-autonomy.md) reports the current intent, target, pending zones and confidence. An estimated arrival does not confirm charging.
 
-The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`.
+The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`. The look and structure are the **Quiet cockpit** (ADR-049): one skeleton for every screen, global safety notices, at most three keys in the action row, and the rules in [Visual direction](#visual-direction-quiet-cockpit).
 
 ## Screens
 
 | Screen | Contents | Phase |
 |---|---|---|
-| **Connect** | Bluetooth and permission status, list of `BB-…` devices with RSSI, connect button, clear errors | 1 |
-| **Drive** | Joystick dial, Stop, slim live readout (speed, session distance, mode), compact speed switch (Slow/Med/Fast), contextual Aim cue / Recording marks, and Aim / Patrol / Record / Map keys; compact battery header with Stats, Setup, and Disconnect links | 1–2 |
-| **Setup** | Secondary robot controls while connected: Steer from Me / BB-8, Aim shortcut, Follow my phone toggle (Me only), LED color picker, blue tail light toggle, **Predicted walls** research overlay toggle (Phase 9, off by default), and Diagnostics entry | 2, 9 |
-| **Map** | Live map, robot, layers, mode buttons (Explore, Go to, Return home, Patrol, Stop), **"I'm at home"** button, confidence, Classic / RL switch (Phase 9) | 4–6, 9 |
-| **Stats** | Two-tab sheet: **History** (current-connection live card, all-time distance/time/speeds/collisions/marks/records, recent-drives bar chart) and **Sessions** (per-session list with tap-to-inspect breakdown, share, confirmed delete) | 2 |
-| **Rooms** | Saved maps, rename, delete, "start from home" | 7 |
-| **Expression** | Test sounds and gestures; volume; current mood | 8 |
-| **Diagnostics** | 15 s live speed/shake trace, live sensor readings, last bump, average reply time, error count, **Models** notice (Phase 9: why a model is unavailable or was turned off; hidden while all is well), recent packets (hex) with Hold | 1–2, 9 |
-| **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection | ongoing |
+| **Connect** | Title *Find your BB-8*, **Menu** (offline: Stats, Diagnostics), one status line, the signal scope (closer to the middle = stronger signal) and the list of `BB-…` robots (name, id, dBm, selected mark; tap to choose). In the deck's place: **Scan** / **Stop scan** and **Connect {name}** (**Cancel** while connecting). With nothing found, Scan is the one primary button. Bluetooth off, permissions and reconnecting are banners in the notice slot | 1 |
+| **Drive** | Top bar with the robot's name, the status cluster and **Menu**. Stage: speed and this drive's distance (or, while BB-8 drives itself, the task card), the recording marks while recording, and **Top speed: Slow / Medium / Fast**. Action row: **Map**, **Aim**, **Record** (**Stop recording** while it runs). Deck: STOP and the joystick dial | 1–2 |
+| **Map** | Live map as the stage (the canvas fills everything between the top bar and the action row: about 360 × 380 dp at 360 × 780). On the canvas: the HUD card top left (while BB-8 drives itself, or for 10 s after it arrives home), Follow / Fit / More top right, map toasts and the pose line at the bottom. Action row: **Explore · Patrol · Go home**. More opens Map options (Rooms, I'm at home, layers, Explore with Classic / RL, Clear map) | 4–6, 9, 13B |
+| **Rooms** | Saved rooms (name, size, when saved, *Current* on the loaded one); **Save** / **Save as new** in the action row; a row tap opens Load, Rename, Delete under it; Load and Delete confirm in place with the answers in the action row | 7 |
+| **Menu** (sheet key `setup`) | Context line (robot name, battery voltage). **Driving**: Steer from Me / BB-8 with one line on what up means, Aim / Re-aim BB-8 (closes the Menu and starts aiming), Follow my phone (Me only). **Lights**: LED color (round swatches, tap or slide), Blue tail light. Rows to **Personality** (mood), **Stats** (recording count), **Diagnostics** (error count when > 0). **Experimental**, folded, says how many are on and turns warning-colored when a notice is up: Predicted walls (+ `mlNotice`), Assisted driving (+ `assistNotice`), Better return home (doc 21), Smarter exploring (Phase 10, doc 23). **Disconnect BB-8** at the bottom. Without a robot (from Connect) only Stats and Diagnostics, with a line that the rest appears once BB-8 is connected | 2, 9–10 |
+| **Personality** | Context line *BB-8 feels calm*. **Reactions**: Sounds, Volume (− / + in 10 % steps, only while sounds can play), Light flashes, Gestures after autonomy. **Try a sound** and **Try a gesture**: quiet chips; a gesture's chip is cream while it plays and a second tap stops it; sound chips are disabled without audio | 8 |
+| **Stats** | Segmented **History / Sessions (n)** pinned above the scroll. History: This connection (distance, driving, connected as large readings + one sentence: top speed, bumps and marks), All time (eight figures in two columns, no boxes), Recent drives (last 8 as cream bars on a baseline; a bar opens that recording), storage as a footnote. Sessions: list rows (label or date; duration, distance, bumps, marks, zeros omitted). A recording opens in place (`‹ Sessions` in the top bar): three readings, fact rows, Recording details folded (samples, BLE gaps, events, size, file name); **Share** (primary) and **Delete…**, confirmed in place | 2 |
+| **Diagnostics** | **Link**: connection, signal (dBm), average reply, errors, battery voltage and state, top speed with the raw caps Slow 50 / Medium 85 / Fast 140 of 255. **Live** (connected): 15 s speed and shake trace with bump pins and who is driving, the X/Y/Z sensor table, last bump. **Models** only with `mlNotice`. **Assisted driving** when on or with a notice. **Localization** when Better return home is on. **Smarter exploring (Phase 10)** when on or with a status: stage and intent, summary, confidence, recovery, budget, zones, arrival, loop recoveries, walls/corners/openings, return plan, last decision. **Packets (n)** newest first with Hold / Resume | 1–2, 9–10 |
+| **Settings** | Parameters (speeds, collision thresholds, particle count), automatic reconnection: not built; today's settings live in the Menu | ongoing |
 
-Navigation: there are no tabs and no navigation library. The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**: **Stats** (recordings + per-session/historical stats) or **Diagnostics**, reached from links in the header of Connect, or **Stats**, **Setup** (steering mode, lights, Predicted walls, Diagnostics link), and **Map** on Drive. Stats and Diagnostics survive connecting and losing the connection, and Close or Android's Back closes any sheet. With no robot, an open sheet fills the screen, so history and recordings remain accessible with BB-8 off. Over Drive it replaces the header and the middle only: **STOP and the joystick stay mounted and live**, which also lets you drive while reading sensors or adjusting Setup. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen. **Personality** opens from Setup: switches for sounds, volume, light flashes and gestures after autonomy, and keys that play each sound and gesture (ADR-027). It closes when the connection ends. **Rooms** opens from the Map sheet's **Rooms** chip: it lists the saved rooms (name, when saved, size), saves the live map (**Save** over the current room, **Save as new** with a name), loads a room after the user confirms BB-8 is on that room's home spot (ADR-026), and deletes one after an in-place confirmation. The Map, Rooms, Personality and Setup sheets exist only while connected: they close when the connection ends, and Map keeps the screen awake while open.
+### Navigation
 
-While recording, `RecordingPanel` appears in the Drive middle with elapsed time, event count, and the Bump, Corner, and Slip marks. The screen stays awake while recording or patrolling. Aim, Patrol, Record, and Map are keys above the dial; a running one is lit and reads Stop patrol or Stop rec. Marks fire on contact so they work with a thumb on the joystick.
+There are no tabs and no navigation library (ADR-049). The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**. Each sheet has a fixed parent (`PARENT` in `sheets/Sheet.tsx`):
 
-**Several fingers at once.** React Native on Android sends every finger to the view the *first* finger touched (`JSTouchDispatcher`), so a `Pressable` or `onTouchStart` never hears a second finger while the first holds the joystick. Anything that must work while driving therefore has its own gesture-handler gesture: the joystick and aim dial (`fingerTracker`), STOP and the marks (`Contact`, on touch), and the map's buttons (`useTap`). Set `cancelsJSResponder: false` on all of them. TalkBack sends no touches, so each also needs an accessibility action or an `onPress`.
+```text
+ Connect (no robot)                          Drive (robot ready)
+   top bar: Find your BB-8 · Menu              top bar: name · status · Menu
+   └─ Menu (offline) ─┬─ Stats                 ├─ Map ───────── Rooms
+                      └─ Diagnostics           │   └─ Map options (a panel, not a sheet)
+                                               └─ Menu ─┬─ Personality
+                                                        ├─ Stats
+                                                        └─ Diagnostics
+```
+
+- Back (`‹ Parent` in the top bar) and Android's Back go up one level: Rooms → Map; Personality, Stats and Diagnostics → Menu. `×` closes a top-level sheet (Map, Menu).
+- A sheet's body can own one inner Back level (`sheets/innerBack.ts`, `useProvideInnerBack`): Stats uses it for an opened recording, so the top bar reads `‹ Sessions` and Android's Back closes the recording first. Map options does the same on the Map: Back closes the panel before the sheet.
+- **Robot-only sheets** (`ROBOT_ONLY` = Map, Rooms, Personality): when the connection ends, a sheet gives way to its nearest ancestor that does not need the robot, or closes. The Menu is not robot-only: without a robot it shows only Stats and Diagnostics, so Personality falls back to it. Disconnect closes the Menu first, so the driver lands on Connect, not on the offline Menu.
+- With no robot, an open sheet fills the screen, so history and recordings stay reachable with BB-8 off. Over Drive a sheet replaces the top bar and the stage only: **STOP and the dial stay mounted and live**, and the dial shrinks to its compact size without remounting, so BB-8 keeps driving (or patrolling) while you read sensors or change a setting. Unmounting the joystick stops the robot and ends Patrol, so never put it behind another screen.
+- Questions in sheets (Disconnect, Delete recording, Load or Delete a room, Clear map, Go anyway) are asked in place, in the action row or under the list, never as a dialog over STOP.
+- `AppShell` keeps the screen awake while the Map is open, in every autonomous mode and while recording.
+
+### The skeleton
+
+Every screen is one column (`components/Faceplate.tsx`):
+
+| Zone | Content |
+|---|---|
+| **Top bar** (`TopBar`) | Title (truncates first), the **status cluster** and one trailing button (Menu on Drive and Connect, `×` on a top sheet, `‹ Parent` on a child sheet, nothing while aiming). The cluster is information only: recording dot and clock, battery dot and word (Charging, OK, Low, Critical; never color alone), and, on Drive, **Gamepad** while a Bluetooth gamepad is connected (ADR-048; TalkBack reads its name). The voltage is in the Menu's context line and Diagnostics. |
+| **Notice slot** | One global banner, else the screen's own hint (Drive's Aim hint), else nothing (it then takes no room). |
+| **Stage** | The screen's content. It takes the room left, gives it up to banners, large text and short phones, and clips; the deck never gives up room. |
+| **Action row** | Up to three `Button`s, at most one primary. A question borrows it for its two answers. |
+| **Deck** | While connected: **STOP**, a 96 dp red octagon (88 below 760 dp) at the same bottom-left place on every screen and sheet, and the dial at the right, full size on Drive (`min(240, 0.66 × width, 0.31 × height)`) and 168 dp while a sheet is open. The dial is raised above STOP's bottom only as far as keeping 24 dp between the two demands (46 dp on a 360 × 780 phone, none from about 384 dp wide; `deck.ts`). On Connect the deck's place holds Scan and Connect instead. |
+
+STOP fires on touch-down (`Contact`), answers TalkBack's activate, and buzzes for 20 ms (`Vibration`, also under reduced motion). The `main(size)` render prop returns the Joystick or AimDial for both sizes at the same tree position; both read their size from a ref, so a new size never rebuilds the gesture or ends the drag.
+
+### Global notices
+
+`ui/notices.ts` picks, from the snapshot alone, the one banner every screen shows under its top bar (`components/NoticeSlot.tsx`), highest priority first:
+
+| # | When | Text (short) | Action | Severity |
+|---|---|---|---|---|
+| 1 | Reconnecting after a drop (ADR-024) | Connection lost. Reconnecting to BB-8… | Stop trying (disconnects) | warning |
+| 2 | `lifted` (or reconnected with the map kept) | BB-8 was lifted. Put it on its home spot, facing the way it started. | **I'm at home** | danger |
+| 3 | Autonomy ended by a failure or the brain loop (ADR-031) | BB-8 stopped driving itself: the phone fell behind. / Couldn't reach that spot. / Couldn't return home. | Dismiss | danger |
+| 3b | Critical battery stopped autonomy or Patrol (new runtime notice) | Battery critical. BB-8 stopped driving itself. Charge it before the next run. | Dismiss | danger |
+| 3c | Patrol reached its time limit (new runtime notice) | Patrol ended after its time limit. | Dismiss | warning |
+| 4 | `lastError` (Bluetooth off, permissions, protocol errors; `format.ts`) | The error's message | Dismiss | danger |
+| 5 | `sessionError` | Recording problem: … | Dismiss | warning |
+| 6 | Localization `Lost` and not re-anchored since | BB-8 isn't sure where it is. Bring it home and tap I'm at home. | Dismiss | warning |
+| 7 | Arrived home, spot estimated | Arrived home, but the spot is estimated. Check BB-8 is on it. | OK | success |
+| 8 | Battery critical with nothing running | Battery critical. BB-8 won't drive itself until it's charged. | Dismiss | danger |
+| 9 | Battery low, once per connection | Battery low. Charge BB-8 soon. | Dismiss | warning |
+
+Dismissing an error banner clears only that error (`lastError` and `sessionError` have separate clears), so one banner never erases another unseen. Banners are sticky: a dismissed event never returns, a condition's banner returns when its cause clears and comes back, and starting a new mode retires the notice about how the last one ended. Dismissals live in `NoticeProvider` above every screen, so a banner dismissed on the Map stays dismissed on Drive. Danger and warning banners are assertive live regions. Screens never repeat these banners; toasts that only make sense over the map stay in `MapNotice`. The runtime holds every notice text in `AUTONOMY_NOTICE`.
+
+### Drive
+
+The Drive stage has fixed slots, so nothing shifts when something appears: the readings at the top (speed in the display size, this drive's distance beside it, each named under its value), the recording marks (**Bump**, **Corner**, **Slip**; they fire on contact) while recording, with the event count or "Corner marked" above them, and the **Top speed** segmented control (Slow 50, Medium 85, Fast 140; the numbers are not shown) just above the action row. When room runs short (a banner, a short window) the spacing, the "Top speed" name and the marks' line give way first; then the readings drop their names, then the values (`DriveScreen.tsx` `FITS`). The recording clock is in the status cluster. The action row is **Map**, **Aim** and **Record**; Record reads **Stop recording** while it runs. The three keys keep fixed widths (1 : 1 : 2), so no key moves when Record's label changes. Until BB-8 is aimed (Steer from Me), the notice slot shows the Aim hint "Up is the way BB-8 first faced. Aim it so up is away from you." and the Aim key has a cream outline. "Manual" is never shown. There is no speed trace on Drive: it is in Diagnostics.
+
+**While BB-8 drives itself** the readings give their slot to a task card (`components/TaskCard.tsx`): the running mode (Patrolling, Exploring, Finding its place, Going to a spot, Returning home), one stop key named by what it does (Stop patrol, Stop exploring, Stop, Cancel, Stop going home), Phase 10's intent line (or a plain line per mode), the last autonomy cue for 4 s in cyan, and "Touch the dial to take over." Patrol starts from the Map; its stop key is on Drive too.
+
+**Aiming**: the top bar reads "Aim BB-8" with no trailing button, the stage shows the instruction (its second line only with room) and the heading, the action row holds **Cancel** and **Set forward** (primary), and the top speed control hides. STOP stays.
+
+### Map sheet
+
+**Top bar.** "Map", the status cluster and `×`. No subtitle: the pose is on the canvas, and a lost position is a global banner.
+
+**Stage = the canvas.** Pan, pinch, tap-to-go and long-press (see [Interaction](#interaction)). Over it, 12 dp in from its edges:
+
+- **HUD card** (top left, `components/MapHud.tsx`), shown while `mode !== 'manual'`, and for 10 s after an arrival home with Phase 10. Lines: a status label with a cream running square (Exploring, Patrolling, Going to a spot, Returning home, Finding its place; after an arrival *Arrived home* with a cyan dot for evidence, amber for estimated); the intent line (`phase10.intentSummary`, else a plain sentence per mode: "Mapping the room by itself.", "Wandering and turning away from bumps.", "Heading to the spot you tapped.", …); the cue line in cyan for 4 s (`autonomyCue.text`); and, below 48 % confidence, "Unsure of its position (41%)" in the warning color. With Phase 10 the card is a button (`useTap`; `+` / `−` at the label's end): a tap unfolds "Position 74% sure", "2 zones left to see", "Next stop 0.86, 2.00 m", "Route home: direct / back along its trail" and "Home spot confirmed / estimated", and folds again. At most 216 dp wide.
+- **Follow / Fit / More** (top right, `components/MapButtons.tsx`): one 72 dp column of three 48 dp gesture-handler taps. Follow is lit (cream) while following, on when the map opens; panning or Fit turns it off. Fit frames the robot and every mapped chunk inside the room the overlays leave (`MapCanvas fitInsets`), so nothing it fits sits under the buttons or the pose line.
+- **Pose line** (bottom left, caption size, secondary): "84% sure · 1.20, −0.35 m · 92°". Confidence only when the mapper scores it; *Lost* in the danger color when SLAM is lost.
+- **Map toasts** (`MapNotice`, a compact `Notice`, above the pose line, 2–3 s, never safety): Position set to home / recovered / corrected (> 10 cm jump), Arrived home, replies to taps ("BB-8 is already there", "No way to that spot", "Can't explore right now", "Can't patrol right now", "No way home", "Battery critical: charge BB-8 first", the last ones in warning), the long-press readout ("Wall: 77% chance of a wall, L +1.20"), and once per open on an empty map "Drive or tap Explore to start a map".
+- **Questions** (Go anyway for an occupied or unexplored spot; Clear map) show as an info notice over the canvas bottom, in place of the toast and pose line, and their two answers borrow the action row (Cancel / Go anyway; Keep map / Clear map in the danger style). A lifted BB-8 drops a pending Go-anyway question; a tap off the Clear question is a no.
+
+**Action row** (`components/StageActions.tsx`, the same place and spacing as Faceplate's row):
+
+| State | Keys |
+|---|---|
+| Manual | **Explore** (primary) · **Patrol** · **Go home** |
+| Exploring, following a wall, finding its place | **Stop exploring** (lit) · Go home |
+| Patrolling | **Stop patrol** (lit) · Go home |
+| Going to a spot | **Stop going there** (lit) · Go home |
+| Returning home | **Stop going home** (lit) |
+| A question | its two answers |
+
+A key that cannot start (critical battery, no route) stays enabled and answers with a toast. Patrol starts here (runtime `startPatrol` / `stopPatrol`, unchanged).
+
+**Map options** (More, `components/MapOptions.tsx`): a panel over the canvas only (top bar, action row and deck stay), closed by **Done** or Android's Back. *Room*: **Rooms ›** ("This map: Living room" / "This map is not saved") and **I'm at home** (re-anchor; also the lifted banner's action). *Show*: layer chips Path, Bumps, Grid, Frontiers, Cloud (only with SLAM particles), Guesses (only with Phase 10 hypotheses); all on when the sheet opens, not persisted. *Explore with*: Classic / RL (`PolicySwitch`, only when `rlAvailable`). **Clear map** (danger) asks in the action row. Predicted walls is a switch in Menu → Experimental (a runtime setting, not a map toggle).
+
+### Rooms
+
+Opened from Map options → Rooms; `‹ Map` and Android's Back return to the Map. Top bar subtitle "This map: {name}" / "This map is not saved". Rows: name, "4.8 × 5.6 m, saved Dec 12, 11:05 PM", and a cream *Current* mark on the room the live map belongs to. A row tap opens **Load · Rename · Delete** under it (the row turns raised); a second tap closes it. Action row: **Save** (primary, over the current room) with **Save as new**, or **Save room** when the map is not saved; a name field ("Name this room", placeholder "Room N", 40 characters) takes the stage top with Cancel / Save. **Rename** uses the same field with Cancel / Rename (`Runtime.renameRoom`: only the saved name changes, ADR-026). **Load** asks in place ("Load Kitchen?" + "Put BB-8 on Kitchen's home spot, facing the way it faced there. Its map replaces this one.") with Cancel / **BB-8 is at home**, and returns to the Map once loaded (ADR-026). **Delete** asks in place ("Delete Kitchen?" + "The map you see now stays.") with Cancel / Delete (danger). A save shows "Saved {name}" (success) for 3 s and `roomError` a warning, both at the top of the list. While `roomBusy` the action row's keys are disabled. Empty: "No saved rooms yet. Map a room, then save it here. …"
+
+### Menu
+
+**Disconnect asks in place** (a question under the list with Stay connected / Disconnect) only when something would be lost: while recording, or when the live map has a path and is not saved to a room (`room === null && mapPath.length > 0`). A saved room edited since is not detected (no runtime flag). Scrolling sheets use Pressables (`ListRow`, `ToggleRow`, `ChoiceTrack`, chips) so a scroll never fires them; `Segmented` (gesture-handler) is used only outside a scroll (Top speed, the Stats tabs). Firmware version is not shown: it is not in the runtime snapshot.
+
+### Several fingers at once
+
+React Native on Android sends every finger to the view the *first* finger touched (`JSTouchDispatcher`), so a `Pressable` or `onTouchStart` never hears a second finger while the first holds the joystick. Anything that must work while driving therefore has its own gesture-handler gesture: the joystick and aim dial (`fingerTracker`), STOP and the recording marks (`Contact`, on touch), and every `Button` and `Segmented` segment, the map buttons and the HUD card (`useTap`). Set `cancelsJSResponder: false` on all of them. TalkBack sends no touches, so each also needs an accessibility action (`activate`) or an `onPress`. A `Button` does not belong inside a long `ScrollView` (scrolling does not cancel it): use `ListRow` / `ToggleRow` there. The Connect list rows stay `Pressable` (they are in a scroll view).
 
 ## UI snapshot
 
@@ -101,8 +197,8 @@ This makes cost proportional to what changes, not map size.
 
 1. Background grid (every 50 cm) and scale.
 2. Confirmed occupancy map.
-3. Predicted walls (Phase 9, ADR-028): cells the map completer predicts at or above its threshold, as a faint fill with diagonal hatching in the wall color, never solid like confirmed walls. Drawn only while Setup → **Predicted walls** is on; a new prediction arrives about every 2 s. Display only: the cells never block a route, and add no route cost while the model's real-room gate is pending.
-4. Structure hypotheses (Phase 13B, Phase 10 autonomy only): the walls, doorways and wall gaps Phase 10 *guesses*, in lavender (`colors.guess`, used for nothing else), always at low opacity and never solid like a confirmed wall. Inferred walls are long dashes; a candidate doorway or wall gap is a faint dotted line across the passage; a doorway BB-8 has been through is a thin solid lavender link. Toggled with the **Guesses** chip, shown only while a Phase 10 status exists. Display only: hypotheses never change occupancy or block A* (doc 23). Paths rebuild only when the brain's hypotheses `revision` moves.
+3. Predicted walls (Phase 9, ADR-028): cells the map completer predicts at or above its threshold, as a faint fill with diagonal hatching in the wall color, never solid like confirmed walls. Drawn only while Menu → Experimental → **Predicted walls** is on; a new prediction arrives about every 2 s. Display only: the cells never block a route, and add no route cost while the model's real-room gate is pending.
+4. Structure hypotheses (Phase 13B, Phase 10 autonomy only): the walls, doorways and wall gaps Phase 10 *guesses*, in lavender (`colors.guess`, used for nothing else), always at low opacity and never solid like a confirmed wall. Inferred walls are long dashes; a candidate doorway or wall gap is a faint dotted line across the passage; a doorway BB-8 has been through is a thin solid lavender link. Toggled with the **Guesses** chip in Map options, shown only while a Phase 10 status exists. Display only: hypotheses never change occupancy or block A* (doc 23). Paths rebuild only when the brain's hypotheses `revision` moves.
 5. Frontiers (accent-colored points), toggleable.
 6. Traversed trajectory (polyline with decreasing opacity).
 7. Planned route (dotted line).
@@ -113,22 +209,21 @@ This makes cost proportional to what changes, not map size.
 
 ### Interaction
 
-In Phases 4–6: pan and pinch; **Tap-to-Go** (single tap converts screen point via the inverse camera transform; free cells start `goTo` immediately, occupied/unknown cells show an in-place **Go anyway** / **Cancel** row over the upper keys without resizing the map or covering STOP); **long-press** inspects a cell's `L` and probability; **Explore**, **Return home**, and **Cancel go-to** keys (latched when active); **I'm at home** (highlighted when lifted); **Follow**, on when the map opens and turned off by panning or Fit; **Fit**, the robot and every mapped chunk; Grid, Path, Bumps, Frontiers, and (when SLAM particles are present) **Cloud** switches, and **Guesses** (Phase 10 structure hypotheses, 13B); **Rooms**, which opens the Rooms sheet (Phase 7, ADR-026); and **Clear**, confirmed in place. The header shows X and Y in meters and heading, prefixed with confidence or red **Lost** when SLAM is active, and a cream badge over the map names the active autonomous mode. `MapNotice` prioritizes lifted alerts (`BB-8 lifted — place at home`), re-anchor, autonomy failures, localization events, jumps over 10 cm, and tap/long-press replies. `AppShell` keeps the screen awake in every autonomous mode and while recording. Phase 9 adds the Classic / RL switch next to **Explore**:
+The controls around the canvas are in [Map sheet](#map-sheet). On the canvas itself:
 
-- Pinch to zoom, drag to pan (with `react-native-gesture-handler` + Reanimated).
-- "Follow robot" button (center camera on pose).
-- **Tap = go to**: convert the screen point to map coordinates and send `intent: { kind: 'goTo', x, y }`. If the point is in an occupied or unknown cell, show a warning before sending.
-- Long-press a cell: show its `L` and probability (diagnostic mode).
-- **"I'm at home"** button: user confirms they placed the robot at home and SLAM re-anchors (doc 07 §5.5).
-- **Classic / RL switch (Phase 9, `PolicySwitch`, ADR-028):** a two-option key next to **Explore**, RL marked **Exp**. Classic is selected by default and the choice is not persisted. About 500 ms after the Map sheet opens, the runtime validates both bundled models once; the switch appears only when both load (trained, matching hash, shapes and versions) and the policy's manifest records `gates.sim: "passed"`, so untrained placeholders and a policy that did not beat classic Explore in the simulator keep it hidden. RL stays an opt-in experiment until the real-session gate. Switching during an Explore restarts it the new way; a return home in progress finishes. The policy only picks high-level actions; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or a decision or prediction fails, exploration falls back to Classic at once and the reason shows in Setup and Diagnostics.
+- **Pan and pinch** (`react-native-gesture-handler` + Reanimated, `useMapCamera`). Panning turns **Follow** off.
+- **Tap = go to.** A single tap converts the screen point through the inverse camera transform. A free cell starts `goTo` at once (or answers "BB-8 is already there" within 15 cm). An occupied or unexplored cell asks **Go anyway?** over the canvas bottom, with Cancel / Go anyway in the action row, without resizing the map or covering STOP. While lifted, a tap goes nowhere: the lifted banner already says what to do.
+- **Long-press** a cell: a toast with its state, wall probability and log-odds (`L`), for diagnosis.
+- **I'm at home** (Map options, or the lifted banner's action): the user confirms BB-8 is at home and the map re-anchors (doc 07 §5.5).
+- **Classic / RL (Phase 9, `PolicySwitch`, ADR-028):** under *Explore with* in Map options, RL marked experimental. Classic is selected by default and the choice is not persisted. About 500 ms after the Map sheet opens, the runtime validates both bundled models once; the choice appears only when both load (trained, matching hash, shapes and versions) and the policy's manifest records `gates.sim: "passed"`, so untrained placeholders and a policy that did not beat classic Explore in the simulator keep it hidden (it is hidden in this release). RL stays an opt-in experiment until the real-session gate. Switching during an Explore restarts it the new way; a return home in progress finishes. The policy only picks high-level actions; the same speed, battery, Stop, and classical behavior protections remain active. If the model fails to load or a decision or prediction fails, exploration falls back to Classic at once and the reason shows in Menu → Experimental and Diagnostics.
 
 ### Phase 13B: the intent line, cues and decision diagnostics
 
 The user should understand why BB-8 stops, where it is going and whether it is sure it arrived (guide §14). Everything below is read from `RuntimeSnapshot.phase10` (`Phase10Status`) and `RuntimeSnapshot.autonomyCue`; the UI computes nothing.
 
-- **Intent line.** The Phase 10 HUD strip on the Map sheet leads with `phase10.intentSummary`, a short line the brain builds from its own state (`formatIntentSummary` in `brain/autonomy/Phase10Explore.ts`): *Exploring zone B*, *Tracing the walls of zone A*, *Crossing doorway*, *Investigating a possible doorway*, *Probing an unknown object*, *Looking for a reference* (low confidence or `RecoverLocalization`), *Returning home — ETA 24 s (saving time to return)*. Zones are lettered from home (A). The ETA is the last decision's conservative upper bound counted down, rounded to whole seconds: it never promises more precision than the planner has. A running recovery adds *· recovering (L2)*. After an arrival, with the wheel back in the user's hands, the line reads *Stopped* next to the arrival support; otherwise the strip leaves the map in manual mode.
-- **Cue line.** Under it, for 4 s, the last cue BB-8 actually reacted to (`autonomyCue.text`, from the 13B gate in doc 10): *Entered another zone*, *Recognized a known place*, *I think I'm home*, *Arrived home*. A cue the gate kept quiet shows nothing.
-- **Diagnostics → Phase 10 autonomy** adds the intent line, the recovery-ladder level, the **Return plan** (route mode, raw and upper ETA, time left and reserve, return reason) and **Last decision**: the top three kept candidates with score and components — info gain, travel cost (s), home cost (s), return margin (`remainingS − travel − home`, s) and risk (candidate uncertainty) — plus the first dropped candidate and why. Copied once per decision; no per-frame allocation.
+- **Intent line.** The Map's HUD card (and Drive's task card) leads with `phase10.intentSummary`, a short line the brain builds from its own state (`formatIntentSummary` in `brain/autonomy/Phase10Explore.ts`): *Exploring zone B*, *Tracing the walls of zone A*, *Crossing doorway*, *Investigating a possible doorway*, *Probing an unknown object*, *Looking for a reference* (low confidence or `RecoverLocalization`), *Returning home — ETA 24 s (saving time to return)*. Zones are lettered from home (A). The ETA is the last decision's conservative upper bound counted down, rounded to whole seconds: it never promises more precision than the planner has. A running recovery adds *· recovering (L2)*. After an arrival, with the wheel back in the user's hands, the card reads *Arrived home* for 10 s with its support (cyan dot: found by the walls; amber: estimated); otherwise it leaves the map in manual mode.
+- **Cue line.** Under it, in cyan, for 4 s, the last cue BB-8 actually reacted to (`autonomyCue.text`, from the 13B gate in doc 10): *Entered another zone*, *Recognized a known place*, *I think I'm home*, *Arrived home*. A cue the gate kept quiet shows nothing.
+- **Diagnostics → Smarter exploring (Phase 10)** adds the intent line, the recovery-ladder level, the **Return plan** (route mode, raw and upper ETA, time left and reserve, return reason) and **Last decision**: the top three kept candidates with score and components — info gain, travel cost (s), home cost (s), return margin (`remainingS − travel − home`, s) and risk (candidate uncertainty) — plus the first dropped candidate and why. Copied once per decision; no per-frame allocation.
 - **PC viewer.** `bun tools/ml/phase10/traces.ts --stage 1 --seed 1200 --out decisions.ndjson` writes a simulated mission's `DecisionTrace` lines; opened in `tools/viewer/index.html` (alone or with a recording) they appear as diamonds on the timeline, with **◀ Decision / Decision ▶** (keys `[` `]`), a panel of the chosen action, return reason, ETA, reserve and the scored candidates, and a **Decisions** map layer. The viewer only shows what was recorded. Recorded `phase10-cue` diag lines appear in its event log, marked when the gate kept them quiet.
 
 ### Map jumps
@@ -150,8 +245,11 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 
 ## Accessibility and real-world use
 
-- Large **Stop** button always visible on Drive and Map screens.
-- Connection states shown with text, not color alone.
+- Large **STOP** octagon at the same place on every connected screen and sheet; it fires on touch-down, buzzes for 20 ms, and TalkBack reads it as "Stop BB-8".
+- Safety notices are global: the same banner on Drive, the Map and every sheet, assertive for TalkBack when it is a warning or danger.
+- Connection, battery and switch states shown with a word or a position, not color alone.
+- Every control has an accessibility label in words; segments are radios, switches are switches, folded rows report expanded.
+- Layouts survive font scale 1.3 and a 360 × 700 dp phone: the stage gives up room, never the action row or the deck.
 - Sounds can be disabled.
 - Keep the screen on while patrolling, recording, or mapping (`expo-keep-awake`).
 
@@ -159,39 +257,91 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 
 BB-8 seen from above, in the middle of the dial: put a finger anywhere on the dial and drag the way it should go. Where the finger lands is the center; landing moves nothing. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
 
-- **The front is always marked:** the cream arc, arrow, and FRONT, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
+- **The front is always marked:** the cream arc and nose, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
 - **The white square at the top is where pushing up goes.** It never moves while driving.
-- **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; a cue above the readings says so and opens Aim. This matches Sphero's own apps. Once aimed, with the optional **Follow my phone** on (off by default, ADR-025), up turns as the driver turns with the phone, so it keeps meaning away from them; the dial's frame turns with it while no finger is down.
+- **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; the notice slot says so and the Aim key is outlined. This matches Sphero's own apps. Once aimed, with the optional **Follow my phone** on (off by default, ADR-025), up turns as the driver turns with the phone, so it keeps meaning away from them; the dial's frame turns with it while no finger is down.
 - **Steer from BB-8:** the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release its front turns back up.
-- The red hexagon grows with the push.
+- A coral disc behind BB-8 grows with the push.
+- The face keeps only marks that mean something: the twelve 30° ticks and the white square at the top (both turn with the ring while aiming), the front arc and nose, BB-8's eye and its blue back light. The well is a flat `sunk` circle with a hairline rim; the decorative hexagons, the line to the nose and the 5° ticks are gone. The nose sits below the up square, so the two never touch when the front is up.
+- The dial has two sizes, full on Drive and 168 dp under a sheet; a size change re-measures it without remounting, so a drag in progress and Patrol go on.
 - **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing. Only the ring turns: BB-8 is drawn as it should end up, with its blue light toward you.
 
 Everything that moves is a Reanimated shared value; driving renders no React.
 
-
 ## Gamepad
 
-A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-048). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad · name** under the readout. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
+A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-048). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad** in the top bar, next to the battery status, and TalkBack reads the pad's name. The pad also drives while a sheet is open. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
 
 | Control | Action |
 |---|---|
-| Left stick | Drive, like the dial: tilt sets the speed up to the Speed stop. Release to stop. Touching it during Patrol or autonomy takes over, as the dial does. |
+| Left stick | Drive, like the dial: tilt sets the speed up to the Top speed. Release to stop. Touching it during Patrol or autonomy takes over, as the dial does. |
 | Circle (red) | STOP, and cancels Patrol or autonomy. While aiming: Cancel. |
 | Cross | Aim. While aiming: Set forward. The left stick turns BB-8 while aiming. |
-| Triangle | Return home. |
+| Triangle | Go home. |
 | Square | Patrol on or off. |
-| D-pad up / down | Next or previous Speed stop (Slow, Med, Fast). |
+| D-pad up / down | Next or previous Top speed (Slow, Medium, Fast). |
 
 After Circle, Cross, Triangle or starting Patrol, let the stick come back to center before driving again, so a pushed stick cannot undo a STOP or take over the moment autonomy starts. BB-8 also stops when the pad disconnects, the app leaves the foreground, the Drive screen closes, or a pushed stick sends nothing for 5 s. The native side is the local module `app/modules/bb8-gamepad`; `runtime/gamepad.ts` holds the mapping and `ui/hooks/useGamepad.ts` connects them. An APK built without the module has no gamepad and nothing else changes.
-## Visual direction: HUD
 
-The app is a cockpit console out of Star Wars: thin lines pinned by small white squares, hexagons, and bright readouts on near-black. The user chose it on 2026-12-10, from a reference image, over the earlier light Ceramic look (ADR-022). Apply it to every new screen. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.
+## Visual direction: Quiet cockpit
 
-- **Color does a job.** Lavender (`#B8A4F0`, `colors.guess`) is a guess: Phase 10 structure hypotheses on the map, always dashed or dotted, never solid. Cream (`#FCDFBD`) is anything measured, and whatever is switched on. Cyan (`#A9E6E6`) is a good link: status, Scan, the lit part of a line, map walls. Coral (`#F2485B`) is live signal: the speed trace, the push on the dial, bumps. Solid red (`#E8202F`) is **STOP** and the recording dot only. Blue (`#4DA3FF`) is BB-8's back light and nothing else. Slate (`#46525F`) is structure.
-- **Shapes.** Lines pinned at their ends (`Rail`), square-cornered keys with two pins (`Key`), hexagons standing on a corner (`Hex`, plain Views). No cards, no rounded corners, no drop shadows. Only lights glow.
-- **One place per control.** Every screen uses `Faceplate`: a header, a flexible middle, and two controls that never move. Connect becomes the dial; Scan becomes STOP. Errors, large text, and short phones take space from the middle; below 760 dp Drive drops the trace.
-- **Readouts mean something.** The scope on Connect puts each robot at its signal strength, closer when stronger (the angle only keeps them apart). The trace on Drive is the last 15 s of speed (bright) and shaking (dark), with a pin at each bump. Do not add dials, meters, or codes that show no data, however good they would look.
-- **Type.** Exo 2, one family per weight (`fonts` in `theme.ts`): never set `fontWeight`. Use `Title`, `Reading`, `Body`, and `Label` from `components/Type.tsx`. Labels are small spaced capitals; anything to press or to act on is in sentence case. Text contrast is at least 4.5:1; `faint` is for drawing only.
-- **Motion.** Short and spatial, on the UI thread, never blocking touch, and off when Android asks for reduced motion.
+The app is a dark cockpit console, after Star Wars, chosen by the user on 2026-12-10 (ADR-022) and redone on 2026-12-12 as the **Quiet cockpit** (ADR-049) because every screen read as saturated, cramped and full of buttons. The pinned rails, white pins, hexagons, two-pin keys and caps labels are retired; grouping is done by space. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`; components: `app/src/ui/components/`. The design was checked against Anthropic's public `frontend-design` skill and two anti-slop checklists (rand/cc-polymath `anti-slop`, UIZZE `anti-ui-slop`): spend boldness in one place, structure must carry information, no invented controls or data.
+
+**Principles.**
+
+1. **One instrument, everything else quiet.** The dial and STOP are the only loud things on a screen.
+2. **Read in a glance.** At most two numbers on Drive; words for state ("Patrolling"), not codes or pills. The default is not shown ("Manual" never is).
+3. **State, not buttons.** A running mode says what is happening, with one way to end it. Rare actions live one tap away, in a sheet or Map options.
+4. **Space groups; lines don't.** No boxes around groups, no cards in cards.
+5. **Color is a signal.** If a color means nothing on an element, the element is neutral.
+
+**Density budget** (a rule; if a design breaks it, something moves to a sheet):
+
+| Surface | Max tap targets outside the dial and STOP |
+|---|---|
+| Drive at rest | 5 (Menu, Top speed as 1, Map, Aim, Record) |
+| Drive while BB-8 drives itself | 6 (the task card's stop key) |
+| Map | 6: Follow, Fit, More on the canvas and up to 3 keys in the action row, + the map itself (the menu of rarer things is Map options) |
+| A sheet's first screen | 1 primary + as many rows as the content has; no button bars |
+
+**Color: one meaning each.**
+
+| Token | Hex | Means, and nothing else |
+|---|---|---|
+| `cream` | `#FCDFBD` | Measured values; whatever is selected, on or running; the primary action's fill |
+| `cyan` | `#A9E6E6` | A good link or status; map walls |
+| `coral` | `#F2485B` | Live signal (the push on the dial, the speed trace, bumps); drawing only, never text |
+| `stop` (red) | `#DE1F2D` | STOP and the recording dot (white on it 4.84:1) |
+| `tail` (blue) | `#4DA3FF` | BB-8's back light |
+| `orange` | `#FF8A3D` | BB-8 itself, on the dial and the map |
+| `guess` (lavender) | `#B8A4F0` | Map guesses (13B), never drawn like a confirmed wall |
+| `warning` / `danger` | `#FFC27A` / `#FF7585` | Needs attention soon / failed or unsafe (notices, text) |
+
+Surfaces get lighter as they rise: `sunk` `#111013` (the dial well, the map), `ground` `#19181C` (the screen), `raised` `#222126`, `raisedHigh` `#2C2B31` (pressed). No shadows, no gradients on UI surfaces; only lights glow (BB-8's LED and back light on the dial). Text is `textPrimary` (15.2:1 on ground) and `textSecondary` (7.4:1); `textDisabled` is for inactive controls only. Outlines use `stroke` (3.6:1, enough for a component boundary); `hairline` only divides long lists. Never color alone: a battery, a switch or a connection always also has a word or a position.
+
+**Shape encodes kind.** Surfaces, sheets, notices and list rows are square; things you press have a 4 dp radius (a selected segment 2 dp); physically round things (the dial well, BB-8, status dots) are circles; STOP alone is an octagon. A rounded corner says "this can be pressed". Strokes are 1 dp; 2 dp only for a selected or suggested outline (the cream outline on a suggested key) and focus.
+
+**Type.** Exo 2 only, one family name per weight (400, 500, 600): never set `fontWeight`. Sentence case everywhere; caps only for the word STOP. Left-aligned, centered only inside a control and the dial. Labels sit **under** their values. Changing numbers use tabular figures (`fontVariant: ['tabular-nums']`), never a monospace face. Exo 2 has no `← → ✓ ●`: use `‹ › × − +` or a drawn mark. Styles (`components/Type.tsx`, `type` in `theme.ts`):
+
+| Style | Size / line (sp) | Use |
+|---|---|---|
+| `Display` | 40 / 44 | Drive's speed |
+| `Reading` | 28 / 32 | Secondary readings, Stats figures |
+| `Title` | 22 / 28 | Screen and sheet titles |
+| `Heading` | 17 / 24 | Section headings, the Drive top bar's name |
+| `Body` | 15 / 22 | Sentences, row titles, notices (button labels 15 / 20 medium) |
+| `Label` | 13 / 18 medium | The name of a value, under it |
+| `Small` | 13 / 18 | Row descriptions, meta lines |
+| `Caption` | 12 / 16 | Units, the pose line; nothing smaller exists |
+
+Large text: `maxFontSizeMultiplier` 1.3 for body and small, 1.2 for labels, buttons and headings, 1.15 for readings; the stage gives up room at 1.3×, the action row and the deck never do.
+
+**Spacing.** A 4 dp base: `xxs` 2 (value to unit), `xs` 4 (label to value), `sm` 8 (related items, keys in a row), `md` 16 (inside a group), `lg` 24 (between groups), `xl` 32 (between zones), `xxl` 48 (top of an empty state). `EDGE` = 20 dp margins, a 320 dp column on a 360 dp phone; wider than 480 dp is centered. Targets are at least 48 × 48 dp, 8 dp apart, with 24 dp between anything and STOP.
+
+**Components.** `Button` (primary cream fill, at most one per screen; secondary outlined; quiet; danger only to confirm a destructive question), `Segmented`, `ToggleRow`, `ListRow`, `SectionHeading`, `Notice` (severity tint, 3 dp left bar, words, one action), `StatusChip`, `EmptyState` (what is empty and how to fill it, left-aligned), `TopBar`, `StopButton`. Errors say what happened and what to do, with no apology; an action keeps one name everywhere (**Go home** on the key, *Returning home* while it runs).
+
+**Readouts mean something.** Do not add dials, meters, codes or "tips" that show no data. Internal numbers (speed caps, log-odds, voltages, coordinates to two decimals) belong in Diagnostics, Map options or a long-press.
+
+**Motion.** Only in answer to a person, short, on the UI thread, never blocking touch, and 0 ms when Android asks for reduced motion (`hooks/reducedMotion.ts`). Today: STOP's press scale (0.96 in 90 ms) and the dial's turn (250 ms; instant under reduced motion, it is information). The only motion nobody triggered is the Connect scope's sweep while scanning (2 s a turn; none under reduced motion, the status line says "Scanning nearby…"). Tokens for sheet and notice entrances and the segment slide exist (`motion` in `theme.ts`) but are not used yet. No entrance choreography, staggered lists, bounces or blinking (the recording dot does not blink). STOP's vibration is feedback, not motion, and stays on.
 
 See [Screens](#screens) for navigation.

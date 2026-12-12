@@ -119,7 +119,7 @@ export function Target({ at: [x, y], meter, asking }: { at: Point; meter: Scale;
     <Group transform={[{ translateX: x }, { translateY: -y }]}>
       <Group transform={dp} style="stroke">
         <Path path={CROSSHAIR} strokeWidth={5} color={colors.mapUnknown} opacity={0.7} />
-        <Path path={CROSSHAIR} strokeWidth={2} color={asking ? colors.muted : colors.cyan} />
+        <Path path={CROSSHAIR} strokeWidth={2} color={asking ? colors.textSecondary : colors.cyan} />
       </Group>
     </Group>
   );
@@ -252,7 +252,7 @@ function GridLines({ start, opacity, width }: { start: number; opacity: number; 
     builder.dispose();
     return lines;
   }, [start]));
-  return <Path path={path} style="stroke" strokeWidth={width} color={colors.line} opacity={opacity} />;
+  return <Path path={path} style="stroke" strokeWidth={width} color={colors.stroke} opacity={opacity} />;
 }
 
 export function Bumps({ bumps, meter }: { bumps: readonly MapCollision[]; meter: Scale }) {
@@ -306,10 +306,10 @@ export const Particles = memo(function Particles({ particles, meter }: { particl
   return (
     <>
       {unlikely.length > 0 && (
-        <Points points={unlikely} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.faint} />
+        <Points points={unlikely} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.textDisabled} />
       )}
       {typical.length > 0 && (
-        <Points points={typical} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.muted} />
+        <Points points={typical} style="stroke" strokeCap="round" strokeWidth={thin} color={colors.textSecondary} />
       )}
       {likely.length > 0 && (
         <Points points={likely} style="stroke" strokeCap="round" strokeWidth={wide} color={colors.white} />

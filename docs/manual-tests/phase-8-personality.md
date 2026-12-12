@@ -7,14 +7,14 @@
 ## Before starting
 
 - [ ] **Rebuild and install the APK.** This phase adds a native module (`react-native-audio-api`); a JS update alone crashes or plays no sound.
-- [ ] Phone volume up, not on silent. Clear a flat area of at least 1 m around BB-8's home spot. Pick a color in Setup first, so flashes have a color to return to.
+- [ ] Phone volume up, not on silent. Clear a flat area of at least 1 m around BB-8's home spot. Pick a color in the Menu (Lights) first, so flashes have a color to return to.
 
 ## Steps
 
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | 1 | Connect. | A rising "hello" arpeggio from the phone and a short green flash, then your color again. | [ ] |
-| 2 | Setup → **Personality**. Tap each sound key. | Seven different short droid sounds, none longer than about a second, none harsh. The subtitle shows a mood. | [ ] |
+| 2 | Menu → **Personality**. Tap each chip under **Try a sound**. | Seven different short droid sounds, none longer than about a second, none harsh. The context line reads *BB-8 feels …*. | [ ] |
 | 3 | Set volume to 30%, play **Happy**; set it back to 80%. | Clearly quieter, then louder. | [ ] |
 | 4 | Not touching the joystick, tap **Look around**, **Nod**, **Shake no** and **Shiver**, one at a time. | BB-8 turns its head left and right; bobs twice; shakes no three times; trembles. Each ends facing where it began and stopped. Note any gesture that looks clumsy or late. | [ ] |
 | 5 | Start **Look around** and touch the joystick at once. | The gesture stops, and BB-8 drives as you push. | [ ] |

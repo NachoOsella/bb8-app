@@ -1,30 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { aggregateHistoricalStats, type SessionStats, type SessionSummary } from '../../runtime';
-import { Key } from '../components/Key';
-import { Rail } from '../components/Rail';
-import { Body, Label, Reading } from '../components/Type';
-import { distance, duration, fileSize, moment, plural, powerStatus } from '../format';
+import { Button } from '../components/Button';
+import { EmptyState } from '../components/EmptyState';
+import { ListRow } from '../components/ListRow';
+import { SectionHeading } from '../components/SectionHeading';
+import { Segmented } from '../components/Segmented';
+import { StageActions } from '../components/StageActions';
+import { Body, Caption, Heading, Label, Reading, Small } from '../components/Type';
+import { distance, duration, fileSize, modeWord, moment, plural, powerStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, EDGE, fonts, space, touchTarget } from '../theme';
+import { colors, control, EDGE, maxFontSize, space, stroke, type } from '../theme';
+import { useProvideInnerBack } from './innerBack';
 
 type Tab = 'history' | 'sessions';
+type History = ReturnType<typeof aggregateHistoricalStats>;
 
+/** Nothing under the title: the Menu row and the Sessions tab already give the count. */
 export function SessionsSubtitle() {
-  const sessions = useRuntimeSnapshot(snapshot => snapshot.sessions);
-  const totalDistance = useMemo(
-    () => sessions.reduce((sum, session) => sum + (session.stats?.distanceM ?? 0), 0),
-    [sessions],
-  );
-  return (
-    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.detail}>
-      {sessions.length
-        ? `${plural(sessions.length, 'session')} · ${distance(totalDistance)}`
-        : 'Live & saved stats'}
-    </Text>
-  );
+  return null;
 }
 
+const speed = (mps: number) => `${mps.toFixed(2)} m/s`;
+
+/**
+ * Stats (ia.md §6.12): History opens on a few large readings, then calm all-time figures and the
+ * recent drives; Sessions lists the recordings, and one opens in place with Back to the list.
+ */
 export function SessionsBody() {
   const runtime = useRuntime();
   const sessions = useRuntimeSnapshot(snapshot => snapshot.sessions);
@@ -39,427 +41,354 @@ export function SessionsBody() {
 
   const history = useMemo(() => aggregateHistoricalStats(sessions), [sessions]);
   const selected = selectedName ? sessions.find(session => session.name === selectedName) ?? null : null;
+  useProvideInnerBack(selected !== null, 'Sessions', () => setSelectedName(null));
 
-  if (selected) {
-    return (
-      <SessionDetail
-        session={selected}
-        onBack={() => setSelectedName(null)}
-        onDeleted={() => setSelectedName(null)}
-      />
-    );
-  }
+  if (selected) return <SessionDetail key={selected.name} session={selected} onDeleted={() => setSelectedName(null)} />;
+
+  const open = (name: string) => {
+    setTab('sessions');
+    setSelectedName(name);
+  };
 
   return (
     <View style={styles.root}>
-      <View style={styles.tabsWrap}>
-        <View accessibilityRole="tablist" style={styles.tabs}>
-          <TabButton label="History" selected={tab === 'history'} onPress={() => setTab('history')} />
-          <TabButton
-            label={sessions.length ? `Sessions (${sessions.length})` : 'Sessions'}
-            selected={tab === 'sessions'}
-            onPress={() => setTab('sessions')}
-          />
-        </View>
+      <View style={styles.tabs}>
+        <Segmented
+          accessibilityLabel="Stats"
+          options={[
+            { value: 'history', label: 'History' },
+            { value: 'sessions', label: sessions.length ? `Sessions (${sessions.length})` : 'Sessions' },
+          ]}
+          value={tab}
+          onChange={setTab}
+        />
       </View>
-
       <ScrollView overScrollMode="never" contentContainerStyle={styles.scroll}>
-        {tab === 'history' ? (
-          <HistoryView
-            liveStats={liveStats}
-            history={history}
-            sessions={sessions}
-            loaded={loaded}
-            onSelectSession={name => {
-              setTab('sessions');
-              setSelectedName(name);
-            }}
-          />
-        ) : sessions.length === 0 ? (
-          loaded ? <Empty /> : null
-        ) : (
-          sessions.map((session, index) => (
-            <View key={session.name}>
-              {index > 0 && <View style={styles.rail}><Rail /></View>}
-              <SessionRow session={session} onSelect={() => setSelectedName(session.name)} />
-            </View>
-          ))
-        )}
+        {tab === 'history'
+          ? <HistoryView liveStats={liveStats} history={history} sessions={sessions} loaded={loaded} onOpen={open} />
+          : <SessionList sessions={sessions} loaded={loaded} onOpen={open} />}
       </ScrollView>
     </View>
   );
 }
 
-function TabButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="tab"
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [styles.tab, selected && styles.tabSelected, !selected && pressed && styles.tabPressed]}
-    >
-      <Text maxFontSizeMultiplier={1.1} style={[styles.tabLabel, selected && styles.tabLabelSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function HistoryView({
-  liveStats,
-  history,
-  sessions,
-  loaded,
-  onSelectSession,
-}: {
+type HistoryProps = {
   liveStats: SessionStats | null;
-  history: ReturnType<typeof aggregateHistoricalStats>;
+  history: History;
   sessions: readonly SessionSummary[];
   loaded: boolean;
-  onSelectSession: (name: string) => void;
-}) {
-  const recent = useMemo(
-    () => sessions.filter(session => session.stats !== null).slice(0, 8).reverse(),
-    [sessions],
-  );
-  const maxRecentDistance = useMemo(
-    () => Math.max(0.1, ...recent.map(session => session.stats?.distanceM ?? 0)),
-    [recent],
-  );
+  onOpen: (name: string) => void;
+};
 
+function HistoryView({ liveStats, history, sessions, loaded, onOpen }: HistoryProps) {
   return (
-    <View style={styles.history}>
-      {liveStats && (
-        <>
-          <View style={styles.section}>
-            <View style={styles.sectionHead}>
-              <Label color={colors.cyan}>Current connection</Label>
-              <Label>{duration(liveStats.durationMs)}</Label>
+    <>
+      {liveStats && <ThisConnection stats={liveStats} />}
+      {sessions.length === 0
+        ? loaded ? (liveStats ? <Small style={styles.footnote}>{EMPTY_BODY}</Small> : <Empty />) : <Loading />
+        : (
+          <>
+            <SectionHeading first={!liveStats}>All time</SectionHeading>
+            <View style={styles.figures}>
+              <Figure label="Distance" value={distance(history.totalDistanceM)} />
+              <Figure label="Time recorded" value={duration(history.totalDurationMs)} />
+              <Figure label="Top speed" value={speed(history.topSpeedMps)} />
+              <Figure label="Average speed" value={speed(history.avgSpeedMps)} />
+              <Figure label="Longest drive" value={duration(history.longestDurationMs)} />
+              <Figure label="Farthest drive" value={distance(history.farthestDistanceM)} />
+              <Figure label="Bumps" value={history.totalCollisions.toLocaleString()} />
+              <Figure label="Marks" value={history.totalMarks.toLocaleString()} />
             </View>
-            <View style={styles.grid}>
-              <StatTile label="Distance" value={distance(liveStats.distanceM)} />
-              <StatTile label="Top speed" value={`${liveStats.maxSpeedMps.toFixed(2)} m/s`} />
-              <StatTile label="Active drive" value={duration(liveStats.activeDriveMs)} />
-              <StatTile label="Bumps / marks" value={`${liveStats.collisions} / ${liveStats.marks}`} />
-            </View>
-          </View>
-          <View style={styles.rail}><Rail /></View>
-        </>
-      )}
+            <RecentDrives sessions={sessions} onOpen={onOpen} />
+            <Small style={styles.footnote}>
+              {plural(history.sessionCount, 'recording')}, {fileSize(history.totalBytes)} on this phone.
+            </Small>
+          </>
+        )}
+    </>
+  );
+}
 
-      {sessions.length === 0 ? (
-        loaded ? <Empty /> : null
-      ) : (
-        <>
-          <View style={styles.section}>
-            <View style={styles.sectionHead}>
-              <Label>All-time history</Label>
-              <Label>{fileSize(history.totalBytes)}</Label>
-            </View>
-            <View style={styles.grid}>
-              <StatTile label="Total distance" value={distance(history.totalDistanceM)} />
-              <StatTile label="Total time" value={duration(history.totalDurationMs)} />
-              <StatTile label="Top speed" value={`${history.topSpeedMps.toFixed(2)} m/s`} />
-              <StatTile label="Avg speed" value={`${history.avgSpeedMps.toFixed(2)} m/s`} />
-              <StatTile label="Sessions" value={String(history.sessionCount)} />
-              <StatTile label="Bumps / marks" value={`${history.totalCollisions} / ${history.totalMarks}`} />
-            </View>
-            <View style={styles.records}>
-              <Text style={styles.detail}>
-                Longest <Text style={styles.highlight}>{duration(history.longestDurationMs)}</Text>
-                {'  ·  '}
-                Farthest <Text style={styles.highlight}>{distance(history.farthestDistanceM)}</Text>
-              </Text>
-            </View>
-          </View>
+/** Three large readings for the connection under way, and the rest in one quiet sentence. */
+function ThisConnection({ stats }: { stats: SessionStats }) {
+  return (
+    <>
+      <SectionHeading first>This connection</SectionHeading>
+      <View style={styles.heroes}>
+        <Hero label="Distance" value={distance(stats.distanceM)} />
+        <Hero label="Driving" value={duration(stats.activeDriveMs)} />
+        <Hero label="Connected" value={duration(stats.durationMs)} />
+      </View>
+      <Small style={styles.after}>Top speed {speed(stats.maxSpeedMps)}. {bumpsAndMarks(stats.collisions, stats.marks)}</Small>
+    </>
+  );
+}
 
-          {recent.length > 0 && (
-            <>
-              <View style={styles.rail}><Rail /></View>
-              <View style={styles.section}>
-                <View style={styles.sectionHead}>
-                  <Label>Recent drives (distance)</Label>
-                  <Label>Tap bar for detail</Label>
-                </View>
-                <View style={styles.bars}>
-                  {recent.map(session => {
-                    const dist = session.stats?.distanceM ?? 0;
-                    const share = Math.max(0.08, dist / maxRecentDistance);
-                    const tag = session.startedAtMs ? shortDay(session.startedAtMs) : '';
-                    return (
-                      <Pressable
-                        key={session.name}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Session ${tag}, ${distance(dist)}`}
-                        onPress={() => onSelectSession(session.name)}
-                        style={({ pressed }) => [styles.barCol, pressed && styles.dimmed]}
-                      >
-                        <Text maxFontSizeMultiplier={1} style={styles.barValue}>{dist.toFixed(0)}m</Text>
-                        <View style={styles.barTrack}>
-                          <View style={[styles.barFill, { height: `${Math.round(share * 100)}%` }]} />
-                        </View>
-                        <Text maxFontSizeMultiplier={1} numberOfLines={1} style={styles.barDay}>{tag}</Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            </>
-          )}
-        </>
-      )}
+function bumpsAndMarks(bumps: number, marks: number): string {
+  if (bumps === 0 && marks === 0) return 'No bumps or marks yet.';
+  if (marks === 0) return `${plural(bumps, 'bump')}.`;
+  if (bumps === 0) return `${plural(marks, 'mark')}.`;
+  return `${plural(bumps, 'bump')} and ${plural(marks, 'mark')}.`;
+}
+
+/** The last eight recordings by distance; each bar opens its recording. */
+function RecentDrives({ sessions, onOpen }: { sessions: readonly SessionSummary[]; onOpen: (name: string) => void }) {
+  const recent = useMemo(() => sessions.filter(session => session.stats !== null).slice(0, 8).reverse(), [sessions]);
+  const longest = Math.max(0.1, ...recent.map(session => session.stats?.distanceM ?? 0));
+  if (recent.length === 0) return null;
+  return (
+    <>
+      <SectionHeading>Recent drives</SectionHeading>
+      <Small style={styles.lead}>Meters per recording, oldest first. Tap a bar to open it.</Small>
+      <View style={styles.chart}>
+        {recent.map(session => {
+          const meters = session.stats?.distanceM ?? 0;
+          const day = session.startedAtMs ? shortDay(session.startedAtMs) : '';
+          return (
+            <Pressable
+              key={session.name}
+              accessibilityRole="button"
+              accessibilityLabel={`Recording ${session.startedAtMs ? moment(session.startedAtMs) : session.name}, ${distance(meters)}`}
+              onPress={() => onOpen(session.name)}
+              style={styles.barColumn}
+            >
+              {({ pressed }) => (
+                <>
+                  <Caption maxFontSizeMultiplier={1} numberOfLines={1}>{meters.toFixed(0)}</Caption>
+                  <View style={styles.barSpace}>
+                    <View style={[styles.bar, pressed && styles.barPressed, { height: `${Math.max(3, Math.round(100 * meters / longest))}%` }]} />
+                  </View>
+                  <Caption maxFontSizeMultiplier={1} numberOfLines={1} style={styles.day}>{day}</Caption>
+                </>
+              )}
+            </Pressable>
+          );
+        })}
+      </View>
+    </>
+  );
+}
+
+function SessionList({ sessions, loaded, onOpen }: { sessions: readonly SessionSummary[]; loaded: boolean; onOpen: (name: string) => void }) {
+  if (sessions.length === 0) return loaded ? <Empty /> : <Loading />;
+  const lined = sessions.length > 5;
+  return (
+    <View style={styles.list}>
+      {sessions.map((session, index) => (
+        <View key={session.name}>
+          {lined && index > 0 && <View style={styles.hairline} />}
+          <ListRow
+            title={sessionTitle(session)}
+            meta={summary(session)}
+            onPress={() => onOpen(session.name)}
+            accessibilityLabel={`Open ${sessionTitle(session)}, ${summary(session)}`}
+          />
+        </View>
+      ))}
     </View>
   );
 }
 
-function SessionRow({ session, onSelect }: { session: SessionSummary; onSelect: () => void }) {
-  const { name, label, startedAtMs, durationMs, bytes, stats } = session;
-  const started = startedAtMs === null ? null : moment(startedAtMs);
-  const title = label ?? started ?? name;
-  const summaryParts = [
-    durationMs === null ? 'Cut short' : duration(durationMs),
-    stats ? distance(stats.distanceM) : null,
-    stats && stats.maxSpeedMps > 0 ? `${stats.maxSpeedMps.toFixed(2)} m/s` : null,
-    stats && (stats.collisions > 0 || stats.marks > 0)
-      ? `${stats.collisions} bumps · ${stats.marks} marks`
-      : fileSize(bytes),
-  ].filter((part): part is string => part !== null);
+const sessionTitle = ({ label, startedAtMs, name }: SessionSummary) =>
+  label ?? (startedAtMs === null ? name : moment(startedAtMs));
 
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Inspect ${title}`}
-      onPress={onSelect}
-      style={({ pressed }) => [styles.sessionRow, pressed && styles.rowPressed]}
-    >
-      <View style={styles.sessionMain}>
-        <Text maxFontSizeMultiplier={1.25} numberOfLines={1} style={styles.title}>{title}</Text>
-        <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={styles.detail}>{summaryParts.join(' · ')}</Text>
-      </View>
-      <Label color={colors.cream}>Stats</Label>
-    </Pressable>
-  );
+/** Duration, distance, bumps, marks: the facts that tell recordings apart. Zeros are left out. */
+function summary({ durationMs, bytes, stats }: SessionSummary): string {
+  const parts = [durationMs === null ? 'Cut short' : duration(durationMs)];
+  if (!stats) return [...parts, fileSize(bytes)].join(', ');
+  parts.push(distance(stats.distanceM));
+  if (stats.collisions > 0) parts.push(plural(stats.collisions, 'bump'));
+  if (stats.marks > 0) parts.push(plural(stats.marks, 'mark'));
+  return parts.join(', ');
 }
 
-function SessionDetail({
-  session,
-  onBack,
-  onDeleted,
-}: {
-  session: SessionSummary;
-  onBack: () => void;
-  onDeleted: () => void;
-}) {
+/** One recording: three readings, the rest as quiet rows, file details folded. Share and Delete stay below. */
+function SessionDetail({ session, onDeleted }: { session: SessionSummary; onDeleted: () => void }) {
   const runtime = useRuntime();
+  const [deleting, setDeleting] = useState(false);
+  const [details, setDetails] = useState(false);
   const { name, label, startedAtMs, durationMs, eventCount, bytes, stats } = session;
-  const started = startedAtMs === null ? null : moment(startedAtMs);
-  const title = label ?? started ?? name;
-  const endPower = stats?.batteryEndState !== null && stats?.batteryEndState !== undefined
-    ? powerStatus({ state: stats.batteryEndState })
-    : null;
-  const markEntries = stats ? Object.entries(stats.markCounts) : [];
-
-  const confirmDelete = () => {
-    Alert.alert('Delete this recording?', `${title} will be removed from this phone.`, [
-      { text: 'Keep', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          void runtime.deleteSession(name);
-          onDeleted();
-        },
-      },
-    ], { cancelable: true });
-  };
+  const title = sessionTitle(session);
+  const endPower = stats?.batteryEndState != null ? powerStatus({ state: stats.batteryEndState }).label : null;
+  const marks = stats ? Object.entries(stats.markCounts).map(([mark, count]) => `${mark} ${count}`).join(', ') : '';
 
   return (
-    <ScrollView overScrollMode="never" contentContainerStyle={styles.detailScroll}>
-      <View style={styles.detailTop}>
+    <View style={styles.root}>
+      <ScrollView overScrollMode="never" contentContainerStyle={styles.scroll}>
+        <View style={styles.detailTitle}>
+          <Heading numberOfLines={2}>{title}</Heading>
+          {label && startedAtMs !== null && <Small>{moment(startedAtMs)}</Small>}
+        </View>
+        <View style={styles.heroes}>
+          <Hero label="Distance" value={stats ? distance(stats.distanceM) : '–'} />
+          <Hero label="Duration" value={durationMs === null ? 'Cut short' : duration(durationMs)} />
+          <Hero label="Top speed" value={stats ? speed(stats.maxSpeedMps) : '–'} />
+        </View>
+        {stats && (
+          <View style={styles.facts}>
+            <Fact name="Active drive" value={duration(stats.activeDriveMs)} />
+            <Fact
+              name="Area covered"
+              value={stats.areaWidthM > 0 || stats.areaHeightM > 0 ? `${stats.areaWidthM.toFixed(1)} × ${stats.areaHeightM.toFixed(1)} m` : '–'}
+            />
+            <Fact name="Average speed" value={speed(stats.avgSpeedMps)} />
+            <Fact name="Bumps" value={String(stats.collisions)} />
+            <Fact name="Marks" value={String(stats.marks)} detail={marks || undefined} />
+            {stats.modes.length > 0 && <Fact name="Modes" value={[...new Set(stats.modes.map(modeWord))].join(', ')} />}
+            {stats.batteryStartV !== null && <Fact name="Battery at the start" value={`${stats.batteryStartV.toFixed(2)} V`} />}
+            {endPower && <Fact name="Battery at the end" value={endPower} />}
+          </View>
+        )}
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Back to all sessions"
-          onPress={onBack}
-          style={({ pressed }) => [styles.backBtn, pressed && styles.dimmed]}
+          accessibilityLabel="Recording details"
+          accessibilityState={{ expanded: details }}
+          onPress={() => setDetails(!details)}
+          style={({ pressed }) => [styles.fold, pressed && styles.pressed]}
         >
-          <Label color={colors.cream}>← All sessions</Label>
+          <Body color={colors.textPrimary} style={styles.flex}>Recording details</Body>
+          <Text maxFontSizeMultiplier={maxFontSize.body} style={[styles.chevron, details && styles.chevronOpen]}>{'›'}</Text>
         </Pressable>
-        <Text maxFontSizeMultiplier={1.25} style={styles.detailTitle}>{title}</Text>
-        {label && started && <Text style={styles.detail}>{started}</Text>}
-      </View>
+        {details && (
+          <View style={styles.facts}>
+            {stats && <Fact name="Telemetry" value={`${plural(stats.sampleCount, 'sample')}, ${plural(stats.rxGapCount, 'BLE gap')}`} />}
+            {eventCount !== null && <Fact name="Events" value={eventCount.toLocaleString()} />}
+            <Fact name="Size" value={fileSize(bytes)} />
+            <Text maxFontSizeMultiplier={maxFontSize.caption} numberOfLines={1} ellipsizeMode="middle" style={styles.file}>{name}</Text>
+          </View>
+        )}
+      </ScrollView>
 
-      <View style={styles.rail}><Rail /></View>
-
-      <View style={styles.section}>
-        <View style={styles.grid}>
-          <StatTile label="Duration" value={durationMs === null ? 'Cut short' : duration(durationMs)} />
-          <StatTile label="Active drive" value={stats ? duration(stats.activeDriveMs) : '–'} />
-          <StatTile label="Distance" value={stats ? distance(stats.distanceM) : '–'} />
-          <StatTile
-            label="Area covered"
-            value={stats && (stats.areaWidthM > 0 || stats.areaHeightM > 0)
-              ? `${stats.areaWidthM.toFixed(1)} × ${stats.areaHeightM.toFixed(1)} m`
-              : '–'}
-          />
-          <StatTile label="Top speed" value={stats ? `${stats.maxSpeedMps.toFixed(2)} m/s` : '–'} />
-          <StatTile label="Avg speed" value={stats ? `${stats.avgSpeedMps.toFixed(2)} m/s` : '–'} />
-          <StatTile label="Collisions" value={stats ? String(stats.collisions) : '–'} />
-          <StatTile label="Marks" value={stats ? String(stats.marks) : '–'} />
+      {deleting ? (
+        <View accessibilityLiveRegion="polite" style={styles.question}>
+          <Heading>Delete this recording?</Heading>
+          <Body>{title} is removed from this phone.</Body>
+          <View style={styles.answers}>
+            <Button label="Keep" onPress={() => setDeleting(false)} style={styles.flex} />
+            <Button
+              variant="danger"
+              label="Delete"
+              accessibilityLabel={`Delete ${title}`}
+              onPress={() => {
+                void runtime.deleteSession(name);
+                onDeleted();
+              }}
+              style={styles.flex}
+            />
+          </View>
         </View>
-      </View>
-
-      {markEntries.length > 0 && (
-        <View style={styles.chips}>
-          {markEntries.map(([markLabel, count]) => (
-            <View key={markLabel} style={styles.chip}>
-              <Label color={colors.cream}>{markLabel} ×{count}</Label>
-            </View>
-          ))}
-        </View>
+      ) : (
+        <StageActions>
+          <Button variant="primary" label="Share" accessibilityLabel={`Share ${title}`} onPress={() => void runtime.shareSession(name)} style={styles.flex} />
+          <Button variant="quiet" color={colors.danger} label="Delete…" accessibilityLabel={`Delete ${title}`} onPress={() => setDeleting(true)} />
+        </StageActions>
       )}
-
-      <View style={styles.rail}><Rail /></View>
-
-      <View style={styles.section}>
-        {stats && stats.modes.length > 0 && (
-          <MetaLine label="Modes" value={stats.modes.join(', ')} />
-        )}
-        {stats && (stats.batteryStartV !== null || endPower) && (
-          <MetaLine
-            label="Battery"
-            value={[
-              stats.batteryStartV !== null ? `${stats.batteryStartV.toFixed(2)} V` : null,
-              endPower ? endPower.label : null,
-            ].filter(Boolean).join(' → ')}
-          />
-        )}
-        {stats && (
-          <MetaLine label="Telemetry" value={`${stats.sampleCount} samples · ${plural(stats.rxGapCount, 'BLE gap')}`} />
-        )}
-        <MetaLine
-          label="Recording"
-          value={[eventCount !== null ? plural(eventCount, 'event') : null, fileSize(bytes)].filter(Boolean).join(' · ')}
-        />
-        <Text maxFontSizeMultiplier={1.1} numberOfLines={1} ellipsizeMode="middle" style={styles.file}>{name}</Text>
-      </View>
-
-      <View style={styles.detailActions}>
-        <Key label="Share" accessibilityLabel={`Share ${title}`} onPress={() => void runtime.shareSession(name)} />
-        <Key label="Delete" accessibilityLabel={`Delete ${title}`} onPress={confirmDelete} />
-      </View>
-    </ScrollView>
-  );
-}
-
-function StatTile({ label, value }: { label: string; value: string }) {
-  return (
-    <View accessible accessibilityLabel={`${label} ${value}`} style={styles.tile}>
-      <Label>{label}</Label>
-      <Reading maxFontSizeMultiplier={1.15} style={styles.tileValue}>{value}</Reading>
     </View>
   );
 }
 
-function MetaLine({ label, value }: { label: string; value: string }) {
+/** "34.1 m" as a large 34.1 and a small m (visual-system §10.9). */
+function withUnit(text: string): [string, string | null] {
+  const match = /^(.*\d)\s([a-zA-Z/]+)$/.exec(text);
+  return match ? [match[1] ?? text, match[2] ?? null] : [text, null];
+}
+
+function Hero({ label, value }: { label: string; value: string }) {
+  const [figure, unit] = withUnit(value);
   return (
-    <View style={styles.metaRow}>
+    <View accessible accessibilityLabel={`${label} ${value}`} style={styles.hero}>
+      <Reading>
+        {figure}
+        {unit && <Text style={styles.unitSmall}>{` ${unit}`}</Text>}
+      </Reading>
       <Label>{label}</Label>
-      <Text maxFontSizeMultiplier={1.2} style={styles.metaValue}>{value}</Text>
     </View>
   );
 }
+
+/** One of the all-time figures: the value, its name under it, no box. */
+function Figure({ label, value }: { label: string; value: string }) {
+  return (
+    <View accessible accessibilityLabel={`${label} ${value}`} style={styles.figure}>
+      <Text maxFontSizeMultiplier={maxFontSize.reading} numberOfLines={1} style={styles.figureValue}>
+        {withUnit(value)[0]}
+        {withUnit(value)[1] && <Text style={styles.unitSmall}>{` ${withUnit(value)[1]}`}</Text>}
+      </Text>
+      <Label>{label}</Label>
+    </View>
+  );
+}
+
+function Fact({ name, value, detail }: { name: string; value: string; detail?: string }) {
+  return (
+    <View accessible accessibilityLabel={`${name} ${value}${detail ? `, ${detail}` : ''}`} style={styles.fact}>
+      <View style={styles.factLine}>
+        <Body style={styles.factName}>{name}</Body>
+        <Body color={colors.textPrimary} style={styles.factValue}>{value}</Body>
+      </View>
+      {detail && <Small style={styles.factDetail}>{detail}</Small>}
+    </View>
+  );
+}
+
+const EMPTY_BODY = 'Tap Record on the Drive screen and drive. Each recording adds to your history.';
 
 function Empty() {
-  return (
-    <View style={styles.empty}>
-      <Text style={styles.title}>No recordings yet</Text>
-      <Body>Connect BB-8, press Record, and drive. Each recording adds to your history and appears here.</Body>
-    </View>
-  );
+  return <EmptyState title="No recordings yet" body={EMPTY_BODY} />;
 }
 
+function Loading() {
+  return <Small style={styles.footnote}>Loading recordings…</Small>;
+}
+
+/** "Dec 6", as Rooms and Sessions write days: "6/12" reads as June 12 in an English UI. */
 function shortDay(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getDate()}/${date.getMonth() + 1}`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  tabsWrap: { paddingHorizontal: EDGE, paddingTop: 10, paddingBottom: 6 },
-  tabs: {
-    flexDirection: 'row',
-    backgroundColor: colors.panel,
-    borderWidth: 1,
-    borderColor: colors.lineDim,
-    padding: 3,
-    gap: 4,
+  flex: { flex: 1 },
+  tabs: { paddingHorizontal: EDGE, paddingTop: space.sm },
+  scroll: { flexGrow: 1, paddingBottom: space.lg },
+  heroes: { flexDirection: 'row', gap: space.md, paddingHorizontal: EDGE },
+  hero: { flex: 1, gap: space.xs },
+  unitSmall: { ...type.caption, fontSize: 13, color: colors.textSecondary },
+  after: { paddingHorizontal: EDGE, marginTop: space.sm },
+  figures: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: EDGE, rowGap: space.md, columnGap: space.md },
+  figure: { width: '46%', flexGrow: 1, gap: space.xxs },
+  figureValue: { ...type.title, color: colors.cream, fontVariant: ['tabular-nums'] },
+  lead: { paddingHorizontal: EDGE, marginBottom: space.sm },
+  chart: { flexDirection: 'row', height: 148, marginHorizontal: EDGE },
+  barColumn: { flex: 1, alignItems: 'center', gap: space.xs },
+  // Each column draws its piece of the baseline, so the line runs under the bars, above the days.
+  barSpace: {
+    flex: 1, width: '100%', justifyContent: 'flex-end', alignItems: 'center',
+    borderBottomWidth: stroke.hairline, borderBottomColor: colors.stroke,
   },
-  tab: { flex: 1, minHeight: 38, alignItems: 'center', justifyContent: 'center' },
-  tabSelected: { backgroundColor: colors.cream },
-  tabPressed: { backgroundColor: colors.pressed },
-  tabLabel: { color: colors.text, fontFamily: fonts.medium, fontSize: 14, lineHeight: 18 },
-  tabLabelSelected: { color: colors.inkOnCream, fontFamily: fonts.bold },
-  scroll: { flexGrow: 1, paddingBottom: space.md },
-  history: { paddingTop: 4 },
-  section: { paddingHorizontal: EDGE, paddingVertical: 12, gap: 10 },
-  sectionHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  tile: {
-    width: '48%',
-    flexGrow: 1,
-    backgroundColor: colors.panel,
-    borderWidth: 1,
-    borderColor: colors.lineDim,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 3,
+  day: { marginBottom: space.xs },
+  bar: { width: '70%', maxWidth: 20, backgroundColor: colors.cream },
+  barPressed: { backgroundColor: colors.creamPressed },
+  footnote: { paddingHorizontal: EDGE, marginTop: space.lg },
+  list: { paddingTop: space.sm },
+  hairline: { height: stroke.hairline, backgroundColor: colors.hairline, marginLeft: EDGE },
+  detailTitle: { paddingHorizontal: EDGE, paddingTop: space.md, paddingBottom: space.md, gap: space.xxs },
+  facts: { paddingHorizontal: EDGE, marginTop: space.lg },
+  fact: { paddingVertical: space.xs },
+  factLine: { flexDirection: 'row', gap: space.md, alignItems: 'baseline' },
+  factName: { flex: 1 },
+  factValue: { flexShrink: 1, textAlign: 'right' },
+  factDetail: { textAlign: 'right' },
+  fold: {
+    flexDirection: 'row', alignItems: 'center', minHeight: control.rowHeight, paddingHorizontal: EDGE, marginTop: space.md,
   },
-  tileValue: { fontSize: 20, lineHeight: 24 },
-  records: { paddingTop: 2 },
-  highlight: { color: colors.cream, fontFamily: fonts.medium },
-  bars: { flexDirection: 'row', alignItems: 'flex-end', gap: 6, height: 112, paddingTop: 8 },
-  barCol: { flex: 1, alignItems: 'center', gap: 4, height: '100%' },
-  barValue: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 12, fontVariant: ['tabular-nums'] },
-  barTrack: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 28,
-    justifyContent: 'flex-end',
-    backgroundColor: colors.panel,
-    borderWidth: 1,
-    borderColor: colors.lineDim,
-    padding: 2,
+  pressed: { backgroundColor: colors.raisedHigh },
+  chevron: { ...type.heading, color: colors.textSecondary, transform: [{ rotate: '90deg' }] },
+  chevronOpen: { transform: [{ rotate: '-90deg' }] },
+  file: { ...type.caption, color: colors.textSecondary, marginTop: space.sm },
+  question: {
+    gap: space.sm, paddingHorizontal: EDGE, paddingTop: space.md,
+    borderTopWidth: stroke.hairline, borderTopColor: colors.hairline,
   },
-  barFill: { width: '100%', backgroundColor: colors.cyan },
-  barDay: { color: colors.muted, fontFamily: fonts.regular, fontSize: 10, lineHeight: 13 },
-  rail: { paddingHorizontal: EDGE },
-  sessionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-    minHeight: touchTarget + 12,
-    paddingHorizontal: EDGE,
-    paddingVertical: 12,
-  },
-  rowPressed: { backgroundColor: colors.panel },
-  sessionMain: { flex: 1, gap: 2 },
-  title: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
-  detail: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, fontVariant: ['tabular-nums'] },
-  detailScroll: { paddingBottom: space.lg },
-  detailTop: { paddingHorizontal: EDGE, paddingVertical: 10, gap: 4 },
-  backBtn: { alignSelf: 'flex-start', minHeight: 36, justifyContent: 'center' },
-  detailTitle: { color: colors.white, fontFamily: fonts.medium, fontSize: 20, lineHeight: 26 },
-  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, paddingHorizontal: EDGE, paddingBottom: 12 },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: colors.panel,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
-  metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: space.md },
-  metaValue: { color: colors.text, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
-  file: { color: colors.faint, fontFamily: fonts.regular, fontSize: 11, lineHeight: 16, marginTop: 4 },
-  detailActions: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE, paddingTop: 4 },
-  dimmed: { opacity: 0.5 },
-  empty: { paddingHorizontal: EDGE, paddingVertical: space.lg, gap: space.xs },
+  answers: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
 });

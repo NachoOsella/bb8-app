@@ -1,61 +1,67 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ExplorePolicy } from '../../runtime';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, fonts, touchTarget } from '../theme';
-import { Label } from './Type';
+import { colors, control, fonts, maxFontSize, radius, space, type } from '../theme';
+
+const OPTIONS: readonly { value: ExplorePolicy; label: string; hint: string }[] = [
+  { value: 'classic', label: 'Classic', hint: 'Explore with the classic frontier search' },
+  { value: 'rl', label: 'RL, experimental', hint: 'A learned policy picks each exploration step' },
+];
 
 /**
- * How Explore chooses where to look next: the classic way, or the experimental RL policy (doc 18 §4).
- * Shown only when both models validated and the policy passed its simulator gate. Classic is the default and the fallback.
+ * How Explore chooses where to look next: the classic way, or the experimental RL policy (doc 18 §4),
+ * drawn like the app's segmented control. Map options shows it only when both models validated and the
+ * policy passed its simulator gate (`rlAvailable`). Classic is the default and the fallback. Pressables,
+ * because it lives in the options panel's scroll.
  */
 export function PolicySwitch() {
   const runtime = useRuntime();
   const policy = useRuntimeSnapshot(snapshot => snapshot.explorePolicy);
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Explore policy" style={styles.track}>
-      <Option
-        label="Classic" hint="Explore with the classic frontier search" value="classic" current={policy}
-        onPress={() => runtime.setExplorePolicy('classic')}
-      />
-      <Option
-        label="RL" note="Exp" hint="Experimental: a learned policy picks each exploration step"
-        value="rl" current={policy} onPress={() => runtime.setExplorePolicy('rl')}
-      />
+    <View accessibilityRole="radiogroup" accessibilityLabel="Explore with" style={styles.track}>
+      {OPTIONS.map(option => {
+        const selected = option.value === policy;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="radio"
+            accessibilityLabel={option.label}
+            accessibilityHint={option.hint}
+            accessibilityState={{ checked: selected }}
+            onPress={() => runtime.setExplorePolicy(option.value)}
+            style={styles.segment}
+          >
+            {({ pressed }) => (
+              <View style={[styles.face, selected ? styles.selected : pressed && styles.pressed]}>
+                <Text
+                  maxFontSizeMultiplier={maxFontSize.button}
+                  numberOfLines={1}
+                  style={[type.button, selected ? styles.selectedLabel : styles.label]}
+                >
+                  {option.label}
+                </Text>
+              </View>
+            )}
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
 
-type OptionProps = {
-  label: string; note?: string; hint: string; value: ExplorePolicy; current: ExplorePolicy; onPress: () => void;
-};
-
-function Option({ label, note, hint, value, current, onPress }: OptionProps) {
-  const selected = value === current;
-  return (
-    <Pressable
-      accessibilityRole="radio"
-      accessibilityLabel={note ? `${label}, experimental` : label}
-      accessibilityHint={hint}
-      accessibilityState={{ checked: selected }}
-      onPress={onPress}
-      style={({ pressed }) => [styles.option, selected && styles.selected, !selected && pressed && styles.pressed]}
-    >
-      <Text maxFontSizeMultiplier={1.1} numberOfLines={1} style={[styles.label, selected && styles.labelSelected]}>
-        {label}
-      </Text>
-      {note && <Label color={selected ? colors.inkOnCream : colors.warning}>{note}</Label>}
-    </Pressable>
-  );
-}
+const INSET = 3;
 
 const styles = StyleSheet.create({
   track: {
-    flexDirection: 'row', flexShrink: 0, minHeight: touchTarget, padding: 3, gap: 3,
-    borderWidth: 1, borderColor: colors.lineDim, backgroundColor: colors.panel,
+    flexDirection: 'row', minHeight: control.height, paddingHorizontal: INSET / 2,
+    backgroundColor: colors.ground, borderWidth: 1, borderColor: colors.stroke, borderRadius: radius.control,
   },
-  option: { minWidth: 52, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, paddingVertical: INSET, paddingHorizontal: INSET / 2 },
+  face: {
+    flex: 1, paddingHorizontal: space.sm, alignItems: 'center', justifyContent: 'center', borderRadius: radius.controlInner,
+  },
   selected: { backgroundColor: colors.cream },
-  pressed: { backgroundColor: colors.pressed },
-  label: { color: colors.text, fontFamily: fonts.medium, fontSize: 14, lineHeight: 18 },
-  labelSelected: { color: colors.inkOnCream, fontFamily: fonts.bold },
+  pressed: { backgroundColor: colors.raisedHigh },
+  label: { color: colors.textSecondary },
+  selectedLabel: { color: colors.onCream, fontFamily: fonts.bold },
 });

@@ -14,7 +14,7 @@ measurement (the simulator assumes exact impact directions with the axis convent
 - [ ] BB-8 charged (at least 15 minutes on the base) and off the base; official app closed.
 - [ ] A room with **straight, perpendicular walls** (at least two walls meeting at a corner), about 2 × 3 m, floor
       cleared. Mark home with tape and draw a line on the floor along one wall direction.
-- [ ] Session recording enabled (Sessions → Record) before step 1.
+- [ ] Session recording enabled (Drive → **Record**) before step 1.
 - [ ] Mapper is the baseline mapper (the default; the corrector does nothing with SLAM).
 
 ## Steps
@@ -23,7 +23,7 @@ measurement (the simulator assumes exact impact directions with the axis convent
 |---|---|---|---|
 | 1 | **Impact direction (hardware measurement).** Connect, aim so BB-8's front faces the wall ahead. Drive straight into that wall 5 times at medium speed (back off between hits). Then turn BB-8 90° (its left side to the wall) and push it sideways into the wall 5 times; then its back, then its right side. Mark (**Mark** button) before each group. | Each bump appears in Diagnostics → Sensors → Last bump. Write down ax, ay for each group. In the simulator's convention, `atan2(ax, −ay)` is 0° for a hit straight ahead, +90° for a hit on the left, ±180° behind, −90° on the right. Record the actual angles: the mean per group (convention) and their spread (accuracy). | [ ] |
 | 2 | **Turn bias (hardware measurement).** BB-8 at home, aligned with the floor line. In Drive, spin BB-8 in place 10 full turns one way with the joystick, stop, and note Diagnostics → Yaw; then drive it back to align with the floor line by eye and note Yaw again. Repeat the other way. | The yaw difference between "aligned with the line" before and after, divided by the turned angle (3600°), is the turn bias in % per turn (the simulator randomizes ±1.5 %). Record both directions. | [ ] |
-| 3 | Setup → **Better localization & return home** → On. Open Diagnostics. | A **Localization** block reads "Starts the next time BB-8 is at home". | [ ] |
+| 3 | Menu → Experimental → **Better return home** → On. Open Diagnostics. | A **Localization** block reads "Starts the next time BB-8 is at home". | [ ] |
 | 4 | Put BB-8 on home, tap **I'm at home**. Open Diagnostics. | Localization reads "Raw odometry (too few bumps yet)", bumps 0. | [ ] |
 | 5 | Map → **Explore** (classic) for about 3 minutes. Watch Diagnostics → Localization now and then. | After about 6–12 wall bumps it switches to **Correcting**, with a turn bias in the ±2 % range and most bumps agreeing ("Bumps / agree" above about 60 %). If it stays on Raw odometry with agree near 20 %, the impact direction convention is wrong (record it; see step 1). | [ ] |
 | 6 | During step 5, watch the map. | Walls drawn on opposite sides of the room stay parallel instead of slowly rotating; the BB-8 marker may jump a few cm when the bias estimate changes, without painting a streak. "Wall re-anchors" counts up once walls have been touched 3+ times. | [ ] |

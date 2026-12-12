@@ -13,11 +13,11 @@
 | # | Action | Expected result | Pass |
 |---|---|---|---|
 | 1 | Connect at home, open Map and drive a loop of about 2 m. Stop. | The path and map show the loop. | [ ] |
-| 2 | Walk away with the phone until the link drops (or turn BB-8's power off and on). Come back. | The connect screen shows "Connection lost — reconnecting…" and connects again within about 12 s, with no tap. BB-8 does not move by itself. | [ ] |
-| 3 | Open Map. | The loop from step 1 is still there. The notice says "Reconnected — place at home", and Explore and Tap-to-Go do nothing. | [ ] |
-| 4 | Put BB-8 on its home spot, facing as at the start, and tap **I'm at home**. Drive a short line. | The notice clears. The new path starts at home and lines up with the old map. | [ ] |
-| 5 | Tap Disconnect, then connect again. | No automatic retry after the Disconnect. The new connection starts with an empty map. | [ ] |
-| 6 | Drop the link again (step 2), and tap Disconnect on the connect screen while it waits to retry. | No further retries. | [ ] |
+| 2 | Walk away with the phone until the link drops (or turn BB-8's power off and on). Come back. | The connect screen's banner shows "Connection lost. Reconnecting to BB-8…" (with **Stop trying**) and connects again within about 12 s, with no tap. BB-8 does not move by itself. | [ ] |
+| 3 | Open Map. | The loop from step 1 is still there. The banner says "Reconnected. Put BB-8 on its home spot, facing the way it started." on every screen, and Explore and Tap-to-Go do nothing. | [ ] |
+| 4 | Put BB-8 on its home spot, facing as at the start, and tap the banner's **I'm at home**. Drive a short line. | The banner clears. The new path starts at home and lines up with the old map. | [ ] |
+| 5 | Menu → **Disconnect BB-8** (answer **Disconnect** if asked), then connect again. | No automatic retry after the Disconnect. The new connection starts with an empty map. | [ ] |
+| 6 | Drop the link again (step 2), and tap the banner's **Stop trying** on the connect screen while it waits to retry. | No further retries. | [ ] |
 
 ## Record
 

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useMemo, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { norm360, wrapDeg } from '../../shared';
@@ -25,6 +25,11 @@ export function AimDial({ size, onHeading, ref }: Props) {
   const runtime = useRuntime();
   const [startedAt] = useState(() => runtime.getSnapshot().headingDeg);
   const motion = useDialMotion();
+  // Read by the gesture at every touch, so a new size never rebuilds it (see Joystick).
+  const geometry = useRef({ size, resized: false });
+  useLayoutEffect(() => {
+    if (geometry.current.size !== size) geometry.current = { size, resized: true };
+  }, [size]);
 
   const control = useMemo(() => {
     let turned = 0;
@@ -40,9 +45,12 @@ export function AimDial({ size, onHeading, ref }: Props) {
       onHeading(heading);
     };
 
-    const finger = trackFinger(size, {
+    const finger = trackFinger(() => geometry.current.size, {
       onDrag: (dx, dy) => {
-        if (Math.hypot(dx, dy) < size * HUB) {
+        // Its center moved under the finger: an angle from before would count as a turn.
+        if (geometry.current.resized) held = undefined;
+        geometry.current.resized = false;
+        if (Math.hypot(dx, dy) < geometry.current.size * HUB) {
           held = undefined; // crossing the hub must not count as half a turn
           return;
         }
@@ -63,7 +71,7 @@ export function AimDial({ size, onHeading, ref }: Props) {
         sent = undefined;
       },
     };
-  }, [size, onHeading, startedAt, motion]);
+  }, [onHeading, startedAt, motion]);
 
   useEffect(() => control.cancel, [control]);
   useImperativeHandle(ref, () => ({ cancel: control.cancel }), [control]);

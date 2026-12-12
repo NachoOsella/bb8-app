@@ -36,7 +36,7 @@ What the experiments taught:
 
 ## 3. Implemented
 
-- **Better localization & return home** (ADR-030, [doc 21](21-localization-return-home.md)). One Setup switch, off by
+- **Better localization & return home** (ADR-030, [doc 21](21-localization-return-home.md)). One switch (Menu → Experimental → Better return home), off by
   default. Gate **passed** on 120 held-out episodes: return home 63.3% → 96.7%, actually at home 35.0% → 88.3%, pose
   error 0.465 → 0.191 m, wall coverage ×1.14, contacts ×0.87. No training; costs a fraction of a millisecond per sample.
 - **Assisted driving** (ADR-029, [doc 20](20-assisted-driving.md)). Trained once: an MLP 210 → 128 → 128 → 11

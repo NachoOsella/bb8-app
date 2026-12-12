@@ -17,13 +17,13 @@
 
 | # | Action | Expected result | Pass |
 |---|---|---|---|
-| 1 | Connect BB-8 with the pad already paired. | Drive shows **Gamepad · Wireless Controller** (or the pad's name) under the readout. | [ ] |
+| 1 | Connect BB-8 with the pad already paired. | Drive shows **Gamepad** in the top bar, next to the battery status; TalkBack reads *Gamepad connected: Wireless Controller* (or the pad's name). | [ ] |
 | 2 | Press **Cross**. Turn BB-8 with the left stick, then press **Cross** again. | Aim opens; BB-8 turns smoothly left and right with the stick; the second Cross sets forward and closes Aim. | [ ] |
 | 3 | Push the left stick forward, then left and right, then release it. | BB-8 drives the same way as the on-screen dial and stops within a moment of the release. | [ ] |
-| 4 | Press **D-pad up** twice, then **down** once. | The Speed switch moves Slow → Med → Fast → Med (it starts at Med). | [ ] |
+| 4 | Press **D-pad up** twice, then **down** once. | **Top speed** moves up one stop per press and down one, from wherever it started (Slow, Medium, Fast). | [ ] |
 | 5 | Drive, and press **Circle** with the stick still pushed. | BB-8 stops and stays stopped while the stick is held. It drives again only after the stick is released and pushed again. | [ ] |
-| 6 | Press **Square**, wait a few seconds, press **Square** again. | Patrol starts, then stops. | [ ] |
-| 7 | Drive away from the start, then press **Triangle**. | Return home starts (the mode pill reads *Home*). Release the stick, then push it to take over. | [ ] |
+| 6 | Press **Square**, wait a few seconds, press **Square** again. | Patrol starts (Drive shows the *Patrolling* card), then stops. | [ ] |
+| 7 | Drive away from the start, then press **Triangle**. | Going home starts (Drive shows the *Returning home* card). Release the stick, then push it to take over. | [ ] |
 | 8 | Push the stick and hold it still for 6 s. | BB-8 drives about 5 s, then stops; a small stick movement resumes. Note whether the stop came while you were still holding. | [ ] |
 | 9 | Push the stick, then switch the pad off (hold **PS** 10 s). | BB-8 stops. Note how long it kept rolling. | [ ] |
 | 10 | Push the stick and press the phone's Home button. | BB-8 stops. | [ ] |

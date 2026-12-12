@@ -9,9 +9,11 @@ import {
 import { AutonomyController, BATTERY_CRITICAL, BATTERY_LOW, type BehaviorContext } from '../behaviors';
 import { ChunkedGrid } from '../map/ChunkedGrid';
 import { CostMap, planRoute } from '../planning';
-import { SessionMemory } from './SessionMemory';
+import { buildHomeRoutePlan, isLineClearStrict } from './HomeRoutePlan';
+import { Phase10Explore } from './Phase10Explore';
+import { SessionMemory, type TrustedBreadcrumb } from './SessionMemory';
 import { StructureHypotheses } from './StructureHypotheses';
-import { PHASE10_PARAMS } from './types';
+import { PHASE10_PARAMS, type DecisionTrace } from './types';
 
 function makeExploredGrid(): ChunkedGrid {
   const grid = new ChunkedGrid(0);
@@ -259,4 +261,206 @@ test('a manual return keeps the existing session and exposes only ReturnHome to 
   expect(legalActions).toEqual([9]);
   expect(controller.phase10Stats?.decisions).toBe(2);
   expect(controller.mode).toBe('returnHome');
+});
+
+test('HomeRoutePlan never shortcuts through an intermediate wall separating pose and home', () => {
+  // res = 0.05 m: home at (0, 0) west of wall x = 0.20 (i = 4), robot at (0.40, 0) east of wall.
+  // Only doorway is north at y = 1.65..1.90 (j = 33..38).
+  const grid = new ChunkedGrid(0);
+  for (let j = -6; j <= 42; j++) {
+    for (let i = -6; i <= 12; i++) {
+      grid.add(i, j, -0.8);
+    }
+  }
+  // Solid dividing wall from y = -0.30 (j = -6) up to y = 1.50 (j = 30)
+  for (let j = -6; j <= 30; j++) {
+    grid.add(4, j, 2.4);
+  }
+  const costMap = new CostMap(grid);
+
+  // Trail walked north from home, crossed doorway at y = 1.75, and returned south to (0.40, 0)
+  const breadcrumbs: TrustedBreadcrumb[] = [
+    { x: 0, y: 0, tMs: 0, confidence: 1, distanceFromStartM: 0 },
+    { x: 0, y: 0.6, tMs: 2_000, confidence: 1, distanceFromStartM: 0.6 },
+    { x: 0, y: 1.2, tMs: 4_000, confidence: 1, distanceFromStartM: 1.2 },
+    { x: 0, y: 1.75, tMs: 6_000, confidence: 1, distanceFromStartM: 1.75 },
+    { x: 0.4, y: 1.75, tMs: 8_000, confidence: 1, distanceFromStartM: 2.15 },
+    { x: 0.4, y: 1.0, tMs: 11_000, confidence: 1, distanceFromStartM: 2.9 },
+    { x: 0.4, y: 0.0, tMs: 15_000, confidence: 1, distanceFromStartM: 3.9 },
+  ];
+
+  const pose = { x: 0.40, y: 0, theta: Math.PI };
+  const plan = buildHomeRoutePlan({
+    pose,
+    costMap,
+    grid,
+    breadcrumbs,
+    portalWaypoints: [{ x: 0.20, y: 1.75 }],
+    confidence: 0.9,
+    frameEpoch: 1,
+    builtAtMs: 15_000,
+    planId: 7,
+  });
+
+  expect(plan.ok).toBe(true);
+  if (!plan.ok) return;
+  expect(plan.id).toBe(7);
+  expect(plan.epoch).toBe(1);
+  expect(plan.mode).not.toBe('relaxed');
+  // Must detour through the doorway (>> 0.40 m Euclidean separation)
+  expect(plan.lengthM).toBeGreaterThan(2.8);
+  expect(plan.approachTarget.x).toBeLessThan(0.15);
+
+  // Every segment must stay strictly clear of the wall and inflation
+  let prev: { x: number; y: number } = pose;
+  for (const leg of plan.legs) {
+    for (const wp of leg.waypoints) {
+      expect(isLineClearStrict(costMap, prev, wp, true)).toBe(true);
+      prev = wp;
+    }
+  }
+});
+
+test('HomeRoutePlan never treats truncated (>256 wrapped) or low-confidence gapped breadcrumbs as free', () => {
+  // Known-free patch near home and distant known-free patch separated by unknown space (then by a wall)
+  const unknownGapGrid = new ChunkedGrid(0);
+  for (let j = -6; j <= 6; j++) {
+    for (let i = -6; i <= 6; i++) unknownGapGrid.add(i, j, -0.8);
+    for (let i = 72; i <= 86; i++) unknownGapGrid.add(i, j, -0.8);
+  }
+  const unknownCostMap = new CostMap(unknownGapGrid);
+
+  // Simulate >256 breadcrumbs wrapped: index 0 is origin, index 1 jumps straight to x = 3.7 m
+  const wrappedTrail: TrustedBreadcrumb[] = [
+    { x: 0, y: 0, tMs: 0, confidence: 1, distanceFromStartM: 0 },
+  ];
+  for (let k = 1; k < 256; k++) {
+    wrappedTrail.push({
+      x: 3.7 + (k % 10) * 0.04,
+      y: ((k % 3) - 1) * 0.05,
+      tMs: 100_000 + k * 200,
+      confidence: 0.9,
+      distanceFromStartM: 50 + k * 0.3,
+    });
+  }
+
+  const unknownPlan = buildHomeRoutePlan({
+    pose: { x: 4.0, y: 0, theta: Math.PI },
+    costMap: unknownCostMap,
+    grid: unknownGapGrid,
+    breadcrumbs: wrappedTrail,
+    breadcrumbsWrapped: true,
+  });
+  // Must NEVER accept the wrapped jump as a verified 'trail' or 'known' route
+  expect(unknownPlan.ok).toBe(true);
+  if (unknownPlan.ok) {
+    expect(unknownPlan.mode).toBe('relaxed');
+    expect(unknownPlan.unknownM).toBeGreaterThan(2.0);
+    expect(unknownPlan.assumptions).toContain('uncertain-eta');
+  }
+
+  // Now enclose both rooms with a solid dividing wall and introduce a mid-trail low-confidence gap across the wall
+  const walledGrid = new ChunkedGrid(1);
+  for (let j = -6; j <= 6; j++) {
+    for (let i = -6; i <= 46; i++) walledGrid.add(i, j, -0.8);
+  }
+  for (let j = -7; j <= 7; j++) {
+    walledGrid.add(-7, j, 2.4);
+    walledGrid.add(10, j, 2.4); // Continuous dividing wall at x = 0.50 blocking the gap
+    walledGrid.add(47, j, 2.4);
+  }
+  for (let i = -7; i <= 47; i++) {
+    walledGrid.add(i, -7, 2.4);
+    walledGrid.add(i, 7, 2.4);
+  }
+  const walledCostMap = new CostMap(walledGrid);
+
+  const gappedTrail: TrustedBreadcrumb[] = [
+    { x: 0, y: 0, tMs: 0, confidence: 1, distanceFromStartM: 0 },
+    { x: 0.2, y: 0, tMs: 1_000, confidence: 0.9, distanceFromStartM: 0.2 },
+    // Low-confidence jump across the wall at x = 0.50
+    { x: 1.6, y: 0, tMs: 25_000, confidence: 0.25, distanceFromStartM: 2.5 },
+    { x: 2.0, y: 0, tMs: 27_000, confidence: 0.85, distanceFromStartM: 2.9 },
+  ];
+
+  const walledPlan = buildHomeRoutePlan({
+    pose: { x: 2.0, y: 0, theta: Math.PI },
+    costMap: walledCostMap,
+    grid: walledGrid,
+    breadcrumbs: gappedTrail,
+  });
+  expect(walledPlan).toEqual({ ok: false, reason: 'unreachable' });
+});
+
+test('Manual return and low battery override plans without reverting, and DecisionTrace records raw ETA > 60s', () => {
+  // 1. Long 15 m corridor: raw ETA > 60 s must be captured unsaturated in DecisionTrace (while feature[5] saturates at 1)
+  const longGrid = new ChunkedGrid(0);
+  for (let j = -4; j <= 4; j++) {
+    for (let i = -4; i <= 306; i++) {
+      longGrid.add(i, j, -0.8);
+    }
+  }
+  const longCostMap = new CostMap(longGrid);
+  const longTraces: DecisionTrace[] = [];
+  const longExplore = new Phase10Explore({
+    budgetMs: 240_000,
+    missionId: 'long-corridor',
+    onDecision: trace => longTraces.push(trace),
+  });
+
+  longExplore.step(makeCtx({
+    grid: longGrid,
+    costMap: longCostMap,
+    pose: { x: 15.0, y: 0, theta: Math.PI },
+    nowMs: 1_000,
+  }));
+
+  expect(longTraces.length).toBe(1);
+  const first = longTraces[0]!;
+  expect(first.missionId).toBe('long-corridor');
+  expect(first.sequence).toBe(1);
+  expect(first.homeEtaRawS).not.toBeNull();
+  expect(first.homeEtaRawS!).toBeGreaterThan(60);
+  expect(first.homeEtaUpperS!).toBeGreaterThan(first.homeEtaRawS!);
+  expect(first.routeId).not.toBeNull();
+  expect(first.routeMode).toBe('known');
+  expect(longExplore.lastFeatures[5]).toBe(1); // feature vector remains saturated at 60 s scale
+
+  // 2. Manual return overrides budget/plan and never reverts to exploration even when a cheaper route appears
+  const grid = makeExploredGrid();
+  const costMap = new CostMap(grid);
+  const manualTraces: DecisionTrace[] = [];
+  const manualExplore = new Phase10Explore({
+    budgetMs: 240_000,
+    onDecision: trace => manualTraces.push(trace),
+  });
+  manualExplore.step(makeCtx({ grid, costMap, pose: { x: 0.4, y: 0, theta: 0 }, nowMs: 1_000 }));
+  manualExplore.requestReturn();
+  manualExplore.step(makeCtx({ grid, costMap, pose: { x: 0.4, y: 0, theta: 0 }, nowMs: 1_200 }));
+  // Even after re-deciding much closer to home with abundant budget, manual return must hold
+  manualExplore.resetNavigation();
+  manualExplore.step(makeCtx({ grid, costMap, pose: { x: 0.22, y: 0, theta: Math.PI }, nowMs: 1_400 }));
+
+  const manualAfter = manualTraces[manualTraces.length - 1]!;
+  expect(manualAfter.selectedAction).toBe('ReturnHome');
+  expect(manualAfter.selectedBy).toBe('controller');
+  expect(manualAfter.returnReason).toBe('manual');
+  expect(manualAfter.legalCount).toBe(1);
+
+  // 3. Low battery latches return and never reverts even if battery reading recovers and route gets cheaper
+  const batteryTraces: DecisionTrace[] = [];
+  const batteryExplore = new Phase10Explore({
+    budgetMs: 240_000,
+    onDecision: trace => batteryTraces.push(trace),
+  });
+  batteryExplore.step(makeCtx({ grid, costMap, pose: { x: 0.4, y: 0, theta: 0 }, nowMs: 1_000, batteryState: 2 }));
+  batteryExplore.step(makeCtx({ grid, costMap, pose: { x: 0.4, y: 0, theta: 0 }, nowMs: 1_200, batteryState: BATTERY_LOW }));
+  batteryExplore.resetNavigation();
+  batteryExplore.step(makeCtx({ grid, costMap, pose: { x: 0.22, y: 0, theta: Math.PI }, nowMs: 1_400, batteryState: 2 }));
+
+  const batteryAfter = batteryTraces[batteryTraces.length - 1]!;
+  expect(batteryAfter.selectedAction).toBe('ReturnHome');
+  expect(batteryAfter.selectedBy).toBe('controller');
+  expect(batteryAfter.returnReason).toBe('battery-low');
+  expect(batteryAfter.legalCount).toBe(1);
 });

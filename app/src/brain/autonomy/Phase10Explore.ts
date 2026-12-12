@@ -12,6 +12,7 @@ import { direction, distance, driveToward, roll } from '../behaviors/motion';
 import type { Behavior, BehaviorContext, BehaviorResult, BrainEvent, WallFollowSide } from '../behaviors/types';
 import { planPhase10Candidates } from './CandidatePlanner';
 import { buildPhase10Features, selectPhase10Candidate } from './features';
+import { buildHomeRoutePlan, isLineClearStrict, isReturnLegValid, type HomePlan, type HomePlanSuccess } from './HomeRoutePlan';
 import { SawtoothTrace } from './SawtoothTrace';
 import { SessionMemory } from './SessionMemory';
 import { StructureHypotheses } from './StructureHypotheses';
@@ -21,6 +22,9 @@ import {
   PHASE10_FEATURE_DIM,
   PHASE10_PARAMS,
   type ArrivalConfidence,
+  type DecisionObserver,
+  type DecisionSelector,
+  type DecisionTrace,
   type Phase10Action,
   type Phase10Candidate,
   type Phase10CueKind,
@@ -33,6 +37,7 @@ import {
 } from './types';
 
 const HOME: Waypoint = { x: 0, y: 0 };
+const MAX_HOME_PLAN_REBUILDS = 2;
 
 type ActiveTask = {
   readonly candidate: Phase10Candidate;
@@ -42,6 +47,9 @@ type ActiveTask = {
   sawtooth?: SawtoothTrace;
   returnHome?: ReturnHome;
   breadcrumbChain?: Waypoint[];
+  homePlan?: HomePlanSuccess;
+  homeLegIndex?: number;
+  homePlanRebuilds?: number;
   touchTarget?: Waypoint;
   touchStartedAtMs?: number;
   touchOrigin?: Waypoint;
@@ -75,6 +83,9 @@ export class Phase10Explore implements Behavior {
 
   private readonly decide?: Phase10Decide;
   private readonly budgetMs: number;
+  private readonly onDecision?: DecisionObserver;
+  private readonly useUnifiedHomePlan: boolean;
+  private readonly missionId: string;
   private readonly tracker = new FrontierTracker();
   private readonly blacklist = new FrontierBlacklist();
   private readonly featuresBuf = new Float32Array(PHASE10_FEATURE_DIM);
@@ -82,10 +93,17 @@ export class Phase10Explore implements Behavior {
 
   private task?: ActiveTask;
   private returnRequested = false;
+  private manualReturnRequested = false;
+  private batteryLowLatched = false;
   private discovering = true;
+  private decisionSequence = 0;
+  private frameEpoch = 0;
+  private nextPlanIdCounter = 1;
+  private lastReanchors = 0;
 
   /** Preserve the session route when the user asks to return mid-exploration. */
   requestReturn(): void {
+    this.manualReturnRequested = true;
     this.returnRequested = true;
     this.discovering = false;
     if (this.task?.candidate.action !== 'ReturnHome') this.task = undefined;
@@ -107,6 +125,9 @@ export class Phase10Explore implements Behavior {
   constructor(options: Phase10ExploreOptions = {}) {
     this.decide = options.decide;
     this.budgetMs = options.budgetMs ?? PHASE10_PARAMS.defaultBudgetMs;
+    this.onDecision = options.onDecision;
+    this.useUnifiedHomePlan = options.useUnifiedHomePlan ?? true;
+    this.missionId = options.missionId ?? 'session';
   }
 
   get frontiers(): readonly Waypoint[] {
@@ -161,7 +182,13 @@ export class Phase10Explore implements Behavior {
     this.blacklist.clear();
     this.task = undefined;
     this.returnRequested = false;
+    this.manualReturnRequested = false;
+    this.batteryLowLatched = false;
     this.discovering = true;
+    this.decisionSequence = 0;
+    this.frameEpoch++;
+    this.nextPlanIdCounter = 1;
+    this.lastReanchors = 0;
     this.discoveryHeading = undefined;
     this.frontierPoints = [];
     this.stage = 'perimeter';
@@ -193,6 +220,30 @@ export class Phase10Explore implements Behavior {
       this.blacklist.clear();
       this.task = undefined;
       this.arrivalConfidenceValue = 'none';
+      this.frameEpoch++;
+      this.lastReanchors = 0;
+    }
+
+    // Track coordinate-frame re-anchoring so active HomePlans detect frame epoch changes
+    if (ctx.localization && ctx.localization.reanchors > this.lastReanchors) {
+      this.lastReanchors = ctx.localization.reanchors;
+      this.frameEpoch++;
+    }
+
+    // Battery-low and manual return orders latch permanently and never revert to exploration
+    if (ctx.batteryState === BATTERY_LOW) {
+      this.batteryLowLatched = true;
+      this.returnRequested = true;
+      this.discovering = false;
+      if (this.task && this.task.candidate.action !== 'ReturnHome') {
+        this.task = undefined;
+      }
+      this.stage = 'return';
+    } else if (this.manualReturnRequested) {
+      this.discovering = false;
+      if (this.task && this.task.candidate.action !== 'ReturnHome') {
+        this.task = undefined;
+      }
     }
 
     const touching = ctx.collision && !ctx.duringAnimation;
@@ -307,13 +358,17 @@ export class Phase10Explore implements Behavior {
       costMap: ctx.costMap,
       nowMs: ctx.nowMs,
       budgetMs: this.budgetMs,
-      batteryLow: this.returnRequested || ctx.batteryState === BATTERY_LOW,
+      batteryLow: this.batteryLowLatched || ctx.batteryState === BATTERY_LOW || (this.returnRequested && !this.manualReturnRequested),
+      returnRequested: this.manualReturnRequested,
       atContact,
       impactDirRad: ctx.impactDirRad,
       memory: this.memory,
       hypotheses: this.hypotheses,
       tracker: this.tracker,
       blacklist: this.blacklist,
+      useUnifiedHomePlan: this.useUnifiedHomePlan,
+      frameEpoch: this.frameEpoch,
+      nextPlanId: () => this.nextPlanIdCounter++,
     });
 
     this.stage = plan.stage;
@@ -345,6 +400,59 @@ export class Phase10Explore implements Behavior {
     this.usedPolicyFlag = selection.usedPolicy;
 
     const chosen = selection.index >= 0 ? plan.candidates[selection.index] : undefined;
+    const forcedByGuard = this.manualReturnRequested || this.batteryLowLatched || ctx.batteryState === BATTERY_LOW;
+    const selectedBy: DecisionSelector = !chosen
+      ? 'fallback'
+      : forcedByGuard
+        ? 'controller'
+        : selection.fallback
+          ? 'fallback'
+          : selection.usedPolicy
+            ? 'policy'
+            : 'heuristic';
+    const returnReason =
+      plan.returnReason ??
+      (chosen?.action === 'ReturnHome'
+        ? this.memory.perimeterClosed &&
+          plan.frontiers.length === 0 &&
+          this.hypotheses.counts.openings === 0 &&
+          this.memory.pendingZones.length === 0
+          ? 'complete'
+          : 'selected'
+        : !chosen
+          ? 'no-candidate'
+          : null);
+
+    if (this.onDecision) {
+      let mapRevision = 0;
+      ctx.grid.forEachChunk((_cx, _cy, rev) => {
+        mapRevision += rev;
+      });
+      const trace: DecisionTrace = {
+        missionId: this.missionId,
+        sequence: ++this.decisionSequence,
+        tMs: ctx.nowMs,
+        frameEpoch: this.frameEpoch,
+        mapRevision,
+        pose: [ctx.pose.x, ctx.pose.y, ctx.pose.theta],
+        confidence: this.memory.localizationConfidence,
+        activeZone: this.memory.activeZoneId,
+        remainingS: plan.remainingS,
+        homeEtaRawS: plan.homeEtaRawS,
+        homeEtaUpperS: plan.homeEtaUpperS,
+        reserveS: plan.reserveS,
+        routeId: plan.routeId,
+        routeMode: plan.routeMode,
+        legalCount: Math.min(plan.candidates.length, PHASE10_CANDIDATE_SLOTS),
+        selectedSlot: chosen ? selection.index : null,
+        selectedAction: chosen ? chosen.action : 'ReturnHome',
+        selectedBy,
+        returnReason,
+        candidates: plan.candidateTraces,
+      };
+      this.onDecision(trace);
+    }
+
     if (!chosen) {
       // Nothing reachable at all -> fallback to ReturnHome
       this.currentIntent = 'ReturnHome';
@@ -368,7 +476,7 @@ export class Phase10Explore implements Behavior {
         confidence: this.memory.localizationConfidence,
         novelty: 0,
         heuristicScore: 1,
-      }, ctx, events);
+      }, ctx, events, plan.homePlan);
     }
 
     this.stats.actions[chosen.actionIndex]!++;
@@ -383,7 +491,7 @@ export class Phase10Explore implements Behavior {
 
     if (chosen.action === 'ReturnHome') {
       if (previousAction !== 'ReturnHome') this.emitCue(events, 'returnHomeStarted', ctx.nowMs);
-      return this.startReturnHomeTask(chosen, ctx, events);
+      return this.startReturnHomeTask(chosen, ctx, events, plan.homePlan);
     }
 
     this.returnRouteModeValue = null;
@@ -473,7 +581,12 @@ export class Phase10Explore implements Behavior {
     }
   }
 
-  private startReturnHomeTask(candidate: Phase10Candidate, ctx: BehaviorContext, events: BrainEvent[]): BehaviorResult {
+  private startReturnHomeTask(
+    candidate: Phase10Candidate,
+    ctx: BehaviorContext,
+    events: BrainEvent[],
+    homePlan?: HomePlan,
+  ): BehaviorResult {
     this.returnRequested = true;
     const mode: ReturnRouteMode = candidate.returnMode ?? 'direct';
     this.returnRouteModeValue = mode;
@@ -485,8 +598,18 @@ export class Phase10Explore implements Behavior {
       timeoutMs: 5 * 60_000,
     };
 
-    if (mode === 'breadcrumbs' && this.memory.trustedBreadcrumbs.length >= 2) {
-      // Build reverse breadcrumb chain from nearest breadcrumb back toward home (skipping points already behind us)
+    if (this.useUnifiedHomePlan && homePlan?.ok && homePlan.legs.length > 0) {
+      task.homePlan = homePlan;
+      task.homeLegIndex = 0;
+      task.homePlanRebuilds = 0;
+      this.returnRouteModeValue = homePlan.mode === 'trail' ? 'breadcrumbs' : 'direct';
+      this.prepareNextHomeLeg(task, ctx);
+      this.task = task;
+      return this.advanceTask(task, ctx, events, false);
+    }
+
+    if (!this.useUnifiedHomePlan && mode === 'breadcrumbs' && this.memory.trustedBreadcrumbs.length >= 2) {
+      // Legacy reverse breadcrumb chain (preserved for A/B comparison when useUnifiedHomePlan: false)
       const crumbs = this.memory.trustedBreadcrumbs;
       let nearestIdx = crumbs.length - 1;
       let nearestD = Infinity;
@@ -519,6 +642,91 @@ export class Phase10Explore implements Behavior {
     this.nextTargetPoint = [0, 0];
     this.task = task;
     return this.advanceTask(task, ctx, events, false);
+  }
+
+  /**
+   * Validates and activates the next leg of a unified HomePlan without mutating the reference plan.
+   * On staleness (epoch mismatch) or leg obstruction, rebuilds at most MAX_HOME_PLAN_REBUILDS times
+   * before falling back cleanly to guarded ReturnHome.
+   */
+  private prepareNextHomeLeg(task: ActiveTask, ctx: BehaviorContext, forceRebuild = false): void {
+    const fallbackToGuarded = () => {
+      task.goTo = undefined;
+      task.homePlan = undefined;
+      task.homeLegIndex = undefined;
+      task.returnHome = new ReturnHome();
+      this.nextTargetPoint = [0, 0];
+    };
+
+    const plan = task.homePlan;
+    const legIdx = task.homeLegIndex ?? 0;
+    const clearInDockZone = distance(ctx.pose, HOME) <= 0.24 && isLineClearStrict(ctx.costMap, ctx.pose, HOME, false);
+    if (!plan || legIdx >= plan.legs.length || clearInDockZone) {
+      fallbackToGuarded();
+      return;
+    }
+
+    const leg = plan.legs[legIdx]!;
+    if (leg.source === 'approach') {
+      fallbackToGuarded();
+      return;
+    }
+
+    ctx.costMap.sync(ctx.grid);
+    const epochValid = plan.epoch === this.frameEpoch;
+    const legValid = !forceRebuild && epochValid && isReturnLegValid(ctx.costMap, ctx.pose, leg);
+
+    if (!legValid) {
+      const rebuilds = task.homePlanRebuilds ?? 0;
+      if (rebuilds < MAX_HOME_PLAN_REBUILDS) {
+        task.homePlanRebuilds = rebuilds + 1;
+        const passages = this.memory.activeZoneId !== 0 ? this.memory.passagesTo(0) : [];
+        const rebuilt = buildHomeRoutePlan({
+          pose: ctx.pose,
+          costMap: ctx.costMap,
+          grid: ctx.grid,
+          anchor: HOME,
+          breadcrumbs: this.memory.trustedBreadcrumbs,
+          portalWaypoints: passages,
+          graphPassageRoutes: passages.length > 0 ? [passages] : undefined,
+          confidence: this.memory.localizationConfidence,
+          frameEpoch: this.frameEpoch,
+          builtAtMs: ctx.nowMs,
+          planId: this.nextPlanIdCounter++,
+        });
+        if (rebuilt.ok && rebuilt.legs.length > 0 && rebuilt.legs[0]!.source !== 'approach') {
+          task.homePlan = rebuilt;
+          task.homeLegIndex = 0;
+          this.returnRouteModeValue = rebuilt.mode === 'trail' ? 'breadcrumbs' : 'direct';
+          const firstLeg = rebuilt.legs[0]!;
+          if (isReturnLegValid(ctx.costMap, ctx.pose, firstLeg)) {
+            const isFinal = rebuilt.legs.length === 1;
+            task.goTo = new GoTo(firstLeg.target, {
+              safeRoute: firstLeg.source !== 'relaxed',
+              arrivalRadiusM: isFinal ? 0.06 : 0.14,
+              speed: PLANNING_PARAMS.vMapping,
+              initialRoute: firstLeg.route,
+            });
+            this.nextTargetPoint = [firstLeg.target.x, firstLeg.target.y];
+            return;
+          }
+        }
+      }
+      fallbackToGuarded();
+      return;
+    }
+
+    const isFinalLeg = legIdx === plan.legs.length - 1;
+    const canReuseRoute =
+      leg.route !== undefined &&
+      (legIdx === 0 || distance(ctx.pose, leg.waypoints[0] ?? leg.target) <= 0.35);
+    task.goTo = new GoTo(leg.target, {
+      safeRoute: leg.source !== 'relaxed',
+      arrivalRadiusM: isFinalLeg ? 0.06 : 0.14,
+      speed: PLANNING_PARAMS.vMapping,
+      initialRoute: canReuseRoute ? leg.route : undefined,
+    });
+    this.nextTargetPoint = [leg.target.x, leg.target.y];
   }
 
   private advanceTask(task: ActiveTask, ctx: BehaviorContext, events: BrainEvent[], touching: boolean): BehaviorResult {
@@ -693,7 +901,46 @@ export class Phase10Explore implements Behavior {
   }
 
   private advanceReturnHome(task: ActiveTask, ctx: BehaviorContext, events: BrainEvent[]): BehaviorResult {
-    // Phase A: optional reverse trusted breadcrumbs back toward home zone
+    // Phase A1: unified HomePlan leg-by-leg execution (validating each leg before starting)
+    if (task.homePlan && task.goTo) {
+      const clearInDockZone = distance(ctx.pose, HOME) <= 0.24 && isLineClearStrict(ctx.costMap, ctx.pose, HOME, false);
+      if (clearInDockZone || ctx.nowMs - task.startedAtMs >= task.timeoutMs) {
+        task.goTo = undefined;
+        task.homePlan = undefined;
+        task.homeLegIndex = undefined;
+        task.returnHome = new ReturnHome();
+        this.nextTargetPoint = [0, 0];
+      } else if (task.homePlan.epoch !== this.frameEpoch) {
+        // Coordinate frame re-anchored mid-return: revalidate/rebuild before continuing
+        task.goTo = undefined;
+        this.prepareNextHomeLeg(task, ctx);
+        if (task.goTo) {
+          return this.wrap({ command: { kind: 'stop' }, status: 'running' }, events);
+        }
+      } else {
+        const res = task.goTo.step(ctx);
+        events.push(...(res.events ?? []));
+        if (res.status === 'running') {
+          return this.wrap(res, events);
+        }
+        task.goTo = undefined;
+        if (res.status === 'succeeded') {
+          task.homeLegIndex = (task.homeLegIndex ?? 0) + 1;
+          this.prepareNextHomeLeg(task, ctx);
+          if (task.goTo) {
+            return this.wrap({ command: { kind: 'stop' }, status: 'running' }, events);
+          }
+        } else {
+          // Leg failed / obstructed -> force bounded rebuild or fall back cleanly to guarded ReturnHome
+          this.prepareNextHomeLeg(task, ctx, true);
+          if (task.goTo) {
+            return this.wrap({ command: { kind: 'stop' }, status: 'running' }, events);
+          }
+        }
+      }
+    }
+
+    // Phase A2: legacy reverse trusted breadcrumbs (when useUnifiedHomePlan === false)
     if (task.goTo && task.breadcrumbChain) {
       if (distance(ctx.pose, HOME) <= 0.28 || ctx.nowMs - task.startedAtMs >= task.timeoutMs) {
         task.goTo = undefined;

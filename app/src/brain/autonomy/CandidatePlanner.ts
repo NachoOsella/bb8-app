@@ -13,6 +13,11 @@ import { direction, distance } from '../behaviors/motion';
 import { frontierOptions } from '../behaviors/RlExplore';
 import { chooseWallFollowSide } from '../behaviors/WallFollow';
 import type { WallFollowSide } from '../behaviors/types';
+import {
+  buildHomeRoutePlan,
+  HOME_ROUTE_PARAMS,
+  type HomePlan,
+} from './HomeRoutePlan';
 import type { SessionMemory } from './SessionMemory';
 import type { StructureHypotheses } from './StructureHypotheses';
 import {
@@ -20,6 +25,8 @@ import {
   PHASE10_ACTIONS,
   PHASE10_CANDIDATE_SLOTS,
   PHASE10_PARAMS,
+  type CandidateDropReason,
+  type CandidateTrace,
   type Phase10Action,
   type Phase10Candidate,
   type Phase10Params,
@@ -39,12 +46,16 @@ export type CandidatePlanInput = Readonly<{
   nowMs: number;
   budgetMs: number;
   batteryLow: boolean;
+  returnRequested?: boolean;
   atContact: boolean;
   impactDirRad: number;
   memory: SessionMemory;
   hypotheses: StructureHypotheses;
   tracker: FrontierTracker;
   blacklist: FrontierBlacklist;
+  useUnifiedHomePlan?: boolean;
+  frameEpoch?: number;
+  nextPlanId?: () => number;
 }>;
 
 export type CandidatePlanOutput = Readonly<{
@@ -52,9 +63,105 @@ export type CandidatePlanOutput = Readonly<{
   candidates: readonly Phase10Candidate[];
   frontiers: readonly Waypoint[];
   returnEtaS: number;
+  remainingS: number;
+  homeEtaRawS: number | null;
+  homeEtaUpperS: number | null;
+  reserveS: number;
   reserveRatio: number;
   mustReturnHome: boolean;
+  returnReason: string | null;
+  homePlan?: HomePlan;
+  routeId: number | null;
+  routeMode: string;
+  candidateTraces: readonly CandidateTrace[];
 }>;
+
+type HomeEvalResult = {
+  mode: ReturnRouteMode;
+  etaS: number;
+  rawEtaS: number | null;
+  upperS: number;
+  directRoute?: PlanSuccess;
+  homePlan?: HomePlan;
+  routeId: number | null;
+  routeMode: string;
+};
+
+function candidateTraceId(
+  action: Phase10Action,
+  target: Waypoint,
+  ids: { hypothesisId?: number; referenceId?: number; zoneId?: number },
+): string {
+  const ref = ids.hypothesisId !== undefined
+    ? `h${ids.hypothesisId}`
+    : ids.referenceId !== undefined
+      ? `r${ids.referenceId}`
+      : ids.zoneId !== undefined
+        ? `z${ids.zoneId}`
+        : 'pt';
+  return `${action}:${ref}:${Math.round(target.x * 100)},${Math.round(target.y * 100)}`;
+}
+
+function makeCandidateTrace(
+  c: Phase10Candidate,
+  preTruncRank: number | null,
+  slot: number | null,
+  dropReason: CandidateDropReason,
+  returnFromTargetUpperS: number | null = null,
+): CandidateTrace {
+  return {
+    id: candidateTraceId(c.action, c.target, c),
+    action: c.action,
+    target: [c.target.x, c.target.y],
+    hypothesisId: c.hypothesisId ?? null,
+    referenceId: c.referenceId ?? null,
+    zoneId: c.zoneId ?? null,
+    reachable: true,
+    distanceM: c.distanceM,
+    travelTimeS: c.travelTimeS,
+    homeCostS: c.homeCostS,
+    returnFromTargetUpperS,
+    infoGain: c.infoGain,
+    expectedAreaM2: c.expectedAreaM2,
+    uncertainty: c.uncertainty,
+    novelty: c.novelty,
+    heuristicScore: c.heuristicScore,
+    preTruncRank,
+    slot,
+    dropReason,
+  };
+}
+
+function makeRejectedTrace(
+  pose: Readonly<Pose>,
+  action: Phase10Action,
+  target: Waypoint,
+  dropReason: 'cooldown' | 'unreachable',
+  ids: { hypothesisId?: number; referenceId?: number; zoneId?: number } = {},
+): CandidateTrace {
+  const distM = distance(pose, target);
+  return {
+    id: candidateTraceId(action, target, ids),
+    action,
+    target: [target.x, target.y],
+    hypothesisId: ids.hypothesisId ?? null,
+    referenceId: ids.referenceId ?? null,
+    zoneId: ids.zoneId ?? null,
+    reachable: false,
+    distanceM: distM,
+    travelTimeS: distM / PHASE10_PARAMS.nominalMappingSpeedMps + 1.5,
+    homeCostS: distance(target, HOME) / PHASE10_PARAMS.returnConservativeSpeedMps,
+    returnFromTargetUpperS: null,
+    infoGain: 0,
+    expectedAreaM2: 0,
+    uncertainty: 0,
+    novelty: 0,
+    heuristicScore: 0,
+    preTruncRank: null,
+    slot: null,
+    dropReason,
+  };
+}
 
 /**
  * Generates up to 12 concrete, valid, reachable Phase 10 candidates and ranks them deterministically
@@ -66,6 +173,8 @@ export function planPhase10Candidates(
   params: Phase10Params = PHASE10_PARAMS,
 ): CandidatePlanOutput {
   const { pose, grid, costMap, nowMs, budgetMs, batteryLow, atContact, impactDirRad, memory, hypotheses, tracker, blacklist } = input;
+  const useUnifiedHomePlan = input.useUnifiedHomePlan !== false;
+  const manualReturn = Boolean(input.returnRequested);
   costMap.sync(grid);
   tracker.sync(grid);
 
@@ -75,14 +184,26 @@ export function planPhase10Candidates(
   hypotheses.sync(grid, memory, frontiers, nowMs);
 
   // Conservative return-home ETA and remaining budget reserve
-  const homeEval = evaluateReturnHome(pose, costMap, memory, params);
+  const homeEval = evaluateReturnHome(
+    pose,
+    grid,
+    costMap,
+    memory,
+    nowMs,
+    params,
+    useUnifiedHomePlan,
+    input.frameEpoch ?? 0,
+    input.nextPlanId,
+  );
   const returnEtaS = homeEval.etaS;
   const elapsedS = memory.elapsedMs / 1000;
   const budgetS = Math.max(30, budgetMs / 1000);
-  const requiredReserveS = returnEtaS * 1.35 + params.returnReserveBufferS;
+  const remainingS = Math.max(0, budgetS - elapsedS);
+  const requiredReserveS = homeEval.upperS;
   const remainingMarginS = budgetS - elapsedS - requiredReserveS;
-  const reserveRatio = batteryLow ? 0 : clamp01(remainingMarginS / Math.max(1, budgetS - params.returnReserveBufferS));
-  const mustReturnHome = batteryLow || remainingMarginS <= 0;
+  const forceReturn = manualReturn || batteryLow;
+  const reserveRatio = forceReturn ? 0 : clamp01(remainingMarginS / Math.max(1, budgetS - params.returnReserveBufferS));
+  const mustReturnHome = forceReturn || remainingMarginS <= 0;
 
   // Determine current multi-stage autonomy phase
   const needsLocalization = memory.localizationConfidence < params.lowConfidenceThreshold ||
@@ -98,6 +219,7 @@ export function planPhase10Candidates(
           : 'interior';
 
   const raw: Phase10Candidate[] = [];
+  const droppedBeforeSort: CandidateTrace[] = [];
   const usedTargets: { action: Phase10Action; target: Waypoint }[] = [];
 
   const pushUnique = (candidate: Phase10Candidate | undefined): void => {
@@ -105,7 +227,10 @@ export function planPhase10Candidates(
     const duplicate = usedTargets.some(
       u => u.action === candidate.action && distance(u.target, candidate.target) <= 0.25,
     );
-    if (duplicate) return;
+    if (duplicate) {
+      droppedBeforeSort.push(makeCandidateTrace(candidate, null, null, 'duplicate'));
+      return;
+    }
     usedTargets.push({ action: candidate.action, target: candidate.target });
     raw.push(candidate);
   };
@@ -245,9 +370,17 @@ export function planPhase10Candidates(
   }
 
   // 2. InvestigateOpening (doorways / gaps into unexplored connected zones)
-  const untraversedOpenings = hypotheses.openingHypotheses
-    .filter(o => !o.traversed && !memory.isCoolingDown(o.throughPoint, 'InvestigateOpening', nowMs))
+  const allUntraversedOpenings = hypotheses.openingHypotheses
+    .filter(o => !o.traversed)
     .sort((a, b) => b.widthM - a.widthM || distance(pose, a) - distance(pose, b));
+  const untraversedOpenings = [];
+  for (const o of allUntraversedOpenings) {
+    if (memory.isCoolingDown(o.throughPoint, 'InvestigateOpening', nowMs)) {
+      droppedBeforeSort.push(makeRejectedTrace(pose, 'InvestigateOpening', o.throughPoint, 'cooldown', { hypothesisId: o.id }));
+    } else {
+      untraversedOpenings.push(o);
+    }
+  }
   let openingCandidates = 0;
   for (const opening of untraversedOpenings.slice(0, 8)) {
     if (openingCandidates >= 2) break;
@@ -269,7 +402,10 @@ export function planPhase10Candidates(
       route = attempt;
       break;
     }
-    if (!target || !route?.ok) continue;
+    if (!target || !route?.ok) {
+      droppedBeforeSort.push(makeRejectedTrace(pose, 'InvestigateOpening', opening.throughPoint, 'unreachable', { hypothesisId: opening.id }));
+      continue;
+    }
     pushUnique(scoreAndBuild({
       action: 'InvestigateOpening',
       target,
@@ -335,13 +471,19 @@ export function planPhase10Candidates(
 
   // 5. ExploreInterior (deep frontiers into unknown space)
   const rankedFrontiers = [...options]
-    .filter(o => !memory.isCoolingDown(o.target, 'ExploreInterior', nowMs))
     .sort((a, b) => (Number(b.deep) - Number(a.deep)) || b.gain - a.gain || a.distance - b.distance);
   let interiorAdded = 0;
   for (const f of rankedFrontiers) {
     if (interiorAdded >= 3) break;
+    if (memory.isCoolingDown(f.target, 'ExploreInterior', nowMs)) {
+      droppedBeforeSort.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'cooldown'));
+      continue;
+    }
     const route = planRoute(costMap, pose, f.target);
-    if (!route.ok) continue;
+    if (!route.ok) {
+      droppedBeforeSort.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'unreachable'));
+      continue;
+    }
     const areaM2 = Math.min(3.5, Math.max(0.25, f.size * grid.res * f.steps * grid.res * 2.5));
     const gainNorm = clamp01(Math.log1p(f.gain) / Math.log1p(1200));
     pushUnique(scoreAndBuild({
@@ -481,22 +623,197 @@ export function planPhase10Candidates(
     (a.target.y - b.target.y),
   );
 
-  // Budget exhaustion is a constraint even if the learned policy prefers another slot.
+  // Per-action budget check & slot selection while preserving full pre/post-truncation traces
   const home = raw.find(c => c.action === 'ReturnHome')!;
-  const candidates = mustReturnHome ? [home] : raw.slice(0, PHASE10_CANDIDATE_SLOTS);
-  if (!candidates.includes(home)) candidates[PHASE10_CANDIDATE_SLOTS - 1] = home;
-  return { stage, candidates, frontiers, returnEtaS, reserveRatio, mustReturnHome };
+  const eligible: Array<{ candidate: Phase10Candidate; preTruncRank: number; returnFromTargetUpperS: number | null }> = [];
+  const filteredTraces: CandidateTrace[] = [...droppedBeforeSort];
+  let budgetDroppedCount = 0;
+
+  if (mustReturnHome) {
+    for (let rank = 0; rank < raw.length; rank++) {
+      const c = raw[rank]!;
+      if (c === home) {
+        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: homeEval.upperS });
+      } else {
+        filteredTraces.push(makeCandidateTrace(c, rank, null, 'must-return'));
+      }
+    }
+  } else {
+    for (let rank = 0; rank < raw.length; rank++) {
+      const c = raw[rank]!;
+      if (c === home) {
+        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: homeEval.upperS });
+        continue;
+      }
+
+      if (!useUnifiedHomePlan) {
+        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS: null });
+        continue;
+      }
+
+      // Per-action budget check (doc 11A §3.6): remainingS >= taskTimeS + returnFromTargetUpperS
+      const taskTimeS = c.travelTimeS;
+      const quickDetourS =
+        (distance(pose, c.target) / HOME_ROUTE_PARAMS.effectiveLinearSpeedMps) *
+        HOME_ROUTE_PARAMS.uncertaintyMultiplier;
+      let returnFromTargetUpperS = requiredReserveS + quickDetourS;
+
+      if (taskTimeS + returnFromTargetUpperS > remainingS) {
+        // Budget is tight: run unified HomeRoutePlan from candidate target for an accurate return bound
+        const targetPlan = buildHomeRoutePlan(
+          {
+            pose: { x: c.target.x, y: c.target.y, theta: c.bearingRad },
+            costMap,
+            grid,
+            anchor: HOME,
+            breadcrumbs: memory.trustedBreadcrumbs,
+            confidence: memory.localizationConfidence,
+            frameEpoch: input.frameEpoch ?? 0,
+            builtAtMs: nowMs,
+            planId: 0,
+          },
+          { legSearchNodeLimit: 6_000, attachSearchNodeLimit: 3_000 },
+        );
+        returnFromTargetUpperS = targetPlan.ok
+          ? targetPlan.upperS
+          : requiredReserveS + taskTimeS * HOME_ROUTE_PARAMS.uncertaintyMultiplier;
+      }
+
+      if (taskTimeS + returnFromTargetUpperS > remainingS) {
+        budgetDroppedCount++;
+        filteredTraces.push(makeCandidateTrace(c, rank, null, 'budget', returnFromTargetUpperS));
+      } else {
+        eligible.push({ candidate: c, preTruncRank: rank, returnFromTargetUpperS });
+      }
+    }
+  }
+
+  // Enforce 12-slot cap, always guaranteeing ReturnHome is present
+  const keptEntries = eligible.slice(0, PHASE10_CANDIDATE_SLOTS);
+  const truncatedEntries = eligible.slice(PHASE10_CANDIDATE_SLOTS);
+  const homeEntry = eligible.find(e => e.candidate === home)!;
+  if (!keptEntries.includes(homeEntry)) {
+    const displaced = keptEntries[PHASE10_CANDIDATE_SLOTS - 1]!;
+    keptEntries[PHASE10_CANDIDATE_SLOTS - 1] = homeEntry;
+    const idx = truncatedEntries.indexOf(homeEntry);
+    if (idx >= 0) truncatedEntries.splice(idx, 1);
+    truncatedEntries.unshift(displaced);
+  }
+
+  const candidates = keptEntries.map(e => e.candidate);
+  const candidateTraces: CandidateTrace[] = [
+    ...keptEntries.map((e, slot) => makeCandidateTrace(e.candidate, e.preTruncRank, slot, 'kept', e.returnFromTargetUpperS)),
+    ...truncatedEntries.map(e => makeCandidateTrace(e.candidate, e.preTruncRank, null, 'truncated', e.returnFromTargetUpperS)),
+    ...filteredTraces,
+  ];
+
+  const onlyHomeLeft = candidates.length === 1 && candidates[0]!.action === 'ReturnHome';
+  const returnReason: string | null = manualReturn
+    ? 'manual'
+    : batteryLow
+      ? 'battery-low'
+      : mustReturnHome
+        ? 'budget'
+        : onlyHomeLeft
+          ? (budgetDroppedCount > 0 ? 'budget-per-action' : 'no-alternative')
+          : null;
+
+  return {
+    stage: onlyHomeLeft ? 'return' : stage,
+    candidates,
+    frontiers,
+    returnEtaS,
+    remainingS,
+    homeEtaRawS: homeEval.rawEtaS,
+    homeEtaUpperS: homeEval.upperS,
+    reserveS: remainingMarginS,
+    reserveRatio,
+    mustReturnHome,
+    returnReason,
+    homePlan: homeEval.homePlan,
+    routeId: homeEval.routeId,
+    routeMode: homeEval.routeMode,
+    candidateTraces,
+  };
 }
 
 function evaluateReturnHome(
   pose: Readonly<Pose>,
+  grid: ChunkedGrid,
+  costMap: CostMap,
+  memory: SessionMemory,
+  nowMs: number,
+  params: Phase10Params,
+  useUnifiedHomePlan: boolean,
+  frameEpoch: number,
+  nextPlanId?: () => number,
+): HomeEvalResult {
+  if (!useUnifiedHomePlan) {
+    return evaluateReturnHomeLegacy(pose, costMap, memory, params);
+  }
+
+  const passages = memory.activeZoneId !== 0 ? memory.passagesTo(0) : [];
+  const homePlan = buildHomeRoutePlan({
+    pose,
+    costMap,
+    grid,
+    anchor: HOME,
+    breadcrumbs: memory.trustedBreadcrumbs,
+    portalWaypoints: passages,
+    graphPassageRoutes: passages.length > 0 ? [passages] : undefined,
+    confidence: memory.localizationConfidence,
+    frameEpoch,
+    builtAtMs: nowMs,
+    planId: nextPlanId ? nextPlanId() : 1,
+  });
+
+  if (homePlan.ok) {
+    const returnMode: ReturnRouteMode = homePlan.mode === 'trail' ? 'breadcrumbs' : 'direct';
+    const singleLegRoute = homePlan.legs.length === 1 ? homePlan.legs[0]?.route : undefined;
+    return {
+      mode: returnMode,
+      etaS: homePlan.expectedS,
+      rawEtaS: homePlan.expectedS,
+      upperS: homePlan.upperS,
+      directRoute: singleLegRoute,
+      homePlan,
+      routeId: homePlan.id,
+      routeMode: homePlan.mode,
+    };
+  }
+
+  // Fallback when no verified or relaxed route was found: never claim straight-line is guaranteed
+  const straightM = distance(pose, HOME);
+  const fallbackEtaS = (straightM * params.returnDetourFactor) / params.returnConservativeSpeedMps + 8.0;
+  const fallbackUpperS = fallbackEtaS * HOME_ROUTE_PARAMS.relaxedMultiplier + HOME_ROUTE_PARAMS.calibratedReserveS;
+  return {
+    mode: 'direct',
+    etaS: fallbackEtaS,
+    rawEtaS: null,
+    upperS: fallbackUpperS,
+    homePlan,
+    routeId: null,
+    routeMode: homePlan.reason,
+  };
+}
+
+function evaluateReturnHomeLegacy(
+  pose: Readonly<Pose>,
   costMap: CostMap,
   memory: SessionMemory,
   params: Phase10Params,
-): { mode: ReturnRouteMode; etaS: number; directRoute?: PlanSuccess } {
+): HomeEvalResult {
   const straightM = distance(pose, HOME);
   if (straightM <= params.homeZoneRadiusM) {
-    return { mode: 'direct', etaS: 2.0 };
+    const etaS = 2.0;
+    return {
+      mode: 'direct',
+      etaS,
+      rawEtaS: etaS,
+      upperS: etaS * 1.35 + params.returnReserveBufferS,
+      routeId: null,
+      routeMode: 'direct',
+    };
   }
 
   // Try direct safe route (known free cells only) first, then relaxed A*
@@ -537,19 +854,29 @@ function evaluateReturnHome(
   if (useBreadcrumbs) {
     const lastCrumb = breadcrumbs[breadcrumbs.length - 1]!;
     const totalM = distance(pose, lastCrumb) + breadcrumbDistM;
+    const etaS = totalM / params.returnConservativeSpeedMps + 6.0;
     return {
       mode: 'breadcrumbs',
-      etaS: totalM / params.returnConservativeSpeedMps + 6.0,
+      etaS,
+      rawEtaS: etaS,
+      upperS: etaS * 1.35 + params.returnReserveBufferS,
       directRoute: safeRoute ?? anyRoute,
+      routeId: null,
+      routeMode: 'breadcrumbs',
     };
   }
 
   const chosenRoute = safeRoute ?? anyRoute;
   const distM = chosenRoute ? chosenRoute.cost * costMap.res : straightM * params.returnDetourFactor;
+  const etaS = distM / params.returnConservativeSpeedMps + 5.0;
   return {
     mode: 'direct',
-    etaS: distM / params.returnConservativeSpeedMps + 5.0,
+    etaS,
+    rawEtaS: etaS,
+    upperS: etaS * 1.35 + params.returnReserveBufferS,
     directRoute: chosenRoute,
+    routeId: null,
+    routeMode: 'direct',
   };
 }
 

@@ -6,6 +6,12 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
+(ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
+policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
+67 critical tests (< 1 s), `check:phase10`, `check:sim` and `check:ml-bundle` pass. No paired
+benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
+
 **2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
 [autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and
 [phone checklist](manual-tests/phase-10.md). Both research models were trained, verified for
@@ -181,6 +187,42 @@ All numeric criteria are design gates, not verified results. Parameter counts, o
 - [x] Assisted driving (ADR-029): trained once, simulator gate failed, shipped inactive and hidden ([doc 20](20-assisted-driving.md)).
 - [x] The brain loop survives a frozen phone and every stop shows a reason on the Map (ADR-031); the v0.5.0 report of modes standing still on the robot.
 - [ ] Phone tests: [localization and return home](manual-tests/localization-return-home.md), the autonomy stops step of the [Phase 6 test](manual-tests/phase-6-autonomy.md). **Nothing has run on the robot.**
+
+## Phase 10 — Experimental autonomy (SIM + PC + PHONE)
+
+Session memory, structure hypotheses, candidate ranking and HUD behind **Setup → Phase 10 autonomy (Exp)**,
+off by default (ADR-032, ADR-033; docs [23](23-autonomy.md)–[26](26-phase10-training-record.md)).
+Research GRU and map v2 trained offline and kept inactive. Phone checklist: [phase-10](manual-tests/phase-10.md), not run.
+
+## Phases 11–13 — Explore, understand and return
+
+Status legend: **code** = implemented with critical tests; **sim** = exercised by `check:phase10` /
+`check_phase12c.ts` only; **bench** = paired simulator benchmark; **robot** = real BB-8 session.
+Everything in Phase 11 runs only inside the Phase 10 opt-in.
+
+| Milestone | Scope | code | sim | bench | robot |
+|---|---|:-:|:-:|:-:|:-:|
+| M0 | `DecisionTrace`, doorway funnel, failure taxonomy ([doc 25 §6](25-mission-evaluation.md#6-phase-1112c-evaluation-additions-adr-041)) | ✓ | ✓ | — | — |
+| 11A | Unified `HomeRoutePlan` and per-action budget (ADR-034) | ✓ | ✓ | — | — |
+| 11B | 32-proposal pool, swept-disk info gain, hysteresis, Lookahead-2 (ADR-035) | ✓ | ✓ | — | — |
+| 11C | `PassageTracker` + `ZoneGraph` (ADR-036) | ✓ | ✓ | — | — |
+| 11D | Loop closure, diagnostic by default; arrival honesty (ADR-037) | ✓ (diagnostic; no pose correction) | ✓ | — | — |
+| 11E | Robust wall fits, evidence points (ADR-038) | ✓ (evidence path not wired to runtime or `mission.ts`) | ✓ | — | — |
+| 11F | `RecoveryLadder` (ADR-039) | ✓ | ✓ | — | — |
+| 12A | Spatial policy v2 contract, TS inference, PyTorch mirror, export (ADR-040) | ✓ (no v2 trainer, no v2 observation builder) | — | — | — |
+| 12B | DAgger, selective tutor, PPO diagnostics (ADR-040) | ✓ | diagnostics only | — | — |
+| 12C | `TruthLayout`, separated seeds, 8 families (ADR-041) | ✓ | ✓ | — | — |
+| 13A | Physical calibration sessions A–D ([protocol](manual-tests/phase-13a-calibration.md)) | protocol only | — | — | — |
+| 13B | Visible intelligence: HUD, expression, viewer | Phase 13B: see [doc 09](09-map-ui.md) | | | |
+
+**Next:** paired benchmark Classic vs `heuristic-legacy` (H0) vs `heuristic` (H1) on validation seeds of
+stages 1–18; independent review of the brain-adjacent changes (`LoopClosure`, `HomeRoutePlan`,
+`SessionMemory`); the rooms-v3 retrain ([doc 24](24-training.md)); Phase 13A sessions A and B on the robot.
+
+**Phase 11–12 acceptance:** a Phase 11 change becomes eligible for the Phase 10 default path only after a
+paired benchmark shows no regression in true return, false arrivals and contacts on validation and then
+test seeds. No learned model is activated without its simulator and real gates. Promotion from real
+evidence (the guide's planned "promotion protocol" ADR) is not decided yet (Q31).
 
 ---
 

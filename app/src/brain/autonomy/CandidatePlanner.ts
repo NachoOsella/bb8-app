@@ -160,7 +160,8 @@ export function planPhase10Candidates(
 
     if (spec.action === 'ReturnHome') {
       if (mustReturnHome) utility = 1.6;
-      else if (frontiers.length === 0 && hypotheses.counts.openings === 0 && memory.pendingZones.length === 0) {
+      else if (memory.perimeterClosed && frontiers.length === 0 &&
+          hypotheses.counts.openings === 0 && memory.pendingZones.length === 0) {
         utility = 1.35;
       } else {
         utility = 0.08 + 0.65 * Math.pow(1 - reserveRatio, 2);
@@ -247,11 +248,28 @@ export function planPhase10Candidates(
   const untraversedOpenings = hypotheses.openingHypotheses
     .filter(o => !o.traversed && !memory.isCoolingDown(o.throughPoint, 'InvestigateOpening', nowMs))
     .sort((a, b) => b.widthM - a.widthM || distance(pose, a) - distance(pose, b));
-  for (const opening of untraversedOpenings.slice(0, 2)) {
-    const target = nearestTraversable(costMap, opening.throughPoint, pose) ?? nearestTraversable(costMap, opening, pose);
-    if (!target) continue;
-    const route = planRoute(costMap, pose, target);
-    if (!route.ok) continue;
+  let openingCandidates = 0;
+  for (const opening of untraversedOpenings.slice(0, 8)) {
+    if (openingCandidates >= 2) break;
+    const depth = distance(opening, opening.throughPoint);
+    if (depth <= 0.12) continue;
+    const nx = (opening.throughPoint.x - opening.x) / depth;
+    const ny = (opening.throughPoint.y - opening.y) / depth;
+    if ((pose.x - opening.x) * nx + (pose.y - opening.y) * ny > 0) continue;
+    // Move beyond the opening plane. A route to the lip cannot confirm a crossing.
+    const probes = [0, -0.1, 0.1, -0.2, 0.2]
+      .filter(offset => Math.abs(offset) < opening.widthM / 2)
+      .map(offset => ({ x: opening.throughPoint.x - offset * ny, y: opening.throughPoint.y + offset * nx }));
+    let target: Waypoint | undefined;
+    let route: ReturnType<typeof planRoute> | undefined;
+    for (const point of probes) {
+      const attempt = planRoute(costMap, pose, point);
+      if (!attempt.ok) continue;
+      target = point;
+      route = attempt;
+      break;
+    }
+    if (!target || !route?.ok) continue;
     pushUnique(scoreAndBuild({
       action: 'InvestigateOpening',
       target,
@@ -264,6 +282,7 @@ export function planPhase10Candidates(
       confidence: opening.confidence,
       stageBonus: stage === 'revisit' ? 0.95 : stage === 'interior' ? 0.78 : 0.55,
     }));
+    openingCandidates++;
   }
 
   // 3. ConfirmCorner (unconfirmed orthogonal wall intersections)

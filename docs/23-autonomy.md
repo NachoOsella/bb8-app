@@ -85,7 +85,7 @@ Implements the doc 22a (E2/E4) perimeter-first low-rotation gait:
 ### 5.2 Action execution summary
 Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`, or bounded low-speed `vApproach` touch ≤ 4.5 s / 0.45 m) with task timeouts (25 s navigation, 45 s trace), 8 s periodic re-evaluation, and loop recovery:
 - `TracePerimeter`: immediate `SawtoothTrace` at contact, or `GoTo` wall endpoint + touch → `SawtoothTrace`.
-- `InvestigateOpening`: `GoTo` through-point; the estimated trajectory must cross the opening plane within its width and finish at least 12 cm beyond it. The passage links two zone anchors in a bounded undirected graph.
+- `InvestigateOpening`: `GoTo` through-point (or a reachable offset still across the opening plane); the estimated trajectory must cross the opening plane within its width and finish at least 12 cm beyond it. A target at the lip is not a crossing candidate. The passage links two zone anchors in a bounded undirected graph.
 - `ConfirmCorner`: `GoTo` bisector standoff (0.24 m) + low-speed probe; contact confirms corner and registers a reliable reference.
 - `BridgeWallGap`: `GoTo` gap standoff + low-speed probe; contact launches short `SawtoothTrace` (1.5 m cap), a probe with at least 30 cm of travel can suggest a pending zone. Timeout alone cannot confirm a passage.
 - `ExploreInterior`: `GoTo` deep frontier probe from `FrontierTracker`.
@@ -95,6 +95,10 @@ Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHom
 - `ReturnHome`: chooses `'direct'` safe A* route home vs `'breadcrumbs'` (reversing `SessionMemory.trustedBreadcrumbs` via guarded `GoTo` waypoints when direct safe A* fails or localization confidence is degraded), then hands off to guarded `ReturnHome`.
 
 ### 5.3 Proactive budget reservation and honest arrival confidence
+
+A missing frontier list alone does not mean exploration is complete: the heuristic only assigns its
+completion bonus after perimeter closure and when there are no frontiers, openings or pending zones.
+The return reserve and low-battery/manual return override still apply independently.
 - Default session budget: `240 s` (`phase10BudgetMs` overrideable).
 - Conservative return ETA: `routeDistM / 0.20 m/s + 5 s` (or `1.45 × straightHomeDistM / 0.20 m/s + 5 s` if no direct route).
 - Required reserve: `1.35 × returnETA + 20 s`. At the next decision after elapsed time reaches `budget - requiredReserve`, only `ReturnHome` is legal. Manual return keeps the active exploration memory and applies the same constraint. The breadcrumb leg does not request fresh exploration decisions.

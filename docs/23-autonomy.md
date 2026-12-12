@@ -1,6 +1,6 @@
 # 23 — Phase 10 Autonomy: Session Memory, Structural Hypotheses, Candidate Ranking, and HUD
 
-Status: robot-side autonomy and HUD implemented behind an explicit experimental opt-in (**Setup → Phase 10 autonomy (Exp)**, off by default, classic `Explore` fallback). Pure deterministic TypeScript in `app/src/brain/autonomy/`; no real-robot or phone verification yet (§9).
+Status: robot-side autonomy and HUD implemented behind an explicit experimental opt-in (**Setup → Phase 10 autonomy (Exp)**, off by default, classic `Explore` fallback). Phase 11 planner modules (§10, ADR-034–ADR-039) run inside the same opt-in. Pure deterministic TypeScript in `app/src/brain/autonomy/`; no real-robot or phone verification yet (§9).
 
 ## 1. Overview and Layer Placement
 
@@ -11,7 +11,8 @@ Phase 10 upgrades autonomous exploration from reactive frontier-hopping + high-r
   - `SessionMemory.ts`: strictly bounded per-session spatial and localization memory, reset on new map or re-anchor.
   - `StructureHypotheses.ts`: read-only inference of wall line segments, corners, wall gaps, openings, isolated obstacles, and zone completion; never mutates `ChunkedGrid` or blocks A*.
   - `SawtoothTrace.ts`: low-turn sawtooth perimeter-tracing gait informed by doc 22a (E2/E4).
-  - `CandidatePlanner.ts`: generates up to 12 concrete, reachable candidates across the 10 `PHASE10_ACTIONS` and ranks them deterministically.
+  - `CandidatePlanner.ts`: generates up to 32 raw proposals across the 10 `PHASE10_ACTIONS`, gates them for safety and budget, scores them and keeps 12 slots (§10.2).
+  - `HomeRoutePlan.ts`, `Lookahead.ts`, `PassageTracker.ts`, `ZoneGraph.ts`, `LoopClosure.ts`, `RecoveryLadder.ts`, `GeometryHints.ts`: Phase 11 modules (§10).
   - `features.ts`: allocation-free builder for the flattened `Float32Array(304)` and `Uint8Array(12)` mask, plus fail-closed `selectPhase10Candidate`.
   - `Phase10Explore.ts`: implements `Behavior` (`name = 'Phase10Explore'`), orchestrating multi-stage exploration, active localization, loop/timeout recovery, budgeted return home, and honest arrival confidence.
 - **`app/src/brain/behaviors/`**:
@@ -34,7 +35,7 @@ Phase 10 upgrades autonomous exploration from reactive frontier-hopping + high-r
 | `unexpectedObstacles` | 64 entries | Ring buffer | Contacts hitting previously mapped clearly free cells (`L < tauFree`) |
 | `breadcrumbs` | 256 poses | ≥ 0.30 m spacing, confidence ≥ 0.45 | Trusted free-space reverse path for degraded-confidence return home |
 | `references` | 48 anchors | Home `(0, 0)`, confirmed walls/corners | Reliable localization anchors (home is never evicted) |
-| `zones` | 16 zones | Merge radius 1.4 m | Zone 0 (home) + connected zones added on opening traversal; tracks `pending`/`active`/`complete` |
+| `zones` | 16 zones, 64 passages | `ZoneGraph` + `PassageTracker` (§10.3) | Home zone + connected zones registered on a geometric passage crossing; several passages per zone pair |
 | `loopWindow` | 24 samples | ≥ 0.15 m pose spacing | Revisit & orbit ratio (`loopRate ∈ [0, 1]`, triggers recovery at `≥ 0.65`) |
 
 Additional tracked quantities:
@@ -85,14 +86,14 @@ Implements the doc 22a (E2/E4) perimeter-first low-rotation gait:
 ### 5.2 Action execution summary
 Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`, or bounded low-speed `vApproach` touch ≤ 4.5 s / 0.45 m) with task timeouts (25 s navigation, 45 s trace), 8 s periodic re-evaluation, and loop recovery:
 - `TracePerimeter`: immediate `SawtoothTrace` at contact, or `GoTo` wall endpoint + touch → `SawtoothTrace`.
-- `InvestigateOpening`: `GoTo` through-point (or a reachable offset still across the opening plane); the estimated trajectory must cross the opening plane within its width and finish at least 12 cm beyond it. A target at the lip is not a crossing candidate. The passage links two zone anchors in a bounded undirected graph.
+- `InvestigateOpening`: `GoTo` through-point (or a reachable offset still across the opening plane); the estimated trajectory must cross the opening plane within its width and finish at least 12 cm beyond it. A target at the lip is not a crossing candidate. `PassageTracker` records the crossing from the pose whatever the active action (§10.3).
 - `ConfirmCorner`: `GoTo` bisector standoff (0.24 m) + low-speed probe; contact confirms corner and registers a reliable reference.
 - `BridgeWallGap`: `GoTo` gap standoff + low-speed probe; contact launches short `SawtoothTrace` (1.5 m cap), a probe with at least 30 cm of travel can suggest a pending zone. Timeout alone cannot confirm a passage.
 - `ExploreInterior`: `GoTo` deep frontier probe from `FrontierTracker`.
 - `InspectObstacle`: `GoTo` approach beside isolated obstacle + short capped `SawtoothTrace` (2.2 m / 18 s) to map its backside.
 - `CloseLoop` / `RecoverLocalization`: `GoTo` reliable reference standoff + low-speed reference touch, refreshing `referenceAgeS` and confidence.
-- `ReturnToZone`: `GoTo` the next passage on the minimum-hop path to a pending zone or its anchor. A* checks the route.
-- `ReturnHome`: chooses `'direct'` safe A* route home vs `'breadcrumbs'` (reversing `SessionMemory.trustedBreadcrumbs` via guarded `GoTo` waypoints when direct safe A* fails or localization confidence is degraded), then hands off to guarded `ReturnHome`.
+- `ReturnToZone`: `GoTo` the next passage on the weighted Dijkstra passage chain to a pending zone. A* checks the route.
+- `ReturnHome`: executes the legs of the unified `HomePlan` (§10.1) through guarded `GoTo`, rebuilding at most twice, then hands off to guarded `ReturnHome` for docking. The HUD shows `(direct)` for `known`/`graph`/`relaxed` plans and `(breadcrumbs)` for `trail` plans.
 
 ### 5.3 Proactive budget reservation and honest arrival confidence
 
@@ -100,12 +101,12 @@ A missing frontier list alone does not mean exploration is complete: the heurist
 completion bonus after perimeter closure and when there are no frontiers, openings or pending zones.
 The return reserve and low-battery/manual return override still apply independently.
 - Default session budget: `240 s` (`phase10BudgetMs` overrideable).
-- Conservative return ETA: `routeDistM / 0.20 m/s + 5 s` (or `1.45 × straightHomeDistM / 0.20 m/s + 5 s` if no direct route).
-- Required reserve: `1.35 × returnETA + 20 s`. At the next decision after elapsed time reaches `budget - requiredReserve`, only `ReturnHome` is legal. Manual return keeps the active exploration memory and applies the same constraint. The breadcrumb leg does not request fresh exploration decisions.
-- **Arrival confidence** (`ArrivalConfidence`, never fakes docking):
-  - `'evidence'`: arrived within 0.18 m of home AND (`ReturnHome.dockedByWalls === true`, OR active `WallLineCorrector` with fresh wall re-anchor ≤ 35 s, `inlierFraction ≥ 0.55`, and `contactConsistency ≥ 0.70`, OR SLAM `confidence ≥ 0.72` with `spread ≤ 0.12 m`).
-  - `'estimated'`: arrived within 0.18 m of home by odometry without corroborating physical/localization evidence.
-  - `'none'`: not arrived or `ReturnHome` failed.
+- Required reserve: the `upperS` of the unified `HomePlan` (§10.1). If no plan is found, a fallback `(1.45 × straightHomeDistM / 0.20 m/s + 8 s) × 1.65 + 20 s` is used and never presented as a verified route.
+- At the next decision after elapsed time reaches `budget - requiredReserve`, only `ReturnHome` is legal. Each other candidate is also dropped when its travel time plus the return upper bound from its target exceeds the remaining budget. Manual return keeps the active exploration memory and applies the same constraint.
+- **Arrival confidence** (`classifyArrivalHonesty` in `LoopClosure.ts`, never fakes docking or promotes `none`):
+  - `'evidence'`: within the 0.18 m home zone AND wall docking (`ReturnHome.dockedByWalls`), independent physical evidence (active `WallLineCorrector` with a fresh re-anchor, high inlier fraction and contact consistency) or strong SLAM evidence.
+  - `'estimated'`: within 0.18 m of home by odometry without corroborating evidence.
+  - `'none'`: `ReturnHome` failed, localization lost or invalid, or the estimate is outside the home zone.
 
 ## 6. Feature Vector & Mask Contract (`app/src/shared/phase10.ts`)
 
@@ -178,8 +179,128 @@ All independent protections remain upstream of Phase 10:
 
 ## 9. Verification and Limitations
 
-- **Verified (Level 3)**: critical tests in `app/src/brain/autonomy/phase10.test.ts` (feature/mask contract, invalid callback fallback, replay determinism, hypothesis/occupancy separation, bounded `SessionMemory` reset, independent safety, honest arrival confidence, and forced-return masking), `bun run check:phase10`, `bun run typecheck`, `bun run lint`, `bun test`, `bun run check:sim`, and `bun run check:replay`.
+- **Verified (Level 3)**: critical tests in `app/src/brain/autonomy/` (`phase10.test.ts`: feature/mask contract, invalid callback fallback, replay determinism, hypothesis/occupancy separation, bounded `SessionMemory` reset, independent safety, honest arrival, forced-return masking, home plans that never cut through walls or trust wrapped breadcrumbs, lookahead that never mutates the map; `zoneGraph.test.ts`, `loopClosure.test.ts`, `recoveryLadder.test.ts`, `geometryHints.test.ts` for §10), `bun run check:phase10`, `bun run typecheck`, `bun run lint`, `bun test`, `bun run check:sim`, and `bun run check:replay`.
+- **Not measured**: no paired simulator benchmark of the Phase 11 planner against the pre-Phase-11 planner or Classic exists yet (doc 25 §6).
 - **Not verified**:
   - Large multi-room held-out simulator evaluation with trained policies.
   - Real phone and BB-8 hardware testing (sawtooth gait traction/slip on real floors, BLE latency on short away legs, impact-direction convention, Hermes CPU timing per decision).
   - Real-world docking accuracy: `'evidence'` arrival relies on two orthogonal wall contacts or active `WallLineCorrector` / SLAM corroboration, whose real-robot calibration remains open (doc 21 §8).
+
+## 10. Phase 11 planner modules
+
+All modules are pure and deterministic, bounded in memory, and never write `ChunkedGrid`, `CostMap`
+or SLAM state. They run only inside `Phase10Explore`, so they inherit the Setup opt-in (off by
+default). `AutonomyController.startExplore` passes only `decide` and `budgetMs`; the other
+`Phase10ExploreOptions` keep their defaults on the phone.
+
+| Option | Default | Effect when changed (offline only) |
+|---|---|---|
+| `useUnifiedHomePlan` | `true` | `false` restores the legacy reserve formula (evaluator variant `heuristic-legacy`) |
+| `useLookahead` | `true` | `false` skips the depth-2 rescoring |
+| `useEvidencePoints` | `true` | Only matters when a `geometryHints` instance is passed (§10.5) |
+| `loopClosureMode` | `'diagnostic'` | `'boundedCorrection'` lets an accepted closure bump the frame epoch |
+| `onDecision` | none | Receives one `DecisionTrace` per decision (used by `tools/ml/phase10/mission.ts`) |
+
+### 10.1 Unified home plan (`HomeRoutePlan.ts`, ADR-034)
+
+One versioned plan serves both the budget and the executed return. It compares four route families
+and keeps the first valid one by priority `known` → `graph` → `trail` → `relaxed`:
+
+| Mode | Route |
+|---|---|
+| `known` | A* through known free cells to one of 16 approach points 0.20 m from home |
+| `graph` | Passage chain from `ZoneGraph` (§10.3), each leg validated |
+| `trail` | Trusted breadcrumbs pruned only along strictly clear lines; origin, portals and turns > 40° kept; gaps > 0.65 m or 12 s break the trail |
+| `relaxed` | Unknown cells allowed; marked `uncertain-eta` |
+
+| ETA term | Value |
+|---|---|
+| Expected | `length / 0.20 m/s + turns / (π/2 rad/s) + 5 s` approach (2 s inside the home zone) |
+| Multiplier | 1.35; 1.65 with unknown cells; ≥ 1.55 + 0.3 × deficit when confidence < 0.48 |
+| Upper bound | `(expected + 0.4 × unknownM / 0.20 m/s) × multiplier + 20 s` |
+
+A plan records its frame epoch and chunk revisions; a re-anchor makes it `stale-frame`. Search is
+capped at 12,000 nodes per leg. The speeds are simulator values pending Phase 13A calibration.
+
+### 10.2 Candidate pipeline (`CandidatePlanner.ts`, `Lookahead.ts`, ADR-035)
+
+1. Up to 32 raw proposals across all families.
+2. Drop before scoring: cooldown, unreachable, unsafe, duplicate, must-return, and per-action budget.
+3. Score: swept-disk information gain (disk = robot radius + 3 cm, ≤ 2.5 m, each cell counted once,
+   capped at 4.0 per 0.5 m block, normalized by 14), plus weighted new-zone value, uncertainty
+   reduction, continuity, novelty and task closure, minus time, contact risk, repetition, extra
+   home cost and turns (`PHASE11_SCORING_WEIGHTS` v1). The active target gets +0.08 while it
+   progresses. Cells are weighted 1.0 unknown, 0.45 mixed, 0.05 confirmed.
+4. With at least two non-home candidates, rescore the top 3–4 with a two-step projection that reads
+   the map only.
+5. Keep 12 slots: `ReturnHome` always, then the best of each active family, then by score.
+
+The 304-float feature vector and mask of §6 are unchanged.
+
+### 10.3 Passages and zone graph (`PassageTracker.ts`, `ZoneGraph.ts`, ADR-036)
+
+| Item | Bound / rule |
+|---|---|
+| Passages | 64; canonical normal so A→B and B→A observations match; states `candidate`, `traversed`, `verified`, `temporarilyBlocked` (35 s cooldown), `rejected` |
+| Crossing | Pose crosses the passage plane within its span by ≥ 12 cm (24 cm immediate), 6 cm hysteresis, 2 samples; rejected on epoch change, > 1.5 s telemetry gap, or > 0.60 m pose jump |
+| Zones | 16; up to 8 anchors 1.2 m apart; states `tentative`, `active`, `pending`, `exhausted`, `uncertain`; home zone protected from compaction |
+| Connectivity | Geodesic flood over the read-only `CostMap` (≤ 20,000 cells); a detour > 2.2× straight distance keeps zones separate |
+| Routing | Dijkstra over passages; cost = length at 0.25 m/s + uncertainty × 1.5 + failures × 6 + narrowness × 2 + turns × 0.5 |
+
+### 10.4 Loop closure and arrival honesty (`LoopClosure.ts`, ADR-037)
+
+Keyframes are recorded every 0.55 m of travel, at the origin, at portals and at confirmed corners
+(≤ 96, origin never evicted). Landmarks are confirmed corners and wall segments within 1.8 m. A
+closure is proposed after ≥ 2.2 m since the last reference. Association needs independent
+evidence (≥ 0.14 m separation, ≥ 25° maneuver or ≥ 0.35 m travel, 400 ms bounce guard), a ratio
+test (second/best < 0.80, margin ≥ 0.10) and a well-conditioned normal matrix. Corrections are
+bounded to 0.80 m and 35°. In the default `diagnostic` mode nothing outside the engine changes; in
+`boundedCorrection` an accepted closure only increments the frame epoch (plans, routes and hint
+caches are rebuilt). No mode moves the pose or the map.
+
+### 10.5 Robust structure and geometry evidence points (`StructureHypotheses.ts`, `GeometryHints.ts`, ADR-038)
+
+Wall segments use weighted orthogonal PCA with robust Huber/Tukey reweighting and record the
+residual RMS. Two collinear clusters stay separate when observed free or traversed space crosses
+the gap, so a doorway is not merged into one wall. Each kept candidate carries an
+`EvidencePointMeta` (`navigationTarget` vs `evidencePoint`); `GeometryHints.applyWithEvidence`
+samples the map-v2 crop at the evidence point with `max` or distance-weighted 5×5 pooling and
+invalidates its cache on epoch change or when the pose leaves the crop margin.
+
+**Gap:** the phone (`runtime/phase10Models.ts`) and `tools/ml/phase10/mission.ts` apply geometry
+hints through the legacy `GeometryHints.apply` inside the decide callback and do not pass
+`geometryHints` to `Phase10Explore`, so the evidence-point path is currently exercised only by tests.
+No geometry model is bundled.
+
+### 10.6 Recovery ladder (`RecoveryLadder.ts`, ADR-039)
+
+| Issue | Trigger (summary) |
+|---|---|
+| `slip` | Commanded ≥ 0.08 m/s forward and < 12 cm net in 5 s (2.5 s if pose unreliable) |
+| `oscillation` | A→B→A target switch within 20 s and < 25 cm net progress |
+| `orbiting` | ≥ 0.90 m path, ≥ 1.75 turns, revisit density ≥ 0.55 and < 0.12 m² new area in 15 s |
+| `boxedIn` | Contacts from ≥ 3 directions 55° apart within 0.55 m in 12 s |
+| `uncertainLocalization` | An unexpected contact in 12 s with confidence < 0.48, or two with confidence < 0.62 |
+| `transientObstacle` | Contact on a previously verified free leg within 6 s while confidence ≥ 0.48 |
+| `staleTelemetry` | Telemetry older than 1.5 s (not fired on the robot: `Phase10Explore` passes age 0) |
+
+Intentional turns, braking, pauses and stopped inspections never count as stalls. Levels escalate
+every 3 s without 15 cm of progress:
+
+| Level | Directive | `Phase10Explore` response |
+|---|---|---|
+| 1 | `replanLocal` | Continue the task |
+| 2 | `retreatAndShiftApproach` | Record a side failure and re-decide (other side allowed) |
+| 3 | `cooldownAndSwitch` | 30 s cooldown on (target, approach side), record failure, re-decide |
+| 4 | `seekReference` / `returnHome` / `haltSafe` | Re-decide, request return (`recovery-budget`), or stop in place |
+
+During an active return a level ≥ 2 rebuilds the next home leg instead of leaving `ReturnHome`.
+After 6 recoveries without a defensible route, level 4 halts safely. The ladder returns directives,
+never motor commands; STOP, lift, battery and the watchdog stay upstream.
+
+### 10.7 Decision trace
+
+`DecisionTrace` (in `types.ts`) records per decision the mission id, the candidates with drop
+reasons and pre-truncation ranks, the selected slot, the raw and upper home ETA, the reserve and the
+return reason. The app does not record it; `mission.ts` uses it for the doorway funnel and failure
+taxonomy (doc 25 §6).

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import { COMPACT_HEIGHT, control, EDGE, space } from '../theme';
+import { COMPACT_HEIGHT, control, EDGE, space, type } from '../theme';
 import { Button } from './Button';
 import { StatusCluster } from './StatusCluster';
 import { Heading, Small, Title } from './Type';
@@ -20,19 +20,25 @@ type Props = {
 
 /**
  * Title, status cluster and one trailing button, on one 56 dp row (48 on a short window). The title
- * truncates first; the status never does.
+ * truncates first; the status never does. The title line sits at the same height on every screen:
+ * a subtitle hangs under it and makes the bar taller, it never pushes the title up, and the status
+ * and the trailing button stay level with the title, not with the two lines.
  */
 export function TopBar({ title, size = 'title', subtitle, trailing, gamepad }: Props) {
   const short = useWindowDimensions().height < COMPACT_HEIGHT;
   const Name = size === 'heading' ? Heading : Title;
+  const row = short ? control.height : control.sheetHeaderHeight;
+  const line = (size === 'heading' ? type.heading : type.title).lineHeight ?? 0;
   return (
-    <View style={[styles.bar, short && styles.short]}>
-      <View style={styles.title}>
+    <View style={[styles.bar, { minHeight: row }]}>
+      <View style={[styles.title, { paddingTop: (row - line) / 2 }]}>
         <Name numberOfLines={1}>{title}</Name>
         {typeof subtitle === 'string' ? <Small numberOfLines={1}>{subtitle}</Small> : subtitle}
       </View>
-      <StatusCluster gamepad={gamepad} />
-      {trailing}
+      <View style={[styles.end, { height: row }]}>
+        <StatusCluster gamepad={gamepad} />
+        {trailing}
+      </View>
     </View>
   );
 }
@@ -50,12 +56,9 @@ export function BackButton({ to, onPress }: { to: string; onPress: () => void })
 }
 
 const styles = StyleSheet.create({
-  bar: {
-    flexDirection: 'row', alignItems: 'center', gap: space.md,
-    minHeight: control.sheetHeaderHeight, paddingHorizontal: EDGE, paddingVertical: space.xs,
-  },
-  short: { minHeight: control.height },
-  title: { flex: 1, minWidth: 0 },
+  bar: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md, paddingHorizontal: EDGE },
+  title: { flex: 1, minWidth: 0, paddingBottom: space.xxs },
+  end: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   // The quiet button's own padding would push its label off the 20 dp margin.
   edge: { marginRight: -12 },
 });

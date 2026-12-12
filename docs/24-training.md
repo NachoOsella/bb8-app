@@ -1,0 +1,316 @@
+# 24 — Phase 10 ML training, export, and pure-TypeScript inference
+
+This document specifies the Phase 10 offline PyTorch training pipeline, artifact export/verification
+tooling, and pure-TypeScript runtime inference for:
+
+1. **Phase 10 recurrent exploration policy** (`phase10-policy-gru-v1`): a GRU candidate-scoring
+   policy selecting among 12 concrete macro-action candidates, trained via behavior cloning (BC)
+   from a privileged teacher followed by recurrent PPO with an asymmetric privileged critic and a
+   10-stage curriculum.
+2. **Map Completer v2** (`map-completer-v2`): a multitask U-Net trained from existing v1 map
+   completion shards (`bb8-ml-mapcomp-dataset` v1) with sparse-contact augmentation, predicting
+   wall probability, wall tangent orientation, corners, openings, isolated obstacles, and
+   calibrated uncertainty.
+
+> **Status:** Code, schemas, parity tests, and runnable CPU PyTorch tooling are implemented.
+> **No Phase 10 training run has been executed, no Phase 10 weights are generated or bundled, and
+> nothing has run on the real BB-8 or phone.** Shipped Phase 9 v1 models and artifacts remain
+> unchanged.
+
+## 1. Layer boundaries and safety invariants
+
+- **App runtime (`app/src/shared/phase10.ts`, `app/src/brain/ml/phase10*.ts`):**
+  - Pure deterministic TypeScript only; imports only `app/src/shared/` (`phase10.ts`, `result.ts`,
+    `sha256.ts`) and `./ops.ts`. No Python, PyTorch, ONNX, TFLite, or external dependencies.
+  - All workspace buffers are allocated once at model construction (`createPhase10Policy`,
+    `createPhase10MapCompleter`). Inference performs **zero heap allocations**.
+  - **Fail closed:** schema/version mismatch, tensor shape mismatch, corrupted weights (SHA-256),
+    non-finite weights/inputs/outputs, empty candidate mask, `untrained: true`, or unpassed
+    simulator/real gates (`pending`/`failed`/missing when required) refuse activation or return
+    `-1` / `err(...)` without mutating session hidden state.
+  - Predictions never modify the confirmed `ChunkedGrid` or block A*; the policy selects high-level
+    macro-action candidates only and never issues motor commands (doc 18 §1).
+- **Offline training (`tools/ml/phase10/`):**
+  - Runs on CPU-only Linux using the pinned `torch` + `numpy` environment in
+    `tools/ml/requirements.txt` (doc 19 §2). No extra Python packages (such as `scipy` or `cv2`)
+    are required.
+  - Simulator execution stays exclusively in TypeScript/Bun (`tools/ml/phase10/bridge.ts`,
+    `scenarios.ts`, `mission.ts`); Python contains no duplicate simulator.
+
+## 2. Shared contract (`app/src/shared/phase10.ts`)
+
+### 2.1 Action taxonomy and feature layout (`featureVersion: 1`, `actionSetVersion: 1`)
+
+Ordered action categories (`PHASE10_ACTIONS`, candidate one-hot indices `0..9`):
+
+| Index | Action |
+|---|---|
+| 0 | `TracePerimeter` |
+| 1 | `InvestigateOpening` |
+| 2 | `ConfirmCorner` |
+| 3 | `BridgeWallGap` |
+| 4 | `ExploreInterior` |
+| 5 | `InspectObstacle` |
+| 6 | `CloseLoop` |
+| 7 | `RecoverLocalization` |
+| 8 | `ReturnToZone` |
+| 9 | `ReturnHome` |
+
+Normalized policy input vector `features` has length `16 + 12 × 24 = 304` (`Float32Array`),
+paired with `mask` of length `12` (`Uint8Array`, `1` = legal candidate, `0` = invalid):
+
+- **Global features `[0..16)`:**
+  `elapsed`, `distance`, `homeDistance`, `homeSin`, `homeCos`, `returnETA`, `reserve`,
+  `confidence`, `referenceAge`, `contactConsistency`, `loopRate`, `coverageProgress`,
+  `pendingZones`, `collisionAge`, `turnDrift`, `batteryState`.
+- **Per-candidate slice `i ∈ [0, 11]` at `[16 + 24·i .. 16 + 24·(i+1))` (length 24):**
+  - `[0..10)`: one-hot vector over `PHASE10_ACTIONS`.
+  - `[10..24)`: `distance`, `sinBearing`, `cosBearing`, `expectedArea`, `infoGain`, `uncertainty`,
+    `travelTime`, `expectedContacts`, `homeCost`, `attempts`, `visits`, `confidence`, `novelty`,
+    `heuristicScore`.
+- **Decision callback signature:**
+  `export type Phase10Decide = (features: Float32Array, mask: Uint8Array) => number;`
+  Returns a legal candidate slot index in `[0, 11]`, or `-1` when failing closed.
+
+### 2.2 Python ↔ Bun bridge JSON-lines protocol
+
+Python (`tools/ml/phase10/bridge_client.py`) launches `bun tools/ml/phase10/bridge.ts` from the
+repository root as a pool of long-lived worker processes speaking newline-delimited JSON on
+stdin/stdout:
+
+- **Reset (Python → Bun):**
+  `{"cmd":"reset","seed":0..999999,"stage":1..10,"split":"train"|"val"|"test","teacher"?:true}`
+  Passing `"teacher": true` enables counterfactual lookahead teacher labels during BC.
+- **Step (Python → Bun):**
+  `{"cmd":"step","action":0..11}` (must satisfy `mask[action] === 1`).
+- **Frame (Bun → Python):**
+  `{"features":number[304],"mask":number[12],"privileged":number[8],"teacher":number,"reward":number,"dt":number,"done":boolean,"success":boolean,"metrics":object}`
+  where `dt` is elapsed macro-action duration in seconds (`>= 0`).
+- **Transition alignment:** `reset` returns `frame_0` (first decision state, or an immediate
+  terminal frame with `done: true` if no decision occurs). Sending `step(action_t)` produces
+  `frame_{t+1}` carrying the transition `reward`, duration `dt` (s), and `done` flag for taking
+  `action_t` at `frame_t`.
+
+## 3. Phase 10 Policy (`phase10-policy-gru-v1`)
+
+### 3.1 Architecture and parameter budget
+
+Mirrored between `tools/ml/phase10/models.py` (`Phase10PolicyGRU`) and
+`app/src/brain/ml/phase10Policy.ts`:
+
+| Stage | Operation | Shape / Parameters |
+|---|---|---|
+| Candidate encoder | Shared `Linear(24 → 32) + ReLU` on valid slots (`mask == 1`, zeroed otherwise) | 800 |
+| Set pooling | Masked mean `[32]` and masked max `[32]` over valid candidate embeddings | 0 |
+| Context encoder | Concat `[globals(16), cand_mean(32), cand_max(32)]` → `Linear(80 → 64) + ReLU` | 5,184 |
+| Recurrent state | `GRUCell(64 → 64)` using exact PyTorch `r, z, n` gate equations | 24,960 |
+| Candidate scorer | Shared `Linear(32 + 64 → 32) + ReLU → Linear(32 → 1)` per valid slot; masked slots set to `-1e9` | 3,137 |
+
+- **Total exported actor size:** **34,081 Float32 parameters** (**136,324 bytes**, ~133 KB).
+- **Preallocated TS workspace:** **4,464 bytes** (~4.4 KB), zero allocations per step.
+- **Session state:** `policy.reset()` zeroes the 64-element hidden state at session/episode start
+  or map reset/re-anchor. On any invalid input (`NaN`, empty mask, non-finite output), `step()`
+  and `decide()` fail closed **before** committing the next hidden state.
+
+### 3.2 Privileged asymmetric critic (training-only)
+
+`Phase10AsymmetricCritic` in `tools/ml/phase10/models.py` mirrors the actor's candidate encoder
+and GRU (`hidden = 64`), concatenating the 8 privileged simulator features (`privileged[8]`) into
+the context projection (`88 → 64`) and ending in `64 → 64 → 1`. It has separate weights from the
+actor and is **never exported** to `weights.bin`.
+
+### 3.3 Behavior cloning + Recurrent PPO + 10-stage curriculum
+
+Implemented in `tools/ml/phase10/train_policy.py` and `tools/ml/phase10/curriculum.py`:
+
+1. **Behavior cloning warm start (`--bc-episodes > 0`):**
+   Rolls out teacher trajectories across `1..--bc-max-stage` (`teacher=True` by default, or fast
+   heuristic with `--no-bc-lookahead`). Fits the recurrent actor via full-episode masked
+   cross-entropy from zero hidden state and pretrains the asymmetric critic on time-discounted
+   Monte Carlo returns. Saves `bc.pt` (also used as an optional KL anchor via `--bc-kl-coef`).
+2. **Time-based discounting and GAE:**
+   For variable-duration macro-actions (`dt_t` in seconds) with time constant `τ` (`--discount-tau`,
+   default `60.0 s`):
+   - Per-step discount: `γ_t = exp(-max(dt_t, 0) / τ)`.
+   - TD residual and GAE per episode independently (zero cross-episode leakage):
+     `δ_t = r_t + γ_t (1 - d_t) V(s_{t+1}) - V(s_t)`,
+     `A_t = δ_t + γ_t λ (1 - d_t) A_{t+1}`, `R_t = A_t + V(s_t)`.
+3. **Trajectory-boundary-safe BPTT chunks:**
+   Each episode is sliced into non-overlapping sequence chunks of length `--seq-len` (default 32)
+   that never cross episode boundaries, paired with the exact actor/critic hidden states at chunk
+   start and a `step_mask` that freezes hidden state and zeros loss on padded tail steps.
+   PPO uses clipped surrogate loss, masked entropy over valid slots only, target-KL early stop
+   (`--target-kl`), and separate gradient-norm clipping.
+4. **Ten-stage curriculum (`curriculum.py`):**
+   - Training batches mix **60% current stage**, **25% earlier stages (`1..stage-1`)** to prevent
+     catastrophic forgetting, and **15% hard training seeds** replayed from a bounded pool
+     (`split='train'` only; failures and bottom-quartile returns enter, evicted after 2 consecutive
+     solves).
+   - Stage advancement (`stage → stage + 1`) requires meeting explicit per-stage held-out
+     validation thresholds (`min_iters`, `min_success_rate`, `min_coverage`, and
+     `min_actual_home_rate` on stages 9–10).
+   - Held-out `split='val'` episodes run in deterministic masked-argmax mode with reset hidden
+     state per episode to select `best.pt` and gate advancement.
+
+## 4. Map Completer v2 (`map-completer-v2`)
+
+### 4.1 Multitask outputs and v1 dataset processing
+
+`tools/ml/phase10/map_v2_data.py` reads existing v1 shards (`bb8-ml-mapcomp-dataset` v1,
+`tools/ml/data/map-completion/<split>/shard-*.{json,bin}`) via memory maps and derives geometric
+targets directly from each `[64, 64]` truth solid grid:
+
+| Channel | Name | Activation | Ground-truth derivation / supervision |
+|---|---|---|---|
+| 0 | `wallProb` | `sigmoid` | Truth solid cell (`targets`), masked BCE on scored unobserved cells |
+| 1 | `wallCos2` | `tanh` | `cos(2θ)` of wall tangent from 3×3 Sobel gradient on truth wall surfaces |
+| 2 | `wallSin2` | `tanh` | `sin(2θ)` of wall tangent (undirected mod 180°, smooth across 0/π) |
+| 3 | `cornerProb` | `sigmoid` | Wall-surface cells with strong 3×3 structure-tensor corner eigenvalues |
+| 4 | `openingProb` | `sigmoid` | Truth-free doorway/gap throats (0.15–0.95 m wide, ≥ 0.20 m open axis) |
+| 5 | `isolatedObstacleProb` | `sigmoid` | Interior 8-connected solid components not touching crop border (area ≤ 196 cells) |
+| 6 | `uncertainty` | `sigmoid` | Predicts stop-gradient wall error `|sigmoid(wall_logit) - wall_target|` |
+
+- **Exact dihedral augmentation:** flips (`x → -x`) negate `wallSin2`; odd 90° rotations negate
+  both `(wallCos2, wallSin2)`.
+- **Sparse contact augmentation (`--sparse-aug-prob`, default `0.5`):** randomly applies spatial
+  contact thinning (stride `3..9` cells, simulating 15–45 cm sparse probes) and/or contiguous
+  rectangular wall-segment dropout (`6..18` cells), resets dropped contacts to unobserved in the
+  input, and adds dropped truth wall-surface cells into the training loss mask.
+- **Model size (`MapCompleterV2`):** same separable U-Net encoder/decoder backbone as v1 plus a
+  `SepConv(16 → 16)` refinement block and `1×1` 7-channel head: **32,149 Float32 parameters**
+  (**128,596 bytes**, ~125 KB; workspace **1.7 MiB**). Combined weight budget for Policy + Map v2
+  is **~259 KB** (well under the 500 KB budget).
+- **Calibration and evaluation metrics (`train_map_v2.py`):**
+  Every epoch evaluates both **dense** and **sparse-thinned** validation splits, reporting:
+  - Wall ECE (15 bins), Brier score, NLL, and post-hoc **wall temperature scaling**
+    (`metadata.calibration.wallTemperature`) fitted to minimize validation NLL;
+  - Wall precision / recall / FPR at `0.5` under both exact-cell and **1-cell Chebyshev tolerance**
+    (matching ADR-028), plus best recall at precision ≥ 0.90;
+  - Orientation mean angular error (degrees, mod 180°);
+  - Corner, opening, and isolated-obstacle precision / recall / F1;
+  - Uncertainty error-detection AUROC.
+
+## 5. TypeScript inference and evaluation APIs
+
+Import from `app/src/brain/ml/phase10Index.ts` and `app/src/shared/phase10.ts`:
+
+```ts
+import { PHASE10_ACTIONS, type Phase10Decide } from 'app/src/shared/phase10';
+import {
+  loadPhase10Policy,
+  loadPhase10MapCompleter,
+  extractMapV2Channel,
+} from 'app/src/brain/ml/phase10Index';
+
+// Offline evaluation (e.g. tools/ml/phase10/evaluate.ts) before sim gate passes:
+const policyRes = loadPhase10Policy(manifestJson, weightsBytes);
+if (!policyRes.ok) throw new Error(policyRes.error);
+const policy = policyRes.value;
+policy.reset(); // call at the start of every episode / session
+const decide: Phase10Decide = policy.decide; // returns 0..11 or -1 fail-closed
+
+// Production app loading (fail closed unless simulator gate passed):
+const gatedRes = loadPhase10Policy(manifestJson, weightsBytes, {
+  requireSimGate: true,
+  requireRealGate: false, // set true before enabling as default
+});
+
+// Map Completer v2 (NHWC [64,64,3] -> NHWC [64,64,7]):
+const mapRes = loadPhase10MapCompleter(mapManifest, mapWeights, { requireSimGate: true });
+```
+
+## 6. Exact runnable commands (CPU PyTorch + Bun)
+
+All commands are run from the **repository root**. First create the offline Python venv once
+(doc 19 §2):
+
+```bash
+python3 -m venv .venv-ml
+.venv-ml/bin/python -m pip install -r tools/ml/requirements.txt
+```
+
+### 6.1 Phase 10 policy training, export, and verification
+
+```bash
+# Train BC warm start + Recurrent PPO with 10-stage curriculum (writes tools/ml/runs/phase10/policy/p10-v1/):
+.venv-ml/bin/python tools/ml/phase10/train_policy.py \
+  --run-name p10-v1 \
+  --bc-episodes 60 --bc-epochs 12 --bc-lr 1e-3 \
+  --iterations 200 --episodes-per-iter 24 \
+  --discount-tau 60.0 --gae-lambda 0.95 --seq-len 32 \
+  --workers 4 --threads 2 --seed 1 \
+  --export-dir tools/ml/artifacts/phase10-policy \
+  --model-version 2.0.0
+
+# Resume an interrupted run:
+.venv-ml/bin/python tools/ml/phase10/train_policy.py --run-name p10-v1 --resume
+
+# Re-export a versioned artifact from any saved checkpoint (also generates reference.json):
+.venv-ml/bin/python tools/ml/phase10/export.py export-policy \
+  --checkpoint tools/ml/runs/phase10/policy/p10-v1/best.pt \
+  --out tools/ml/artifacts/phase10-policy \
+  --model-version 2.0.0
+
+# Verify PyTorch schema/hash + pure-TypeScript forward parity (tolerance <= 1e-4) + determinism:
+.venv-ml/bin/python tools/ml/phase10/export.py verify tools/ml/artifacts/phase10-policy
+bun tools/ml/phase10/check_artifacts.ts tools/ml/artifacts/phase10-policy
+```
+
+### 6.2 Map Completer v2 dataset check, training, export, and verification
+
+```bash
+# Optional: generate v1 dataset shards if not already present (doc 19 §3):
+bun tools/ml/map-completion/generate.ts --split val   --layouts 0:400  --out tools/ml/data/map-completion --workers 4
+bun tools/ml/map-completion/generate.ts --split test  --layouts 0:400  --out tools/ml/data/map-completion --workers 4
+bun tools/ml/map-completion/generate.ts --split train --layouts 0:2000 --out tools/ml/data/map-completion --workers 4
+
+# Inspect derived multitask label rates on a split (read-only):
+.venv-ml/bin/python tools/ml/phase10/map_v2_data.py \
+  --data-dir tools/ml/data/map-completion --split val --inspect 64
+
+# Train Map Completer v2 on CPU (writes tools/ml/runs/phase10/map-v2/v2-base/):
+.venv-ml/bin/python tools/ml/phase10/train_map_v2.py \
+  --run-name v2-base \
+  --data-dir tools/ml/data/map-completion \
+  --epochs 25 --batch-size 64 --sparse-aug-prob 0.5 \
+  --threads 4 --seed 0 \
+  --export-dir tools/ml/artifacts/map-completer-v2 \
+  --model-version 2.0.0
+
+# Resume an interrupted run:
+.venv-ml/bin/python tools/ml/phase10/train_map_v2.py --run-name v2-base --epochs 25 --resume
+
+# Re-export from any checkpoint and verify PyTorch <-> TypeScript parity:
+.venv-ml/bin/python tools/ml/phase10/export.py export-map-v2 \
+  --checkpoint tools/ml/runs/phase10/map-v2/v2-base/best.pt \
+  --out tools/ml/artifacts/map-completer-v2 \
+  --model-version 2.0.0
+.venv-ml/bin/python tools/ml/phase10/export.py verify tools/ml/artifacts/map-completer-v2
+bun tools/ml/phase10/check_artifacts.ts tools/ml/artifacts/map-completer-v2
+```
+
+### 6.3 Critical repository checks
+
+```bash
+bun test app/src/brain/ml/phase10.test.ts
+bun run lint
+bun run check:ml-bundle
+```
+
+## 7. Limitations and open items
+
+- **No training run executed yet:** Neither `phase10-policy` nor `map-completer-v2` has trained
+  weights, measured simulator gate results, or real-robot evidence. Both fail closed until trained
+  and gated.
+- **PyTorch runtime not installed in this checkout:** Python modules were syntax-verified with
+  `python3 -m py_compile`; full end-to-end PyTorch execution (`train_policy.py`, `train_map_v2.py`,
+  `export.py` → `check_artifacts.ts`) requires setting up `.venv-ml` per §6.
+- **Synthetic label approximations for Map v2:** Corner, opening, and isolated-obstacle targets
+  are derived geometrically from the 64×64 truth solid raster in v1 shards (so isolated obstacles
+  larger than 196 cells or touching the crop edge are treated as room walls, and doorways wider
+  than 0.95 m are not tagged as narrow openings).
+- **App bundling untouched:** `tools/ml/bundle.ts` and `app/src/runtime/mlModels.generated.ts`
+  still bundle only the shipped v1 artifacts. Phase 10 models should only be added to app bundling
+  after passing their simulator gates and measuring phone latency on Hermes.
+- **Hardware unverified:** Inference latency on the target Android phone, real-room Map v2
+  calibration, and real-BB-8 policy transfer remain unmeasured.

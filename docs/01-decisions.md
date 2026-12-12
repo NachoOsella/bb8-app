@@ -743,3 +743,21 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Rejected alternatives:** Relaxing promotion to match the previous result would hide failures. Reweighting reward without measured component dominance would confound comparison.
 - **Consequences:** Trainer v5 requires fresh runs. Selection can differ from the previous composite. No weights or release gates change.
 - **Affected docs:** [Training §8.7](24-training.md#87-trainer-v5-audit), [evaluation §3](25-mission-evaluation.md#3-teacher-and-credit-assignment).
+
+## ADR-047 — Spatial v2 as the development Explore preview, not a release default
+
+- **Status:** Accepted for development builds only. No release or physical validation gate changes.
+- **Context:** The Phase 11 rig run selected a spatial v2 research policy, with no convincing final
+  coverage or contact improvement. The project owner chose spatial v2 for the next hands-on trial.
+- **Decision:** In the native development build, Explore selects the spatial v2 preview by default.
+  A connection never initiates motion. The same observation adapter and feature builder serve the
+  simulator and phone. The preview loads the exact matched map/policy exports from the Phase 11 run
+  (see PR #13); checks their schema and hashes, uses corrected baseline localization, and returns
+  only a legal high-level slot. All STOP, lift, battery, telemetry and action guards still apply.
+  The previews' manifests keep both activation gates pending. Invalid weights, inference failure,
+  latency over budget, or loss of corrected localization fall back to the deterministic Phase 11
+  planner for that session. Setup can turn the preview off and return to Classic.
+- **Release boundary:** Production does not receive preview bundles from its composition root or
+  relax either gate. Classic remains the release default. Reconnect never resumes motion.
+- **Trade-off:** Inference and BLE behavior have not been tested on a physical BB-8. Use the
+  [development smoke checklist](manual-tests/spatial-v2-preview.md) before collecting sessions.

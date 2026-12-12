@@ -489,21 +489,35 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Decision:** `LoopClosure.ts` adds a pure `LoopClosureEngine` with at most 96 keyframes and
   24 landmarks per keyframe (confirmed corners and wall segments). It associates landmarks only on
   independent evidence (separation, maneuver or travel; bounce guard), uses ratio tests and a
-  condition-number check, and bounds any rigid correction to 0.80 m and 35°. In `diagnostic` mode
-  it never changes state outside itself; in `boundedCorrection` mode an accepted proposal increments
-  the session frame epoch, which invalidates plans, zone routes and geometry caches. It also scores
+  condition-number check, and rejects any rigid fit beyond 0.80 m and 35°. In `diagnostic` mode
+  it never changes state outside itself. In `boundedCorrection` mode `boundedPoseCorrection` turns an
+  accepted proposal into a translation of at most 0.15 m, and refuses it when the held-out residual
+  does not drop by 2 cm, when the fit's heading residual exceeds 6°, or when any of the last 8
+  proposals was rejected as ambiguous (symmetric rooms). `Phase10Explore` emits it as a
+  `PoseCorrection` brain event; the runtime and simulator apply it through the wall-line localization
+  path (`CorrectedOdometry.shift`, then the baseline mapper's `setPose`, as wall re-anchors do), and
+  the engine's `applyCorrection` records it and increments the frame epoch, which invalidates plans,
+  zone routes and geometry caches. Heading is never applied: the wall-line corrector owns it. It also scores
   active-localization candidates. `classifyArrivalHonesty` never promotes `none`: outside the 0.18 m
   home zone, lost, or with invalid odometry, arrival is `none`; `evidence` needs wall docking,
   independent physical evidence or strong SLAM evidence.
 - **Default:** `diagnostic` (`loopClosureMode ?? 'diagnostic'`). The app has no switch for
-  `boundedCorrection`; only offline code can construct it.
+  `boundedCorrection`; only offline code (`mission.ts` `loopClosureMode`) can construct it. The
+  correction applies only with **Better localization & return home** on (the corrector exists);
+  with raw odometry or the particle filter it is ignored and logged.
 - **Rejected alternatives:**
-  - *Apply closures to SLAM or the mapper pose:* touching `brain/slam/` needs independent review and
-    real drift data first.
+  - *Apply closures to SLAM:* touching `brain/slam/` needs independent review and real drift data first.
+  - *Apply the full rigid fit (0.80 m, 35°):* one false closure would move the robot further than the
+    drift it corrects.
+  - *Apply heading too:* two heading estimators (this and the wall-line bias) would fight.
   - *Accept the best match without a ratio test:* symmetric rooms produce confident false closures.
-- **Consequences:** `boundedCorrection` does not move the robot pose or the map today; it only
-  invalidates caches. A real correction path is pending design and review. Critical tests cover
-  rejection in symmetric rooms, unknown reference IDs and the `none` arrival rule.
+- **Consequences:** The map is not rebuilt in the corrected frame; only later observations land in it,
+  as with a wall re-anchor. In the simulator no closure has been applied yet: on 24 validation
+  missions (stages 1, 4, 7–10) every proposal was rejected for lack of held-out evidence, so the
+  correction's effect is unmeasured. Critical tests cover rejection in symmetric rooms, the 0.15 m
+  cap, refusal after an ambiguity or in diagnostic mode, unknown reference IDs and the `none`
+  arrival rule. The change touches `brain/localization/CorrectedOdometry.ts`, which needs the
+  independent review this ADR already required before any closure moves the pose.
 - **Affected docs:** 13, 15, 23.
 
 ## ADR-038 — Robust structure fits and separate evidence points for geometry hints
@@ -522,14 +536,15 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
     `navigationTarget` from the geometric `evidencePoint` (doorway centre, corner, obstacle surface).
     `GeometryHints.applyWithEvidence` samples the map-v2 crop at that point (`max` or
     `distanceWeighted` 5×5 pooling) and reports a per-slot query diagnostic.
-- **Default:** robust fits always on. `useEvidencePoints ?? true` in `Phase10Explore`, but the path only
-  runs when a `GeometryHints` instance is passed to `Phase10Explore`; neither the app runtime nor
-  `mission.ts` passes one today (see Consequences).
+- **Default:** robust fits always on. `useEvidencePoints ?? true`. `Phase10Explore` is the only place
+  hints are applied: the runtime (`runtime/phase10Models.ts`) and `mission.ts` both pass the geometry
+  model to it instead of applying hints inside the decide callback.
 - **Rejected alternatives:**
   - *Retrain a larger map model first:* a wrong query point would hide any model gain.
-- **Consequences:** The phone (`runtime/phase10Models.ts`) and the simulator mission
-  (`mission.ts`) still call the legacy `GeometryHints.apply` inside the decide callback, which uses
-  the route-cost reconstruction. Wiring the evidence path is pending code work. No geometry model is bundled.
+- **Consequences:** If geometry inference fails (or takes over 200 ms on the phone), the policy is
+  skipped for the rest of the session so it never sees unhinted features; `mission.ts` throws. The
+  offline Phase 10 policy was trained with the route-cost reconstruction, so its features now differ
+  at evaluation; retraining is pending. No geometry model is bundled.
 - **Affected docs:** 13, 15, 23.
 
 ## ADR-039 — A recovery ladder that classifies the problem before acting
@@ -550,9 +565,11 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   battery, watchdog, motion timeout) stays upstream and unchanged.
 - **Rejected alternatives:**
   - *Faster or longer escape maneuvers:* they trade a stall for contacts and are not safer.
-- **Consequences:** `Phase10Explore` passes `telemetryAgeMs: 0`, so `staleTelemetry` never fires from
-  the robot path; the 500 ms brain-loop watchdog (ADR-031) remains the only stale-data guard. The
-  ≥ 90% recovery target is unmeasured.
+- **Consequences:** The caller measures telemetry age on the brain clock (`BehaviorContext.telemetryAgeMs`:
+  the runtime from the last sample time, the simulators from the last sample event), so `staleTelemetry`
+  can fire; the 500 ms brain-loop watchdog (ADR-031) usually stops first. `useRecoveryLadder: false`
+  (evaluation ablation, ADR-043) ignores the ladder but keeps the stale-telemetry halt. The ≥ 90%
+  recovery target is unmeasured.
 - **Affected docs:** 15, 23.
 
 ## ADR-040 — Spatial policy v2 contract and sequence-preserving DAgger, offline only
@@ -620,4 +637,69 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   - *Keep the x divider and add rotations:* the divider is the bias.
 - **Consequences:** Reports gain fields; older reports still summarise. `truth_layout.test.ts` lives
   under `tools/` and is not part of `bun run test`.
+- **Affected docs:** 13, 25.
+
+## ADR-042 — One gate for autonomy expression, with honest arrival and rate limits
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** Phase 13B makes BB-8 react to what its autonomy really does. A discovery sound has to
+  match a real observation, and emotion stops being credible when BB-8 repeats it at every doorway,
+  celebrates an arrival it only estimated, or gestures while moving fast or recovering (guide §14.1).
+- **Decision:**
+  - The brain emits a `Phase10Cue` only at a real transition. The kinds live in
+    `shared/phase10.ts` (`PHASE10_CUE_KINDS`) so the pure expression layer can read them without
+    importing the brain. Phase 13B added `openingSelected`, `obstacleProbed`, `recoveryResolved` and
+    `goalsExhausted` to the nine Phase 10 cues.
+  - `expression/autonomyCues.ts` `AutonomyCueGate` is the only path from an autonomy cue to sound,
+    light, gesture or HUD cue line. The runtime routes every `Phase10Cue` through it and logs whether
+    it was shown.
+  - Rules: a cue older than 1.5 s is dropped, never replayed. Nothing shows while the user drives or
+    while a recovery maneuver runs. Channels: priority (return, arrival, degraded localization) needs
+    1.2 s since the last priority reaction; discovery and ambience need 3 s since any reaction and at
+    most 5 in any 60 s. Above 0.35 m/s, or with the low-battery guard on, only priority cues show.
+    Each cue also has its own cooldown; return, goals exhausted and arrival play once per mission.
+  - Celebration (`arrivedHomeEvidence` sound and the `nod` gesture) needs the brain's
+    `arrivalConfidence === 'evidence'`; otherwise the gate downgrades it to "I think I'm home". The
+    gesture also needs the robot stopped (≤ 0.02 m/s) and no battery guard.
+  - On the Map, the `guess` colour token `#B8A4F0` (dashed) is reserved for structure hypotheses, so
+    an inferred wall never looks like a confirmed one.
+- **Default:** active whenever Phase 10 autonomy runs (Setup opt-in, off by default).
+- **Rejected alternatives:**
+  - *Let each behavior call `Expression` directly:* no single place to enforce rate limits or honesty.
+  - *Queue late cues:* a sound 3 s after the event no longer explains it.
+- **Consequences:** Some real events stay silent by design; the `phase10-cue` diag line shows which.
+  One critical test covers the gate's invariant (`expression/autonomyCues.test.ts`). Whether people
+  read the cues as intended is unmeasured: the phone check
+  ([manual test](manual-tests/phase-13b-visible-autonomy.md)) and the perception study are open.
+- **Affected docs:** 09, 10, 13, 23.
+
+## ADR-043 — Frozen pre-Phase-11 planner as the evaluation baseline
+
+- **Status:** Accepted for offline experiments
+- **Date:** 2026-12-12
+- **Context:** Phase 11 claims need a paired comparison against the planner before it. The only
+  variant was `heuristic-legacy`, which turns off the unified home plan alone. The 11B rewrite
+  (32-proposal pool, swept-disk information gain, new scoring) and the 11E changes to
+  `StructureHypotheses` cannot be switched off inside the current planner: with every switch off,
+  missions still differ from `ee3f506` from the first decision.
+- **Decision:**
+  - `tools/ml/phase10/p10/` holds `brain/autonomy/` from commit `ee3f506` (the last commit before
+    Phase 11) with only import paths rewritten. `mission.ts` runs it with `planner: 'p10'` and
+    `evaluate.ts` exposes it as `heuristic-p10`. It is tools-only and never shipped.
+  - Single-feature ablations of the current planner: `heuristic-legacy` (unified home plan off),
+    `heuristic-lookahead`, `heuristic-zonegraph` (`useZoneGraphRouting`), `heuristic-recovery`
+    (`useRecoveryLadder`; the stale-telemetry halt stays), and `heuristic-p11-off` (all four off).
+  - The baseline is valid only while everything it imports from `app/src/` (planning, behaviors,
+    map, simulator) behaves as at `ee3f506`; any change there means re-checking it against an
+    `ee3f506` worktree.
+- **Default:** evaluation only; ablations run only when named in `--variants`.
+- **Rejected alternatives:**
+  - *A switch-only baseline:* not the same planner (see Context).
+  - *Check out `ee3f506` for every benchmark:* a different `mission.ts` would also change metrics
+    and diagnostics, so the comparison would not be paired.
+- **Consequences:** On stages 1, 4, 7, 8, 9 and 10 × seeds 1200–1202, `heuristic-p10` matched an
+  `ee3f506` worktree in all 18 missions (every decision's features and mask, and every metric).
+  `heuristic-p10` has no `DecisionTrace`, so its doorway funnel and zone diagnostics are empty. Six
+  frozen files need care when `app/src/` planning code changes.
 - **Affected docs:** 13, 25.

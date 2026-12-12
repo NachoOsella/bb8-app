@@ -21,7 +21,7 @@ type Props = {
   suggested?: boolean;
   /** Read by TalkBack as selected: the button's function is running (Stop recording). No visual change. */
   selected?: boolean;
-  /** Rare: prefer hiding what cannot act. */
+  /** Rare: prefer hiding what cannot act. Every variant but quiet then turns into a flat, hairline key. */
   disabled?: boolean;
   /** Label color, for a quiet button in a notice (the severity's color). */
   color?: string;
@@ -108,5 +108,6 @@ const styles = StyleSheet.create({
   glyphLabel: { fontSize: 24, lineHeight: 28 },
   // Two dp, with one dp less padding, so the label does not move.
   suggested: { borderWidth: 2, borderColor: colors.cream, paddingHorizontal: control.paddingX - 1 },
-  disabled: { borderColor: colors.hairline },
+  // A disabled primary or danger key loses its fill too, so nothing about it says "press me".
+  disabled: { backgroundColor: colors.raised, borderColor: colors.hairline, borderWidth: 1, paddingHorizontal: control.paddingX },
 });

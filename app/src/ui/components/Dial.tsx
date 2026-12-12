@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import Animated, { useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
+import { useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { BlurMask, Canvas, Circle, Group, Path, Rect } from 'react-native-skia';
 import { wrapDeg } from '../../shared';
 import { useRuntime } from '../hooks/useRuntime';
 import { colors } from '../theme';
-import { Caption } from './Type';
 
 /** Diameter of BB-8 on the dial, as a share of the dial. */
 export const BB8 = 0.3;
@@ -65,8 +64,8 @@ const arc = (radius: number, half: number) => `M${polar(radius, -half)}A${radius
 /**
  * Drawn around its center, in dp, with the top of the dial up. Every mark means something: the
  * twelve ticks turn with the ring while aiming, the square at the top is where pushing up goes, the
- * cream arc, nose and "Front" mark BB-8's front, the blue dot is its back light, and the coral disc
- * grows with the push.
+ * cream arc and nose mark BB-8's front (with its eye, three times: no word, which would read upside
+ * down whenever BB-8 faces you), the blue dot is its back light, and the coral disc grows with the push.
  */
 export function DialFace({ size, motion }: { size: number; motion: DialMotion }) {
   const rim = size / 2;
@@ -130,23 +129,6 @@ export function DialFace({ size, motion }: { size: number; motion: DialMotion })
           </Group>
         </Group>
       </Canvas>
-      <FrontLabel front={front} pull={pull} />
     </View>
   );
 }
-
-/** Out of BB-8's way while it is dragged; its eye says the same then. */
-function FrontLabel({ front, pull }: Pick<DialMotion, 'front' | 'pull'>) {
-  const turn = useAnimatedStyle(() => ({
-    opacity: Math.max(0, 1 - 3 * pull.value), transform: [{ rotate: `${front.value}deg` }],
-  }));
-  return (
-    <Animated.View style={[StyleSheet.absoluteFill, styles.front, turn]}>
-      <Caption maxFontSizeMultiplier={1} color={colors.cream}>Front</Caption>
-    </Animated.View>
-  );
-}
-
-const styles = StyleSheet.create({
-  front: { alignItems: 'center', paddingTop: 31 },
-});

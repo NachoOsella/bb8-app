@@ -28,6 +28,7 @@ import {
   type HomePlanSuccess,
 } from './HomeRoutePlan';
 import {
+  boundedPoseCorrection,
   classifyArrivalHonesty,
   createConfidenceCalibrationState,
   driftWindowFromCalibration,
@@ -236,6 +237,8 @@ export class Phase10Explore implements Behavior {
   private lastConfidenceLow = false;
   private finished = false;
   private geometryHintsFailedValue = false;
+  private appliedPoseCorrections = 0;
+  private skipCalibrationStep = false;
   // 13B visibility state (read-only views; never feeds back into decisions)
   private lastNowMs = 0;
   private homeSummaryValue: Phase10HomeSummary | null = null;
@@ -290,6 +293,11 @@ export class Phase10Explore implements Behavior {
 
   get lastMask(): Readonly<Uint8Array> {
     return this.maskBuf;
+  }
+
+  /** Loop-closure pose corrections emitted this session (always 0 in the default diagnostic mode). */
+  get poseCorrections(): number {
+    return this.appliedPoseCorrections;
   }
 
   /** True once geometry inference failed; the policy is then skipped for the rest of the session. */
@@ -384,6 +392,8 @@ export class Phase10Explore implements Behavior {
     this.lastConfidenceLow = false;
     this.finished = false;
     this.geometryHintsFailedValue = false;
+    this.appliedPoseCorrections = 0;
+    this.skipCalibrationStep = false;
     this.lastNowMs = nowMs;
     this.homeSummaryValue = null;
     this.homeSummaryAtMs = nowMs;
@@ -445,8 +455,10 @@ export class Phase10Explore implements Behavior {
 
     const touching = ctx.collision && !ctx.duringAnimation;
 
-    // Update anisotropic calibration from incremental pose motion
-    if (this.lastPose) {
+    // Update anisotropic calibration from incremental pose motion (not across a loop-closure jump)
+    if (this.lastPose && this.skipCalibrationStep) {
+      this.skipCalibrationStep = false;
+    } else if (this.lastPose) {
       const stepDist = distance(this.lastPose, ctx.pose);
       const turnRad = Math.abs(wrapRad(ctx.pose.theta - this.lastPose.theta));
       if (stepDist < 0.6) {
@@ -507,7 +519,7 @@ export class Phase10Explore implements Behavior {
     }
 
     // Record periodic diagnostic keyframes in LoopClosureEngine (read-only in default 'diagnostic' mode)
-    this.stepLoopClosure(ctx);
+    this.stepLoopClosure(ctx, events);
 
     // Track meaningful localization confidence drop / recovery transitions
     const conf = this.memory.localizationConfidence;
@@ -691,7 +703,7 @@ export class Phase10Explore implements Behavior {
     });
   }
 
-  private stepLoopClosure(ctx: BehaviorContext): void {
+  private stepLoopClosure(ctx: BehaviorContext, events: BrainEvent[]): void {
     const isOrigin = this.loopClosure.keyframes.length === 0;
     const kf = this.recordLoopClosureKeyframe(ctx, isOrigin ? 'origin' : 'travel');
     if (
@@ -704,7 +716,13 @@ export class Phase10Explore implements Behavior {
         fromPoseIndex: kf.index,
         driftWindow: driftWindowFromCalibration(this.calibration),
       });
-      if (proposal.accepted && !proposal.diagnosticOnly) {
+      // boundedCorrection (ADR-037): a capped translation, applied by the localization path that owns
+      // the pose (CorrectedOdometry -> mapper.setPose). Diagnostic mode never reaches this.
+      const correction = boundedPoseCorrection(proposal, this.loopClosure.proposals.slice(0, -1));
+      if (correction.apply && this.loopClosure.applyCorrection(proposal.fromPoseIndex, correction.dx, correction.dy)) {
+        events.push({ kind: 'PoseCorrection', source: 'loopClosure', dx: correction.dx, dy: correction.dy, t: ctx.nowMs });
+        this.appliedPoseCorrections++;
+        this.skipCalibrationStep = true;
         this.memory.incrementFrameEpoch(ctx.nowMs);
       }
     }

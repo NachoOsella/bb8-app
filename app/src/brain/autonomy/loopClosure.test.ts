@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import { wrapRad } from '../../shared/angles';
 import type { Pose } from '../map/params';
 import {
+  BOUNDED_CORRECTION_PARAMS,
+  boundedPoseCorrection,
   buildArrivalConfusionMatrix,
   classifyArrivalHonesty,
   createConfidenceCalibrationState,
@@ -306,7 +308,9 @@ test('well-conditioned revisit recovers bounded (dx, dy, dTheta) and rejects par
   expect(shiftHomeProposal.accepted).toBe(false);
   expect(shiftHomeProposal.rejectedReason).toBe('would_shift_home_origin');
 
-  // 4. boundedCorrection mode applies the validated rigid correction and increments frameEpoch
+  // 4. boundedCorrection: the pose moves by at most the step cap, never on a diagnostic proposal or
+  // after a recent ambiguity, and frameEpoch increments only when the capped correction is applied.
+  expect(boundedPoseCorrection(diagProposal, []).apply).toBe(false);
   engine.setMode('boundedCorrection');
   const applied = engine.proposeClosure({
     fromPoseIndex: revisitKf!.index,
@@ -317,6 +321,16 @@ test('well-conditioned revisit recovers bounded (dx, dy, dTheta) and rejects par
   });
   expect(applied.accepted).toBe(true);
   expect(applied.diagnosticOnly).toBe(false);
+  expect(engine.frameEpoch).toBe(0);
+  const ambiguous = { ...applied, accepted: false, rejectedReason: 'ambiguous_keyframe_match' };
+  expect(boundedPoseCorrection(applied, [ambiguous])).toEqual({ apply: false, reason: 'recent_ambiguity' });
+  expect(boundedPoseCorrection({ ...applied, dTheta: 0.2 }, []).apply).toBe(false);
+  const correction = boundedPoseCorrection(applied, []);
+  if (!correction.apply) throw new Error(correction.reason);
+  expect(Math.hypot(correction.dx, correction.dy)).toBeLessThanOrEqual(BOUNDED_CORRECTION_PARAMS.maxStepTranslationM + 1e-9);
+  expect(correction.clamped).toBe(true);
+  expect(correction.dx * applied.dx + correction.dy * applied.dy).toBeGreaterThan(0); // same direction
+  expect(engine.applyCorrection(applied.fromPoseIndex, correction.dx, correction.dy)).toBe(true);
   expect(engine.frameEpoch).toBe(1);
   expect(engine.appliedCorrections).toBe(1);
 });

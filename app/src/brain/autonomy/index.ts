@@ -95,6 +95,8 @@ export {
   type RecoveryTargetSample,
 } from './RecoveryLadder';
 export {
+  BOUNDED_CORRECTION_PARAMS,
+  boundedPoseCorrection,
   LOOP_CLOSURE_PARAMS,
   LoopClosureEngine,
   angleDiffModPi,
@@ -123,6 +125,7 @@ export {
   type LoopClosureEngineOptions,
   type LoopClosureMode,
   type LoopClosureParams,
+  type BoundedPoseCorrection,
   type LoopClosureProposal,
   type MatchLandmarkOptions,
   type PoseKeyframe,

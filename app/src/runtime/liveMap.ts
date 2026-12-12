@@ -231,6 +231,18 @@ export class LiveMap {
     return events;
   }
 
+  /**
+   * Applies a bounded loop-closure translation (ADR-037) through the localization path that owns the
+   * pose: the wall-line corrector's output and the baseline mapper. Without the corrector (raw
+   * odometry or the particle filter) nothing moves and false is returned.
+   */
+  applyPoseCorrection(dx: number, dy: number, nowMs: number): boolean {
+    const mapper = this.mapper;
+    if (this.paused || !this.correction || mapper instanceof ParticleFilter) return false;
+    mapper.setPose(this.correction.shift(dx, dy), nowMs);
+    return true;
+  }
+
   reanchor(nowMs: number): readonly SlamEvent[] {
     // The next locator sample after a lift starts a new odometry baseline.
     if (this.paused) this.lastBaselineOdometry = undefined;

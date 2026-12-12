@@ -29,7 +29,9 @@ export type BrainEvent =
   | { kind: 'FrontierBlacklisted'; x: number; y: number; t: number }
   | { kind: 'BehaviorChanged'; from: BehaviorName; to: BehaviorName; reason: string; t: number }
   | { kind: 'ReanchorRequested'; source: 'returnHome'; arrivalConfidence?: ArrivalConfidence; t: number }
-  | { kind: 'Phase10Cue'; cue: Phase10CueKind; t: number };
+  | { kind: 'Phase10Cue'; cue: Phase10CueKind; t: number }
+  /** Bounded loop-closure translation (m) for the localization path to apply (ADR-037; off by default). */
+  | { kind: 'PoseCorrection'; source: 'loopClosure'; dx: number; dy: number; t: number };
 
 export type BehaviorContext = {
   pose: Readonly<Pose>;

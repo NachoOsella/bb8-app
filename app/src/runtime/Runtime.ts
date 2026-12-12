@@ -1272,6 +1272,11 @@ export class Runtime {
           if (event.arrivalConfidence === 'evidence') arrivalText = 'Arrived home (evidence-supported)';
           else if (event.arrivalConfidence === 'estimated') arrivalText = 'Arrived home (estimated — verify spot)';
           break;
+        case 'PoseCorrection': {
+          const applied = this.liveMap.applyPoseCorrection(event.dx, event.dy, nowMs);
+          this.log({ k: 'diag', what: 'loop-closure-correction', detail: { dx: event.dx, dy: event.dy, applied } }, nowMs);
+          break;
+        }
         case 'Phase10Cue': {
           const power = this.controller.powerState?.state;
           const reaction = this.cueGate.admit(event.cue, event.t, nowMs, {

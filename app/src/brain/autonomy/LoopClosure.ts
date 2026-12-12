@@ -14,7 +14,7 @@ import { clamp01, PHASE10_PARAMS, type ArrivalConfidence } from './types';
  * Layer invariants:
  * - Pure brain/ module: no Date.now(), Math.random(), timers, React, or BLE.
  * - Read-only by default (`mode: 'diagnostic'`); never mutates ChunkedGrid or SLAM state.
- * - Increments `frameEpoch` only when a bounded correction is accepted and applied.
+ * - Increments `frameEpoch` only when a capped correction is applied (`applyCorrection`).
  */
 
 export const LOOP_CLOSURE_PARAMS = {
@@ -78,6 +78,58 @@ export const LOOP_CLOSURE_PARAMS = {
 } as const;
 
 export type LoopClosureParams = Readonly<{ [K in keyof typeof LOOP_CLOSURE_PARAMS]: number }>;
+
+/**
+ * Caps for `boundedCorrection` mode (guide §6.4, ADR-037). Much tighter than the plausibility bounds
+ * above: those reject a proposal, these bound what one accepted closure may move the robot.
+ */
+export const BOUNDED_CORRECTION_PARAMS = {
+  /** Largest translation (m) one closure may apply to the pose; larger fits are clamped to it. */
+  maxStepTranslationM: 0.15,
+  /** Largest heading residual (rad) of a fit whose translation is applied (heading is never applied). */
+  maxHeadingResidualRad: 6 * Math.PI / 180,
+  /** Held-out residual must drop by at least this much (m): independent evidence has to agree. */
+  minHeldOutImprovementM: 0.02,
+  /** Proposals scanned back for an ambiguity rejection (symmetric rooms) that blocks any correction. */
+  ambiguityLookback: 8,
+} as const;
+
+export type BoundedCorrectionParams = Readonly<{ [K in keyof typeof BOUNDED_CORRECTION_PARAMS]: number }>;
+
+export type BoundedPoseCorrection =
+  | Readonly<{ apply: true; dx: number; dy: number; clamped: boolean }>
+  | Readonly<{ apply: false; reason: string }>;
+
+const AMBIGUOUS_REASONS = new Set(['ambiguous_keyframe_match', 'ambiguous_association', 'ambiguous_ratio_test']);
+
+/**
+ * Turns an accepted `boundedCorrection` proposal into a capped pose translation, or refuses it.
+ * The fit's rotation is about the current keyframe pose, so (dx, dy) is exactly what the closure would
+ * move the robot by. Only the translation is applied: heading stays with the wall-line corrector
+ * (doc 21), which already estimates it, and a fit with a large heading residual is refused outright.
+ * Refused: diagnostic or rejected proposals, held-out evidence that does not improve, and any recent
+ * ambiguity (two similar places in the drift window).
+ */
+export function boundedPoseCorrection(
+  proposal: LoopClosureProposal,
+  recent: readonly LoopClosureProposal[],
+  params: BoundedCorrectionParams = BOUNDED_CORRECTION_PARAMS,
+): BoundedPoseCorrection {
+  if (proposal.diagnosticOnly) return { apply: false, reason: 'diagnostic' };
+  if (!proposal.accepted || proposal.rejectedReason !== undefined) return { apply: false, reason: 'rejected' };
+  const { dx, dy, dTheta, heldOutResidualBeforeM: before, heldOutResidualAfterM: after } = proposal;
+  if (![dx, dy, dTheta, before, after].every(Number.isFinite)) return { apply: false, reason: 'non_finite' };
+  const lookback = Math.max(0, Math.floor(params.ambiguityLookback));
+  if (recent.slice(-lookback).some(p => p.rejectedReason !== undefined && AMBIGUOUS_REASONS.has(p.rejectedReason))) {
+    return { apply: false, reason: 'recent_ambiguity' };
+  }
+  if (before - after < params.minHeldOutImprovementM) return { apply: false, reason: 'no_held_out_improvement' };
+  if (Math.abs(wrapRad(dTheta)) > params.maxHeadingResidualRad) return { apply: false, reason: 'heading_residual' };
+  const norm = Math.hypot(dx, dy);
+  if (norm < 1e-6) return { apply: false, reason: 'negligible' };
+  const scale = Math.min(1, params.maxStepTranslationM / norm);
+  return { apply: true, dx: dx * scale, dy: dy * scale, clamped: scale < 1 };
+}
 
 export type LandmarkKind = 'wall' | 'corner' | 'opening' | 'home';
 
@@ -1019,8 +1071,9 @@ type FittingPair = Readonly<{
  * Bounded, pure, deterministic loop closure engine with two explicit modes:
  * - `diagnostic` (default, read-only): computes and validates rigid 2D proposals against held-out
  *   evidence without mutating poses or incrementing `frameEpoch`.
- * - `boundedCorrection`: applies validated rigid 2D corrections `(dx, dy, dTheta)` within physical
- *   bounds and increments `frameEpoch` so downstream caches/routes invalidate cleanly.
+ * - `boundedCorrection`: same validation; the caller caps an accepted proposal with
+ *   `boundedPoseCorrection`, applies the translation through localization, and reports it with
+ *   `applyCorrection`, which increments `frameEpoch` so downstream caches/routes invalidate cleanly.
  */
 export class LoopClosureEngine {
   readonly params: LoopClosureParams;
@@ -1706,18 +1759,25 @@ export class LoopClosureEngine {
     return distinct;
   }
 
-  private finalizeProposal(fromKf: MutableKeyframe, proposal: LoopClosureProposal): LoopClosureProposal {
-    if (proposal.accepted && !proposal.diagnosticOnly) {
-      this.frameEpochValue++;
-      this.appliedCorrectionsValue++;
-      fromKf.pose = {
-        x: fromKf.pose.x + proposal.dx,
-        y: fromKf.pose.y + proposal.dy,
-        theta: wrapRad(fromKf.pose.theta + proposal.dTheta),
-      };
-      fromKf.epoch = this.frameEpochValue;
-    }
+  private finalizeProposal(_fromKf: MutableKeyframe, proposal: LoopClosureProposal): LoopClosureProposal {
+    // Nothing moves here: the caller caps the proposal (`boundedPoseCorrection`) and reports what it
+    // actually applied through `applyCorrection`, so keyframes follow the robot's real pose.
     return this.recordProposal(proposal);
+  }
+
+  /**
+   * Records a bounded correction the localization path applied (translation only, ADR-037): shifts the
+   * source keyframe by it and increments `frameEpoch`. Refused in diagnostic mode and for the origin.
+   */
+  applyCorrection(fromPoseIndex: number, dx: number, dy: number): boolean {
+    if (this.modeValue !== 'boundedCorrection' || !Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+    const kf = this.keyframeList.find(k => k.index === fromPoseIndex);
+    if (!kf || kf.index === 0) return false;
+    this.frameEpochValue++;
+    this.appliedCorrectionsValue++;
+    kf.pose = { x: kf.pose.x + dx, y: kf.pose.y + dy, theta: kf.pose.theta };
+    kf.epoch = this.frameEpochValue;
+    return true;
   }
 
   private recordProposal(proposal: LoopClosureProposal): LoopClosureProposal {

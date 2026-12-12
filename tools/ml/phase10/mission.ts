@@ -774,6 +774,8 @@ export type MissionOptions = {
   includeDecisionTraces?: boolean;
   /** Also build the Spatial Policy v2 observation for every decision frame (true = default 'robot' patch frame). */
   observationV2?: boolean | Phase10SpatialOrientation;
+  /** Phase 11D loop closure: 'diagnostic' (default, read-only) or capped 'boundedCorrection' (ADR-037). */
+  loopClosureMode?: 'diagnostic' | 'boundedCorrection';
 };
 
 /** Progress is a potential difference. Repainting/revisiting the same wall cannot accumulate credit.
@@ -1333,6 +1335,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
       const explore = new Phase10Explore({
         decide,
         geometryHints: hints,
+        loopClosureMode: options.loopClosureMode,
         onDecision: observeDecisionTrace,
         useUnifiedHomePlan: options.useUnifiedHomePlan ?? true,
         missionId: `${spec.split}-s${spec.stage}-seed${spec.seed}`,
@@ -1349,6 +1352,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
 
   const { metrics } = runEpisode(config);
   if (exploreRef?.geometryHintsFailed) throw new Error('Phase 10 geometry inference failed');
+  const poseCorrections = exploreRef?.poseCorrections ?? 0;
   const final = frame(latest, true, metrics.returnedHome);
   if (options.coverageSnapshots) {
     for (const seconds of milestonesS) {
@@ -1359,6 +1363,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
       ? -1 : (metrics.durationMs - metrics.returnStartMs) / 1000;
   }
   final.metrics.ate = metrics.ate;
+  final.metrics.poseCorrections = poseCorrections;
   final.metrics.wallCellsPerContact = metrics.wallCovered / Math.max(1, metrics.exploreContacts);
   final.metrics.coveragePerMinute = metrics.wallCoveragePerMinute;
   return final;

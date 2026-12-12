@@ -295,6 +295,10 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     if (returnStartMs === undefined && (controller.mode === 'returnHome' || controller.phase10Status?.stage === 'return')) returnStartMs = t;
     impactDirRad = undefined;
     newObstacle = false;
+    for (const event of result.events ?? []) {
+      // Bounded loop-closure translation (ADR-037), applied as the runtime does: corrector, then mapper.
+      if (event.kind === 'PoseCorrection' && corrected) mapper.setPose(corrected.shift(event.dx, event.dy), t);
+    }
     if (result.events?.some(event => event.kind === 'SoftCollision')) {
       softContacts++;
       mapContact(t, fromWallFollow);

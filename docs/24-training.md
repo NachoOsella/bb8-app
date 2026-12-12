@@ -13,8 +13,9 @@ tooling, and pure-TypeScript runtime inference for:
    calibrated uncertainty.
 
 > **Phase 12A/12B (ADR-040):** the spatial policy v2 contract, its observation builder, trainer,
-> DAgger, evaluator variant and the `retrain_v2.sh` recipe are in §8. Only smoke runs have been
-> made; no v2 or DAgger model has been trained.
+> DAgger, evaluator variant and the `retrain_v2.sh` recipe are in §8. The full CPU run on the
+> Phase 11 planner is recorded in [doc 27](27-phase11-rig-training.md); exported map, GRU and
+> spatial v2 weights are for reproducibility only and remain inactive.
 
 > **Status:** [Offline training and results](26-phase10-training-record.md). Research weights were
 > trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android

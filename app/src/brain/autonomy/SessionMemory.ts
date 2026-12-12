@@ -101,6 +101,8 @@ export class SessionMemory {
   private readonly breadcrumbs: TrustedBreadcrumb[] = [];
   private readonly references: ReliableReference[] = [];
   private readonly zones: ZoneRecord[] = [];
+  // At most one passage per unordered pair of zones. Revisiting a passage refreshes its location.
+  private readonly passages = new Map<string, { a: number; b: number; point: Waypoint }>();
   private readonly loopWindow: LoopSample[] = [];
 
   private gridRef?: ChunkedGrid;
@@ -138,6 +140,7 @@ export class SessionMemory {
     this.breadcrumbs.length = 0;
     this.references.length = 0;
     this.zones.length = 0;
+    this.passages.clear();
     this.loopWindow.length = 0;
 
     this.gridRef = grid;
@@ -369,7 +372,7 @@ export class SessionMemory {
       existing.x = (existing.x * existing.touches + input.x) / (existing.touches + 1);
       existing.y = (existing.y * existing.touches + input.y) / (existing.touches + 1);
       if (input.normalRad !== undefined) existing.normalRad = input.normalRad;
-      existing.touches++;
+      if (input.verifiedNow) existing.touches++;
       existing.confidence = Math.max(existing.confidence, clamp01(input.confidence));
       if (input.verifiedNow) {
         existing.lastVerifiedAtMs = input.nowMs;
@@ -458,6 +461,29 @@ export class SessionMemory {
     };
     this.zones.push(zone);
     return { zone, created: true };
+  }
+
+  crossOpening(from: number, passage: Waypoint, destination: Waypoint, nowMs: number): boolean {
+    const { zone, created } = this.registerZone(destination, nowMs, true);
+    if (zone.id === from || distance(zone.anchor, destination) > ZONE_MERGE_RADIUS_M) return false;
+    const a = Math.min(from, zone.id);
+    const b = Math.max(from, zone.id);
+    this.passages.set(a + '/' + b, { a, b, point: { x: passage.x, y: passage.y } });
+    this.activeZoneIdValue = zone.id;
+    return created;
+  }
+
+  /** Minimum-hop passage chain. Geometric planning still validates every waypoint. */
+  passagesTo(destination: number): Waypoint[] {
+    const routes = new Map<number, Waypoint[]>([[this.activeZoneIdValue, []]]);
+    for (const [zone, route] of routes) {
+      if (zone === destination) return route;
+      for (const { a, b, point } of this.passages.values()) {
+        const next = a === zone ? b : b === zone ? a : undefined;
+        if (next !== undefined && !routes.has(next)) routes.set(next, [...route, point]);
+      }
+    }
+    return [];
   }
 
   /** Updates zone frontier counts and marks zones complete when explored with zero remaining frontiers. */

@@ -47,6 +47,7 @@ type ActiveTask = {
   touchOrigin?: Waypoint;
   side?: WallFollowSide;
   contactPending?: boolean;
+  crossing?: { from: number; point: Waypoint; nx: number; ny: number; halfWidth: number; crossed: boolean };
 };
 
 /**
@@ -412,7 +413,20 @@ export class Phase10Explore implements Behavior {
         return base;
       }
 
-      case 'InvestigateOpening':
+      case 'InvestigateOpening': {
+        const opening = this.hypotheses.openingHypotheses.find(o => o.id === candidate.hypothesisId);
+        if (opening) {
+          const length = distance(opening, opening.throughPoint);
+          const nx = (opening.throughPoint.x - opening.x) / length;
+          const ny = (opening.throughPoint.y - opening.y) / length;
+          if ((ctx.pose.x - opening.x) * nx + (ctx.pose.y - opening.y) * ny <= 0) {
+            base.crossing = { from: this.memory.activeZoneId, point: opening, nx, ny,
+              halfWidth: opening.widthM / 2, crossed: false };
+          }
+        }
+        base.goTo = new GoTo(candidate.target, { initialRoute: candidate.route, arrivalRadiusM, speed: PLANNING_PARAMS.vMapping });
+        return base;
+      }
       case 'ExploreInterior':
       case 'ReturnToZone': {
         base.goTo = new GoTo(candidate.target, {
@@ -546,6 +560,13 @@ export class Phase10Explore implements Behavior {
         task.sawtooth = new SawtoothTrace(task.side ?? 'left', ctx, { maxTraceM: 2.2, maxTraceMs: 18_000, maxContacts: 14 });
         return this.advanceTask(task, ctx, events, false);
       }
+      if (task.crossing) {
+        const { point, nx, ny, halfWidth } = task.crossing;
+        const dx = ctx.pose.x - point.x;
+        const dy = ctx.pose.y - point.y;
+        const depth = dx * nx + dy * ny;
+        if (depth > 0 && depth <= .15 && Math.abs(dx * ny - dy * nx) <= halfWidth) task.crossing.crossed = true;
+      }
       const res = task.goTo.step(ctx);
       events.push(...(res.events ?? []));
       if (res.events?.some(e => e.kind === 'SoftCollision')) {
@@ -565,9 +586,14 @@ export class Phase10Explore implements Behavior {
 
       // GoTo succeeded: handle action-specific completion or transition to controlled touch
       if (task.candidate.action === 'InvestigateOpening') {
-        this.hypotheses.markOpeningTraversed(task.candidate.target);
-        const { created } = this.memory.registerZone(task.candidate.target, ctx.nowMs, true);
-        if (created) this.emitCue(events, 'openingDiscovered', ctx.nowMs);
+        const crossing = task.crossing;
+        if (crossing?.crossed && (ctx.pose.x - crossing.point.x) * crossing.nx +
+            (ctx.pose.y - crossing.point.y) * crossing.ny > .12) {
+          this.hypotheses.markOpeningTraversed(crossing.point);
+          if (this.memory.crossOpening(crossing.from, crossing.point, ctx.pose, ctx.nowMs)) {
+            this.emitCue(events, 'openingDiscovered', ctx.nowMs);
+          }
+        } else this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
@@ -585,6 +611,11 @@ export class Phase10Explore implements Behavior {
 
       if (touching || task.contactPending) {
         task.contactPending = false;
+        if (distance(ctx.pose, task.touchTarget) > .18 || ctx.softContact) {
+          this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+          this.task = undefined;
+          return this.chooseAndRun(ctx, events, touching);
+        }
         return this.onControlledTouchContact(task, ctx, events);
       }
 
@@ -592,8 +623,9 @@ export class Phase10Explore implements Behavior {
           distance(task.touchOrigin, ctx.pose) >= PHASE10_PARAMS.touchMaxTravelM) {
         // Reached target without hitting a wall -> e.g., wall gap turned out to be open space!
         if (task.candidate.action === 'BridgeWallGap') {
-          const { created } = this.memory.registerZone(task.touchTarget, ctx.nowMs, true);
-          if (created) this.emitCue(events, 'openingDiscovered', ctx.nowMs);
+          // A timed-out probe is not proof of crossing. Leave a pending zone for verification.
+          if (distance(task.touchOrigin, ctx.pose) >= .3) this.memory.registerZone(ctx.pose, ctx.nowMs, false);
+          this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         } else {
           this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         }

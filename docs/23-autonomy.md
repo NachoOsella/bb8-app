@@ -18,7 +18,7 @@ Phase 10 upgrades autonomous exploration from reactive frontier-hopping + high-r
   - `AutonomyController.startExplore({ phase10?: boolean, phase10Decide?: Phase10Decide, phase10BudgetMs?: number })` opts in; omitted or `phase10: false` runs classic `Explore` (or `RlExplore` when `decide` is set).
   - `ReturnHome.dockedByWalls` exposes whether docking finished via two orthogonal home-wall contacts (physical evidence) without altering classic or persistent `ReturnHome`.
 - **`app/src/expression/`**, **`app/src/runtime/`**, **`app/src/ui/`**:
-  - `Runtime.setPhase10Autonomy(on)` (default `false`, not persisted), `Runtime.setPhase10Decide(decide?)`, and `RuntimeOptions.phase10Decide`.
+  - `Runtime.setPhase10Autonomy(on)` defaults to off on launch. [Model loading](24-training.md) requires both gates and corrected baseline localization.
   - Compatible with **Better localization & return home** (doc 21): `Runtime` forwards `liveMap.localizationState` into `BehaviorContext.localization` and keeps `persistentReturnHome` active.
   - `RuntimeSnapshot.phase10` drives the Map HUD strip, next-target crosshair, Diagnostics block, and meaningful transitions through existing synthesized sounds, LED flashes, and safe gestures (`Expression.ts` / `Personality`).
 
@@ -85,19 +85,19 @@ Implements the doc 22a (E2/E4) perimeter-first low-rotation gait:
 ### 5.2 Action execution summary
 Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`, or bounded low-speed `vApproach` touch ≤ 4.5 s / 0.45 m) with task timeouts (25 s navigation, 45 s trace), 8 s periodic re-evaluation, and loop recovery:
 - `TracePerimeter`: immediate `SawtoothTrace` at contact, or `GoTo` wall endpoint + touch → `SawtoothTrace`.
-- `InvestigateOpening`: `GoTo` through-point; arrival marks opening traversed and creates/enters a connected zone.
+- `InvestigateOpening`: `GoTo` through-point; the estimated trajectory must cross the opening plane within its width and finish at least 12 cm beyond it. The passage links two zone anchors in a bounded undirected graph.
 - `ConfirmCorner`: `GoTo` bisector standoff (0.24 m) + low-speed probe; contact confirms corner and registers a reliable reference.
-- `BridgeWallGap`: `GoTo` gap standoff + low-speed probe; contact launches short `SawtoothTrace` (1.5 m cap), open passage registers a zone.
+- `BridgeWallGap`: `GoTo` gap standoff + low-speed probe; contact launches short `SawtoothTrace` (1.5 m cap), a probe with at least 30 cm of travel can suggest a pending zone. Timeout alone cannot confirm a passage.
 - `ExploreInterior`: `GoTo` deep frontier probe from `FrontierTracker`.
 - `InspectObstacle`: `GoTo` approach beside isolated obstacle + short capped `SawtoothTrace` (2.2 m / 18 s) to map its backside.
 - `CloseLoop` / `RecoverLocalization`: `GoTo` reliable reference standoff + low-speed reference touch, refreshing `referenceAgeS` and confidence.
-- `ReturnToZone`: `GoTo` anchor of a pending connected zone.
+- `ReturnToZone`: `GoTo` the next passage on the minimum-hop path to a pending zone or its anchor. A* checks the route.
 - `ReturnHome`: chooses `'direct'` safe A* route home vs `'breadcrumbs'` (reversing `SessionMemory.trustedBreadcrumbs` via guarded `GoTo` waypoints when direct safe A* fails or localization confidence is degraded), then hands off to guarded `ReturnHome`.
 
 ### 5.3 Proactive budget reservation and honest arrival confidence
 - Default session budget: `240 s` (`phase10BudgetMs` overrideable).
 - Conservative return ETA: `routeDistM / 0.20 m/s + 5 s` (or `1.45 × straightHomeDistM / 0.20 m/s + 5 s` if no direct route).
-- Required reserve: `1.35 × returnETA + 20 s`. Once elapsed time reaches `budget - requiredReserve`, `ReturnHome` takes priority.
+- Required reserve: `1.35 × returnETA + 20 s`. At the next decision after elapsed time reaches `budget - requiredReserve`, only `ReturnHome` is legal. Manual return keeps the active exploration memory and applies the same constraint. The breadcrumb leg does not request fresh exploration decisions.
 - **Arrival confidence** (`ArrivalConfidence`, never fakes docking):
   - `'evidence'`: arrived within 0.18 m of home AND (`ReturnHome.dockedByWalls === true`, OR active `WallLineCorrector` with fresh wall re-anchor ≤ 35 s, `inlierFraction ≥ 0.55`, and `contactConsistency ≥ 0.70`, OR SLAM `confidence ≥ 0.72` with `spread ≤ 0.12 m`).
   - `'estimated'`: arrived within 0.18 m of home by odometry without corroborating physical/localization evidence.
@@ -151,7 +151,7 @@ Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHom
 ## 7. Public APIs
 
 - **Brain**: `AutonomyController.startExplore({ phase10: true, phase10Decide?, phase10BudgetMs? })`, `controller.phase10Status`, `controller.phase10Stats`.
-- **Runtime**: `RuntimeOptions.phase10Decide`, `runtime.setPhase10Autonomy(on: boolean)`, `runtime.setPhase10Decide(decide?: Phase10Decide)`, `RuntimeSnapshot.phase10Autonomy`, `RuntimeSnapshot.phase10`.
+- **Runtime**: `runtime.setPhase10Autonomy(on: boolean)`, `RuntimeSnapshot.phase10Autonomy`, `RuntimeSnapshot.phase10`.
 - **HUD**:
   - **Setup**: `Phase 10 autonomy (Exp)` toggle (default off).
   - **Map**: compact HUD strip showing current intent (plus `(direct)` / `(breadcrumbs)` during return), confidence %, pending zones, target coordinates, and arrival support (`Home · evidence` vs `Home · estimated`); `MapCanvas` renders `phase10.nextTarget` when active.
@@ -174,8 +174,8 @@ All independent protections remain upstream of Phase 10:
 
 ## 9. Verification and Limitations
 
-- **Verified (Level 3)**: critical tests in `app/src/brain/autonomy/phase10.test.ts` (feature/mask contract, invalid callback fallback, replay determinism, hypothesis/occupancy separation, bounded `SessionMemory` reset, independent safety, honest arrival confidence, and single-room Simulator smoke), `bun run typecheck`, `bun run lint`, `bun test`, `bun run check:sim`, and `bun run check:replay`.
+- **Verified (Level 3)**: critical tests in `app/src/brain/autonomy/phase10.test.ts` (feature/mask contract, invalid callback fallback, replay determinism, hypothesis/occupancy separation, bounded `SessionMemory` reset, independent safety, honest arrival confidence, and forced-return masking), `bun run check:phase10`, `bun run typecheck`, `bun run lint`, `bun test`, `bun run check:sim`, and `bun run check:replay`.
 - **Not verified**:
-  - Large multi-room held-out simulator evaluation and learned policy wiring (handled by parent/ML track).
+  - Large multi-room held-out simulator evaluation with trained policies.
   - Real phone and BB-8 hardware testing (sawtooth gait traction/slip on real floors, BLE latency on short away legs, impact-direction convention, Hermes CPU timing per decision).
   - Real-world docking accuracy: `'evidence'` arrival relies on two orthogonal wall contacts or active `WallLineCorrector` / SLAM corroboration, whose real-robot calibration remains open (doc 21 §8).

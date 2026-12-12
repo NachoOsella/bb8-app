@@ -14,11 +14,11 @@ Implement full Phase 10 robot-side autonomy (`app/src/brain/autonomy/`), control
   - `CandidatePlanner.ts`: generates up to 12 concrete reachable candidates across all 10 `PHASE10_ACTIONS` with deterministic weighted heuristic ranking, multi-stage priority, and conservative return-home budget/ETA calculation.
   - `features.ts`: allocation-free `Float32Array(304)` + `Uint8Array(12)` builder and fail-closed `selectPhase10Candidate`.
   - `Phase10Explore.ts`: full multi-stage `Behavior` executing all 10 actions via guarded `GoTo`, `SawtoothTrace`, `ReturnHome`, controlled low-speed touches, active localization, reverse trusted breadcrumbs vs direct return home, loop/timeout recovery, and honest arrival confidence (`estimated` vs `evidence`).
-  - `phase10.test.ts`: 4 critical tests (contract/fallback/determinism, hypothesis separation & bounded memory reset, independent safety & arrival honesty, Simulator smoke).
+  - `phase10.test.ts`: 4 critical tests (contract/fallback/determinism, hypothesis separation & bounded memory reset, independent safety & arrival honesty, manual return constraint).
 - `app/src/brain/behaviors/`:
   - `types.ts`, `ReturnHome.ts` (`dockedByWalls` flag), `AutonomyController.ts` (`startExplore({ phase10, phase10Decide, phase10BudgetMs })`, `phase10Status`, `phase10Stats`), `index.ts`.
 - `app/src/expression/Expression.ts`: Phase 10 meaningful transition events mapped to existing synthesized recipes, colors, and safe `nod` gesture.
-- `app/src/runtime/Runtime.ts`, `index.ts`: `phase10Autonomy` (default `false`), `phase10` HUD snapshot, `setPhase10Autonomy`, `setPhase10Decide`, `RuntimeOptions.phase10Decide`, `WallLineCorrector` localization forwarding, personality cues, arrival notices.
+- `app/src/runtime/Runtime.ts`, `index.ts`: `phase10Autonomy` (default `false`), `phase10` HUD snapshot, `setPhase10Autonomy`, gated model loading, `WallLineCorrector` localization forwarding, personality cues, arrival notices.
 - `app/src/ui/`: `Setup.tsx` (`Phase 10 autonomy (Exp)` toggle), `Map.tsx` (`Phase10Hud` strip), `MapCanvas.tsx` (next-target marker), `Diagnostics.tsx` (`Phase 10 autonomy` block).
 - `docs/23-autonomy.md`: full architecture, exact 16 + 12×24 feature/unit specification, APIs, safety invariants, and limitations.
 
@@ -40,6 +40,6 @@ Implement full Phase 10 robot-side autonomy (`app/src/brain/autonomy/`), control
 
 ## Next steps
 
-1. Wire trained Phase 10 policy weights / simulator harness in parent via `AutonomyController.startExplore({ phase10: true, phase10Decide })` and `Runtime.setPhase10Decide`.
+1. Evaluate the trained policy with the Phase 10 simulator bridge.
 2. Benchmark multi-room simulator coverage, bump efficiency, and return-home accuracy with and without **Better localization & return home**.
-3. Run manual phone tests on BB-533B once parent adds manual test instructions.
+3. Run manual phone tests on BB-533B using docs/manual-tests/phase-10.md.

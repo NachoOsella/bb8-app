@@ -421,7 +421,8 @@ export function planPhase10Candidates(
     .filter(z => !memory.isCoolingDown(z.anchor, 'ReturnToZone', nowMs))
     .sort((a, b) => b.frontierCount - a.frontierCount || distance(pose, a.anchor) - distance(pose, b.anchor));
   for (const zone of pending.slice(0, 1)) {
-    const target = nearestTraversable(costMap, zone.anchor, pose);
+    const via = memory.passagesTo(zone.id).find(point => distance(point, pose) > .25);
+    const target = nearestTraversable(costMap, via ?? zone.anchor, pose);
     if (!target) continue;
     const route = planRoute(costMap, pose, target);
     if (!route.ok) continue;
@@ -578,8 +579,8 @@ function selectReference(
   nowMs: number,
   preferOlder: boolean,
 ) {
-  const refs = memory.reliableReferences.filter(r => r.touches >= 1 && (r.kind !== 'home' || distance(pose, r) >= 0.45));
-  if (refs.length === 0) return memory.reliableReferences[0];
+  // Home is an odometry origin, not a physical surface to touch.
+  const refs = memory.reliableReferences.filter(r => r.touches >= 1 && r.kind !== 'home');
   const scored = refs.map(ref => {
     const d = distance(pose, ref);
     const ageS = Math.max(0, (nowMs - ref.lastVerifiedAtMs) / 1000);

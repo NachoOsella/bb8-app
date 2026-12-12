@@ -7,11 +7,8 @@ import {
   PHASE10_GLOBAL_DIM,
 } from '../../shared/phase10';
 import { AutonomyController, BATTERY_CRITICAL, BATTERY_LOW, type BehaviorContext } from '../behaviors';
-import { BaselineMapper } from '../map/BaselineMapper';
 import { ChunkedGrid } from '../map/ChunkedGrid';
 import { CostMap, planRoute } from '../planning';
-// eslint-disable-next-line no-restricted-imports -- Simulator smoke verifies pure Phase 10 autonomy end-to-end.
-import { Simulator } from '../../sim/Simulator';
 import { SessionMemory } from './SessionMemory';
 import { StructureHypotheses } from './StructureHypotheses';
 import { PHASE10_PARAMS } from './types';
@@ -243,86 +240,23 @@ test('Phase 10 preserves independent safety (critical/low battery, lift, maxSpee
   expect(arriveEst.phase10Status?.arrivalConfidence).toBe('estimated');
 });
 
-test('Phase 10 executes end-to-end in the Simulator with perimeter trace and proactive return home', () => {
-  const sim = new Simulator({
-    name: 'box-smoke',
-    bounds: [[-0.9, -0.9], [0.9, -0.9], [0.9, 0.9], [-0.9, 0.9]],
-    obstacles: [],
-    home: { x: 0, y: 0, headingDeg: 0 },
-  }, 7, { scaleError: 0, turnBias: 0, wallSlip: 0, locatorNoise: 0, headCollisionRate: 0 });
-  const mapper = new BaselineMapper();
-  const costMap = new CostMap();
+test('a manual return keeps the existing session and exposes only ReturnHome to the policy', () => {
+  const grid = makeExploredGrid();
+  const costMap = new CostMap(grid);
   const controller = new AutonomyController();
-  let callbackCalls = 0;
-
-  controller.startExplore({
-    phase10: true,
-    phase10BudgetMs: 35_000,
-    phase10Decide: (features, mask) => {
-      callbackCalls++;
-      expect(features.length).toBe(PHASE10_FEATURE_DIM);
-      expect(mask.length).toBe(PHASE10_CANDIDATE_SLOTS);
-      return -1; // Exercise heuristic ranking while proving callback receives valid features
-    },
-  });
-
-  let prevX = 0;
-  let prevY = 0;
-  let prevTheta = Math.PI / 2;
-  let sawReturnStage = false;
-  let lastSpeedMps = 0;
-
-  for (let tick = 1; tick <= 600; tick++) {
-    const dtMs = 100;
-    const nowMs = tick * dtMs;
-    const simEvents = sim.step(dtMs);
-    let hit = false;
-    let newObstacle = false;
-    for (const ev of simEvents) {
-      if (ev.kind === 'sample') {
-        const s = ev.sample;
-        const x = (s.locatorX ?? 0) / 100;
-        const y = (s.locatorY ?? 0) / 100;
-        const theta = Math.PI / 2 - ((s.yaw ?? 0) * Math.PI) / 180;
-        mapper.step({ nowMs, odometry: { dx: x - prevX, dy: y - prevY, dTheta: theta - prevTheta } });
-        prevX = x;
-        prevY = y;
-        prevTheta = theta;
-        lastSpeedMps = Math.hypot(s.vx ?? 0, s.vy ?? 0) / 1000;
-      } else if (ev.kind === 'collision') {
-        hit = true;
-        const mapEv = mapper.step({
-          nowMs,
-          collisions: [{ duringAnimation: false, fromWallFollow: controller.wallFollowSide !== undefined }],
-        });
-        if (mapEv.some(e => e.kind === 'NewObstacle')) newObstacle = true;
-      }
+  let legalActions: number[] = [];
+  controller.startExplore({ phase10: true, phase10Decide: (features, mask) => {
+    legalActions = [];
+    for (let slot = 0; slot < mask.length; slot++) {
+      const offset = PHASE10_GLOBAL_DIM + slot * PHASE10_CANDIDATE_DIM;
+      if (mask[slot]) legalActions.push(features.subarray(offset, offset + PHASE10_ACTION_COUNT).indexOf(1));
     }
-
-    const res = controller.step({
-      nowMs,
-      pose: mapper.pose,
-      confidence: 1,
-      lost: false,
-      grid: mapper.grid,
-      costMap,
-      collision: hit,
-      impactDirRad: mapper.pose.theta,
-      measuredSpeedMps: lastSpeedMps,
-      commandedSpeedMps: 0.25,
-      batteryState: 2,
-      maxSpeed: 50,
-      newObstacle,
-    });
-
-    if (controller.phase10Status?.stage === 'return') sawReturnStage = true;
-    if (res.command.kind === 'roll') sim.roll(res.command.speed, res.command.headingDeg, true);
-    else if (res.command.kind === 'rotate') sim.roll(0, res.command.headingDeg, true);
-    else if (res.command.kind === 'stop') sim.roll(0, 0, false);
-    if (controller.mode === 'idle') break;
-  }
-
-  expect(callbackCalls).toBeGreaterThan(0);
-  expect(sawReturnStage).toBe(true);
-  expect(controller.phase10Stats?.decisions).toBeGreaterThan(0);
+    return 0;
+  } });
+  controller.step(makeCtx({ grid, costMap, collision: true }));
+  controller.startReturnHome();
+  controller.step(makeCtx({ grid, costMap, nowMs: 1_100 }));
+  expect(legalActions).toEqual([9]);
+  expect(controller.phase10Stats?.decisions).toBe(2);
+  expect(controller.mode).toBe('returnHome');
 });

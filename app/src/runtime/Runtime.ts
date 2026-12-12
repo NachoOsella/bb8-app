@@ -1051,8 +1051,12 @@ export class Runtime {
     }
   }
 
-  clearError(): void {
-    this.update({ lastError: null, sessionError: null, roomError: null });
+  /**
+   * Clears one kind of error, or all of them. A banner clears only its own, so dismissing a
+   * Bluetooth error never erases a recording or room problem nobody has seen yet.
+   */
+  clearError(kind?: 'lastError' | 'sessionError' | 'roomError'): void {
+    this.update(kind ? { [kind]: null } : { lastError: null, sessionError: null, roomError: null });
   }
 
   async dispose(): Promise<void> {

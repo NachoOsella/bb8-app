@@ -8,8 +8,11 @@ import type { Severity } from './theme';
  * over the map (position corrected, tap replies) are not here: the Map shows them itself.
  */
 
-/** What the banner's one button does. `dismiss` only hides it; the others act. */
-export type NoticeAct = 'dismiss' | 'clearError' | 'reanchorHome' | 'disconnect';
+/**
+ * What the banner's one button does. `dismiss` only hides it; the others act. Each clear clears only
+ * its own error, so one banner never erases another that has not been shown yet.
+ */
+export type NoticeAct = 'dismiss' | 'clearError' | 'clearSessionError' | 'reanchorHome' | 'disconnect';
 
 /**
  * When a dismissed notice may show again. `never`: it is one event, and its id names it.
@@ -113,10 +116,11 @@ export function noticeCandidates(snapshot: RuntimeSnapshot): GlobalNotice[] {
       id: `error:${text}`, severity: 'danger', text, action: { label: 'Dismiss', act: 'clearError' }, returns: 'never',
     });
   }
+  // Its own clear: dismissing the error above must not erase this one unseen.
   if (snapshot.sessionError) {
     const text = `Recording problem: ${snapshot.sessionError}`;
     notices.push({
-      id: `session:${text}`, severity: 'warning', text, action: { label: 'Dismiss', act: 'clearError' }, returns: 'never',
+      id: `session:${text}`, severity: 'warning', text, action: { label: 'Dismiss', act: 'clearSessionError' }, returns: 'never',
     });
   }
   const reanchoredSince = (atMs: number) => snapshot.lastReanchorAtMs !== null && snapshot.lastReanchorAtMs >= atMs;

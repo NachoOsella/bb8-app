@@ -78,7 +78,8 @@ export function NoticeSlot({ fallback }: Props) {
   const act = () => {
     switch (notice.action.act) {
       case 'dismiss': return dismiss(notice);
-      case 'clearError': return runtime.clearError();
+      case 'clearError': return runtime.clearError('lastError');
+      case 'clearSessionError': return runtime.clearError('sessionError');
       case 'reanchorHome': return runtime.reanchorHome();
       case 'disconnect': return void runtime.disconnect();
     }

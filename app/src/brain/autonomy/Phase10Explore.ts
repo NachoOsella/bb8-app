@@ -187,6 +187,8 @@ export class Phase10Explore implements Behavior {
   private readonly onDecision?: DecisionObserver;
   private readonly useUnifiedHomePlan: boolean;
   private readonly useLookahead: boolean;
+  private readonly useZoneGraphRouting: boolean;
+  private readonly useRecoveryLadder: boolean;
   private readonly useEvidencePoints: boolean;
   private readonly missionId: string;
   private readonly tracker = new FrontierTracker();
@@ -255,6 +257,8 @@ export class Phase10Explore implements Behavior {
     this.onDecision = options.onDecision;
     this.useUnifiedHomePlan = options.useUnifiedHomePlan ?? true;
     this.useLookahead = options.useLookahead ?? true;
+    this.useZoneGraphRouting = options.useZoneGraphRouting ?? true;
+    this.useRecoveryLadder = options.useRecoveryLadder ?? true;
     this.useEvidencePoints = options.useEvidencePoints ?? true;
     this.missionId = options.missionId ?? 'session';
     this.loopClosure = new LoopClosureEngine({ mode: options.loopClosureMode ?? 'diagnostic' });
@@ -664,6 +668,13 @@ export class Phase10Explore implements Behavior {
   }
 
   private stepRecoveryLadder(ctx: BehaviorContext): RecoveryDirective {
+    if (!this.useRecoveryLadder) {
+      // Ablation: no ladder escalation or cooldowns. The stale-telemetry halt is safety, so it stays.
+      const telemetryAgeMs = Math.max(0, ctx.telemetryAgeMs ?? 0);
+      return telemetryAgeMs >= this.recovery.params.staleTelemetryMs
+        ? { level: 0, issue: 'staleTelemetry', action: 'haltSafe', preserveReturnOrder: true, reason: 'stale telemetry' }
+        : { level: 0, issue: 'none', action: 'continue', preserveReturnOrder: false, reason: 'ladder disabled' };
+    }
     const recentContacts: RecoveryContactSample[] = this.memory.recentContacts.slice(-12).map(c => ({
       x: c.x,
       y: c.y,
@@ -838,9 +849,12 @@ export class Phase10Explore implements Behavior {
       frameEpoch,
       nextPlanId: () => this.nextPlanIdCounter++,
       useLookahead: this.useLookahead,
+      useZoneGraphRouting: this.useZoneGraphRouting,
       activeTarget: this.buildActiveTargetContext(ctx),
       localizationCalibration: this.calibration,
-      isApproachOnCooldown: (targetKey, side) => this.recovery.isApproachOnCooldown(targetKey, side, ctx.nowMs),
+      isApproachOnCooldown: this.useRecoveryLadder
+        ? (targetKey, side) => this.recovery.isApproachOnCooldown(targetKey, side, ctx.nowMs)
+        : undefined,
     });
 
     this.stage = plan.stage;
@@ -1260,7 +1274,7 @@ export class Phase10Explore implements Behavior {
       const rebuilds = task.homePlanRebuilds ?? 0;
       if (rebuilds < MAX_HOME_PLAN_REBUILDS) {
         task.homePlanRebuilds = rebuilds + 1;
-        const zoneRoutes = this.memory.activeZoneId !== 0
+        const zoneRoutes = this.useZoneGraphRouting && this.memory.activeZoneId !== 0
           ? this.memory.planZoneRoutesTo(0, ctx.nowMs, ctx.costMap, ctx.pose, 2)
           : [];
         const graphPassageRoutes = zoneRoutes

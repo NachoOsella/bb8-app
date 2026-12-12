@@ -208,6 +208,10 @@ export type Phase10ExploreOptions = {
   useUnifiedHomePlan?: boolean;
   missionId?: string;
   useLookahead?: boolean;
+  /** ZoneGraph passage routing for ReturnToZone and home Route C (default true; ablation switch). */
+  useZoneGraphRouting?: boolean;
+  /** RecoveryLadder directives and approach cooldowns (default true; ablation switch, doc 25). */
+  useRecoveryLadder?: boolean;
   useEvidencePoints?: boolean;
   loopClosureMode?: 'diagnostic' | 'boundedCorrection';
   geometryHints?: GeometryHints;

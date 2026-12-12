@@ -111,6 +111,12 @@ export type CandidatePlanInput = Readonly<{
   nextPlanId?: () => number;
   /** Enable bounded depth-2 lookahead over top 3-4 finalists (default true; disable for A/B ablations). */
   useLookahead?: boolean;
+  /**
+   * Route through ZoneGraph passage chains (default true): ReturnToZone heads for the first passage
+   * on the graph route and the home plan gets Route C. False aims ReturnToZone at the zone anchor and
+   * drops Route C (ablation, doc 25).
+   */
+  useZoneGraphRouting?: boolean;
   lookaheadOptions?: LookaheadOptions;
   /** Optional versioned scoring weight overrides for ablations. */
   scoringWeights?: Partial<Phase11ScoringWeights>;
@@ -326,6 +332,7 @@ export function planPhase10Candidates(
   } = input;
   const useUnifiedHomePlan = input.useUnifiedHomePlan !== false;
   const useLookahead = input.useLookahead !== false;
+  const useZoneGraphRouting = input.useZoneGraphRouting !== false;
   const manualReturn = Boolean(input.returnRequested);
   const frameEpoch = input.frameEpoch ?? memory.frameEpoch;
   const weights: Phase11ScoringWeights = input.scoringWeights
@@ -382,6 +389,7 @@ export function planPhase10Candidates(
     useUnifiedHomePlan,
     frameEpoch,
     input.nextPlanId,
+    useZoneGraphRouting,
   );
   const returnEtaS = homeEval.etaS;
   const elapsedS = memory.elapsedMs / 1000;
@@ -849,7 +857,7 @@ export function planPhase10Candidates(
       continue;
     }
 
-    const zoneRoutes = memory.planZoneRoutesTo(node.id, nowMs, costMap, pose, 1);
+    const zoneRoutes = useZoneGraphRouting ? memory.planZoneRoutesTo(node.id, nowMs, costMap, pose, 1) : [];
     const firstStep = zoneRoutes[0]?.steps.find(s => distance(s.exitPoint, pose) > 0.25 || distance(s.center, pose) > 0.25);
     const rawDest: Waypoint = firstStep ? firstStep.exitPoint : anchor;
     const target = nearestTraversable(costMap, rawDest, pose);
@@ -1273,13 +1281,14 @@ function evaluateReturnHome(
   useUnifiedHomePlan: boolean,
   frameEpoch: number,
   nextPlanId?: () => number,
+  useZoneGraphRouting = true,
 ): HomeEvalResult {
   if (!useUnifiedHomePlan) {
     return evaluateReturnHomeLegacy(pose, costMap, memory, params);
   }
 
   // Wire ZoneGraph.planZoneRoute passage chains into HomeRoutePlan Route C (Section 5.6)
-  const zoneRoutes = memory.activeZoneId !== 0
+  const zoneRoutes = useZoneGraphRouting && memory.activeZoneId !== 0
     ? memory.planZoneRoutesTo(0, nowMs, costMap, pose, 2)
     : [];
   const graphPassageRoutes: Waypoint[][] = zoneRoutes

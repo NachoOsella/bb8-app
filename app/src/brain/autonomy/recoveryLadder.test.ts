@@ -122,6 +122,14 @@ test('Escalation keys cooldowns by (target, approachSide), detects A->B->A oscil
   expect(l2.issue).toBe('oscillation');
   expect(l2.level).toBe(2);
   expect(l2.action).toBe('retreatAndShiftApproach');
+  expect(l2.enteredNewLevel).toBe(true);
+  const held = ladder.step(makeSample({
+    time: 6_100,
+    pose: { x: 0.02, y: 0, theta: 0 },
+    recentTargets: oscillatingTargets,
+  }));
+  expect(held.level).toBe(2);
+  expect(held.enteredNewLevel).toBe(false);
   expect(l2.cooldownKey).toBe(makeApproachCooldownKey('door-north', 'left'));
   expect(ladder.getApproachFailureCount('door-north', 'left')).toBe(1);
   expect(ladder.getApproachFailureCount('door-north', 'right')).toBe(0);

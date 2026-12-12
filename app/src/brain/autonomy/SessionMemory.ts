@@ -130,6 +130,7 @@ export class SessionMemory {
   private contactConsistencyValue = 1;
   private estimatedTurnDriftDegValue = 0;
   private loopRateValue = 0;
+  private exploredCells = 0;
   private nextReferenceId = 1;
   private loopRecoveryCount = 0;
   private perimeterClosedFlag = false;
@@ -178,6 +179,7 @@ export class SessionMemory {
     this.contactConsistencyValue = 1;
     this.estimatedTurnDriftDegValue = 0;
     this.loopRateValue = 0;
+    this.exploredCells = 0;
     this.nextReferenceId = 1;
     this.loopRecoveryCount = 0;
     this.perimeterClosedFlag = false;
@@ -652,6 +654,11 @@ export class SessionMemory {
     return this.loopRateValue;
   }
 
+  /** Progress proxy for short windows. A cell evicted from the visit cache can count again. */
+  get exploredAreaM2(): number {
+    return this.exploredCells * this.params.visitCellSizeM ** 2;
+  }
+
   get isLooping(): boolean {
     return this.loopWindow.length >= 8 && this.loopRateValue >= this.params.loopRateTrigger;
   }
@@ -789,6 +796,7 @@ export class SessionMemory {
       }
       if (oldestKey !== undefined) this.visits.delete(oldestKey);
     }
+    this.exploredCells++;
     this.visits.set(key, { cx, cy, count: 1, firstAtMs: nowMs, lastAtMs: nowMs });
     return 0;
   }

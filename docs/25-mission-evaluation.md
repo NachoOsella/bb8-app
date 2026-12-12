@@ -291,3 +291,27 @@ Reading, with only 6 seeds per stage:
 This is not the benchmark the phase needs: the full comparison is Classic vs `heuristic-p10` vs
 `heuristic` and the ablations on validation seeds of stages 1–18 with the funnel and taxonomy, with
 `--test` kept closed until a candidate is frozen. Nothing was tuned on these seeds.
+
+### 6.6 Wave 6A diagnosis and paired validation
+
+The §6.5 table is historical. Replaying `4ed3453` reproduced it. We then used 1200–1205 for
+development. All runs below use the validation split with no model, the same six stages and
+the same frozen comparator. The sealed test split stayed closed. Intervals use the paired
+seed bootstrap in §6.5 (2,000 resamples, keeping stages together). As in `summarize.py`, the
+zones + home difference covers stages 7–10, while raw table means include every stage.
+
+On the original 36 missions, Phase 11 picked an interior probe first 29 times. The frozen planner
+traced first all 36 times. On stage 1 seed 1200 the first trace moved from 13 s to 82 s after
+12 interior selections. Across the block the trace tasks occupied 1,068 s versus 1,776 s and
+accounted for 6.53 versus 11.87 summed coverage gain measured between decisions. Interior probes
+took 2,033 s for 0.95 gain. Of 886 interior selections, 694 had a score of exactly one, as did
+211 of 216 opening selections. First return averaged 111 s versus 95 s. Of the 36 returns, 17
+had no alternative, 12 won selection and 7 hit budget. The loss started before the return.
+
+Of 586 level ≥ 2 directives during exploration, 399 classified orbiting and 177 boxed-in.
+375 hit tasks at most 100 ms old. The ladder already recorded escalation, and the caller
+charged the same side again on every tick. Using window-local area and density and acting once
+per escalation reduced decisions per mission from 35.3 to 28.1. Alone this raised coverage by
+0.040 [−0.012, +0.086], zones + home by 0.042 [0, +0.125], true return by 0.028
+[−0.083, +0.167] and reduced false home by 0.028 [−0.167, +0.083]. Stalls rose from 0.25
+to 0.72 with the old scoring, so this alone did not resolve the regression.

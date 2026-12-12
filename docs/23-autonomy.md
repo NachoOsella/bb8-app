@@ -322,7 +322,13 @@ every 3 s without 15 cm of progress:
 | 3 | `cooldownAndSwitch` | 30 s cooldown on (target, approach side), record failure, re-decide |
 | 4 | `seekReference` / `returnHome` / `haltSafe` | Re-decide, request return (`recovery-budget`), or stop in place |
 
-During an active return a level ≥ 2 rebuilds the next home leg instead of leaving `ReturnHome`.
+The ladder estimates revisit density from spaced poses in the orbit window. New area is the
+increase in visit-cell insertions × 0.0625 m² over that window. This proxy can count a cell again
+after eviction. It never reads simulator truth. The separate 24-sample loop guard remains active.
+
+The ladder records side failures once on entry to levels 2 and 3. Only that transition interrupts
+the task or rebuilds the current home leg. Repeated samples of the same issue let the new task
+move. Level 4 and stale-telemetry checks still run continuously.
 After 6 recoveries without a defensible route, level 4 halts safely. The ladder returns directives,
 never motor commands; STOP, lift, battery and the watchdog stay upstream.
 

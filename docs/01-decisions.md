@@ -561,7 +561,10 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   `replanLocal`, level 2 `retreatAndShiftApproach`, level 3 `cooldownAndSwitch` (30 s cooldown keyed
   by target *and* approach side), level 4 `seekReference`, `returnHome` or `haltSafe` (after 6
   recoveries without a defensible route). It returns directives only, never motor commands, and keeps
-  any active return order: during a return a level ≥ 2 rebuilds the next home leg.
+  any active return order. Levels 2 and 3 apply once on entry, including any home-leg rebuild.
+  Replaying a directive each tick cancelled the replacement before it could move. Classify orbiting
+  with revisit density and new visit-cell area in the same 15 s window. A winding trace can be
+  productive even when it ends near its starting point (doc 25 §6.6).
 - **Default:** always used by `Phase10Explore`; same Setup opt-in. Independent safety (STOP, lift,
   battery, watchdog, motion timeout) stays upstream and unchanged.
 - **Rejected alternatives:**

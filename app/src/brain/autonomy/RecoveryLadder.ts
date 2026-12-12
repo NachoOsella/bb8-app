@@ -29,6 +29,8 @@ export type RecoveryAction =
 
 /** Directive returned by RecoveryLadder on each telemetry tick. */
 export type RecoveryDirective = Readonly<{
+  /** Levels 2 and 3 only. Apply the approach change once per escalation. */
+  enteredNewLevel?: boolean;
   level: RecoveryLevel;
   issue: MotionIssueKind;
   action: RecoveryAction;
@@ -1020,6 +1022,7 @@ export class RecoveryLadder {
         this.recordApproachFailure(targetKey, approachSide, nowMs, false);
       }
       return {
+        enteredNewLevel,
         level: 2,
         issue,
         action: 'retreatAndShiftApproach',
@@ -1036,6 +1039,7 @@ export class RecoveryLadder {
         this.recordApproachFailure(targetKey, approachSide, nowMs, true);
       }
       return {
+        enteredNewLevel,
         level: 3,
         issue,
         action: 'cooldownAndSwitch',

@@ -605,16 +605,16 @@ export class Phase10Explore implements Behavior {
       this.batteryLowLatched ||
       task.candidate.action === 'ReturnHome';
 
-    if (!returnActive && recoveryDirective.level >= 2) {
-      const side = task.side ?? 'default';
+    // A persistent issue can span many ticks. Give the replacement task time to move.
+    // Level 4 and the independent stale-telemetry stop remain continuous.
+    const reactToRecovery = recoveryDirective.level === 4 || recoveryDirective.enteredNewLevel;
+    if (!returnActive && reactToRecovery) {
       if (recoveryDirective.level === 2 && recoveryDirective.action === 'retreatAndShiftApproach') {
-        this.recovery.recordApproachFailure(task.targetKey, side, ctx.nowMs, false);
         // Flip side / shift approach on next decision without blacklisting opposite approach
         this.task = undefined;
         return this.chooseAndRun(ctx, events, touching);
       }
       if (recoveryDirective.level === 3 && recoveryDirective.action === 'cooldownAndSwitch') {
-        this.recovery.recordApproachFailure(task.targetKey, side, ctx.nowMs, true);
         this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         this.memory.markLoopRecovery();
         this.stats.loopRecoveries++;
@@ -643,7 +643,7 @@ export class Phase10Explore implements Behavior {
       task.candidate.action === 'ReturnHome' &&
       task.homePlan &&
       task.goTo &&
-      recoveryDirective.level >= 2
+      reactToRecovery
     ) {
       // Preserve return order: trigger bounded return-leg rebuild without leaving ReturnHome
       task.goTo = undefined;
@@ -731,7 +731,7 @@ export class Phase10Explore implements Behavior {
       remainingBudgetReserveS: this.lastReserveS,
       currentTargetKey: this.task?.targetKey,
       approachSide: this.task?.side ?? 'default',
-      revisitDensity: this.memory.loopRate,
+      exploredAreaM2: this.memory.exploredAreaM2,
       poseReliable: !ctx.lost,
     });
   }

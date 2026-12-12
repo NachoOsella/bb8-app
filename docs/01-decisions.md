@@ -714,3 +714,13 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Rejected alternative:** Asynchronous PPO updates would let the actor change during a rollout and invalidate the on-policy comparison.
 - **Consequences:** The default replay protocol stays compatible. A binary reader must validate the byte count and handle short reads. Evaluation workers each allocate a model.
 - **Affected docs:** [Training §8.5](24-training.md#85-transport-and-evaluation-throughput).
+
+## ADR-045 — Train-only rare-head weighting and comparable calibration
+
+- **Status:** Accepted
+- **Date:** 2026-12-12
+- **Context:** The previous run missed rare features (doc 26 §4). The earlier ECE comparison mixed a spatial stride sample with full validation.
+- **Decision:** Offer bounded square-root class weighting on training support and report calibration on identical scored cells. Persist weights and a new loss version.
+- **Rejected alternative:** Full inverse-frequency weighting lets a handful of labels dominate a batch.
+- **Consequences:** New augmentation seeds and loss contracts require fresh map runs. Rare-head quality still requires validation.
+- **Affected docs:** [Training §8.6](24-training.md#86-map-fitting).

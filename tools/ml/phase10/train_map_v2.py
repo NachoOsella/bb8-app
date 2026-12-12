@@ -1,4 +1,4 @@
-"""CPU PyTorch multitask trainer and calibration evaluator for Map Completer v2.
+"""PyTorch multitask trainer and calibration evaluator for Map Completer v2.
 
 Reads existing v1 map-completion shards via `map_v2_data.py`, applies dihedral augmentation (with
 exact double-angle orientation transform) and sparse-contact augmentation, trains `MapCompleterV2`
@@ -34,6 +34,7 @@ REPO_ROOT = PHASE10_DIR.parents[2]
 if str(PHASE10_DIR) not in sys.path:
     sys.path.insert(0, str(PHASE10_DIR))
 
+from device import training_device
 from checkpoints import save_checkpoint  # noqa: E402
 from export import export_phase10_model, load_exported_phase10, write_phase10_reference  # noqa: E402
 from map_v2_data import (  # noqa: E402
@@ -308,11 +309,11 @@ def evaluate_map_v2(
     cal_logits: list[np.ndarray] = []
     cal_targets: list[np.ndarray] = []
 
-    with torch.no_grad():
+    with torch.inference_mode():
         for start in range(0, len(dataset), batch_size):
             idx = np.arange(start, min(start + batch_size, len(dataset)))
             batch = build_multitask_batch(dataset, idx, sparse_aug_prob=sparse_aug_prob, rng=rng)
-            logits = model(batch['x'])
+            logits = model(batch['x'].to(next(model.parameters()).device)).cpu()
             _, parts = compute_multitask_loss(logits, batch, **loss_kwargs)
             for k, v in parts.items():
                 loss_acc[k] = loss_acc.get(k, 0.0) + v
@@ -326,13 +327,9 @@ def evaluate_map_v2(
             wall_y = batch['wall'][:, 0].numpy()
             wall_cal.add(wall_p[mask_b], wall_y[mask_b])
             if fit_temp or temperature != 1.0:
-                # Subsample up to 4096 scored cells per batch for fast exact temperature fit.
+                # Report ECE on the same scored cells before and after calibration.
                 sel_l = wall_l[mask_b]
                 sel_y = wall_y[mask_b]
-                if sel_l.size > 4096:
-                    step = max(1, sel_l.size // 4096)
-                    sel_l = sel_l[::step]
-                    sel_y = sel_y[::step]
                 cal_logits.append(sel_l.astype(np.float32))
                 cal_targets.append(sel_y.astype(np.float32))
 
@@ -375,7 +372,13 @@ def evaluate_map_v2(
             unc_err_pos.append(unc[mis])
             unc_err_neg.append(unc[~mis])
 
-    fitted_temp = fit_wall_temperature(cal_logits, cal_targets) if fit_temp else temperature
+    # Bound the NLL search cost only. A stride over a spatial raster can alias wall positions.
+    fitted_temp = temperature
+    if fit_temp:
+        sample_rng = np.random.default_rng(10404)
+        sample = [sample_rng.choice(len(x), min(len(x), 4096), replace=False) for x in cal_logits]
+        fitted_temp = fit_wall_temperature([x[i] for x, i in zip(cal_logits, sample)],
+                                           [y[i] for y, i in zip(cal_targets, sample)])
     temp_cal = BinaryCalibrationAccumulator()
     if not cal_logits:
         temp_cal = wall_cal
@@ -453,6 +456,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--init-v1', type=Path, help='start from the verified Phase 9 geometry backbone')
     p.add_argument('--resume', nargs='?', const='last', default=None)
 
+    p.add_argument('--device', choices=('cpu', 'cuda'), default='cpu')
+    p.add_argument('--loader-workers', type=int, default=0)
+    p.add_argument('--balanced-heads', action='store_true', help='estimate rare-head weights on training crops')
     p.add_argument('--epochs', type=int, default=25)
     p.add_argument('--batch-size', type=int, default=64)
     p.add_argument('--eval-batch-size', type=int, default=128)
@@ -517,6 +523,36 @@ def initialize_from_v1(model: MapCompleterV2, artifact: Path) -> str:
     return digest
 
 
+class TrainingBatches:
+    """Pre-batched loader keys include randomness so scheduling cannot change augmentation."""
+    def __init__(self, dataset, probability):
+        self.dataset = dataset
+        self.probability = probability
+
+    def __getitem__(self, key):
+        indices, seed, symmetry = key
+        batch = build_multitask_batch(self.dataset, indices, sparse_aug_prob=self.probability,
+                                      rng=np.random.default_rng(seed))
+        return dihedral_transform_batch(batch, symmetry) if symmetry else batch
+
+
+def balance_heads(dataset, loss_kwargs):
+    # Fixed training-only probe, bounded square-root weighting keeps noisy rare labels finite.
+    indices = np.linspace(0, len(dataset) - 1, min(512, len(dataset)), dtype=int)
+    counts = dict.fromkeys(('corner', 'opening', 'isolated'), 0)
+    cells = 0
+    for start in range(0, len(indices), 64):
+        batch = build_multitask_batch(dataset, indices[start:start + 64])
+        cells += int(batch['mask'].sum())
+        for name in counts:
+            counts[name] += int((batch[name] * batch['mask']).sum())
+    for name, positives in counts.items():
+        if positives:
+            weight = math.sqrt((cells - positives) / positives)
+            loss_kwargs[name + '_pos_weight'].fill_(min(16., max(1., weight)))
+    print(f'Rare-head support {counts} in {cells} scored training cells', flush=True)
+
+
 def train(args: argparse.Namespace) -> None:
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
@@ -539,6 +575,7 @@ def train(args: argparse.Namespace) -> None:
     if args.evaluate:
         model = MapCompleterV2()
         manifest = load_exported_phase10(model, args.evaluate)
+        model.to(training_device(args.device))
         temperature = float(manifest.get('metadata', {}).get('calibration', {}).get('wallTemperature', 1))
         results = {name: evaluate_map_v2(model, val_data, args.eval_batch_size, loss_kwargs,
                                          sparse_aug_prob=prob, temperature=temperature)
@@ -553,7 +590,14 @@ def train(args: argparse.Namespace) -> None:
     train_data = MapV1ShardDataset(data_dir / args.train_split, args.max_samples)
     if train_data.exact_passages != val_data.exact_passages:
         raise ValueError('Use the same passage label schema for train and val')
-    contract = {'lossVersion': 2, 'exactPassages': train_data.exact_passages}
+    if args.balanced_heads:
+        balance_heads(train_data, loss_kwargs)
+    device = training_device(args.device)
+    amp = device.type == 'cuda' and torch.cuda.is_bf16_supported()
+    train_weights = {k: v.to(device) if torch.is_tensor(v) else v for k, v in loss_kwargs.items()}
+    contract = {'lossVersion': 3, 'exactPassages': train_data.exact_passages,
+                'weights': {k: float(v.item()) if torch.is_tensor(v) else v for k, v in loss_kwargs.items()}}
+    print(f'{device} bf16={amp} {contract}', flush=True)
     train_info, val_info = train_data.describe(), val_data.describe()
     print(f'train: {train_info}\nval:   {val_info}', flush=True)
 
@@ -565,6 +609,7 @@ def train(args: argparse.Namespace) -> None:
     init_hash = initialize_from_v1(model, args.init_v1) if args.init_v1 else None
     if init_hash:
         print(f'initialized shared weights from Phase 9: sha256={init_hash}', flush=True)
+    model.to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps_per_epoch = math.ceil(len(train_data) / args.batch_size)
     total_steps = steps_per_epoch * args.epochs
@@ -594,6 +639,11 @@ def train(args: argparse.Namespace) -> None:
           f'threads={torch.get_num_threads()}', flush=True)
     t_run = time.perf_counter()
 
+    keys = []
+    loader = torch.utils.data.DataLoader(
+        TrainingBatches(train_data, args.sparse_aug_prob), batch_size=None, sampler=keys,
+        num_workers=args.loader_workers, persistent_workers=args.loader_workers > 0,
+        pin_memory=device.type == 'cuda')
     for epoch in range(start_epoch, args.epochs):
         rng = np.random.default_rng([args.seed, epoch])
         order = rng.permutation(len(train_data))
@@ -602,17 +652,16 @@ def train(args: argparse.Namespace) -> None:
         train_acc: dict[str, float] = {}
         t0 = time.perf_counter()
         lr = args.lr
-        for b in range(steps_per_epoch):
-            idx = order[b * args.batch_size:(b + 1) * args.batch_size]
-            batch = build_multitask_batch(train_data, idx, sparse_aug_prob=args.sparse_aug_prob, rng=rng)
-            k = int(aug_k[b])
-            if k:
-                batch = dihedral_transform_batch(batch, k)
+        keys[:] = [(order[b * args.batch_size:(b + 1) * args.batch_size], [args.seed, epoch, b], int(k))
+                   for b, k in enumerate(aug_k)]
+        for batch in loader:
+            batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
             lr = lr_at(step, total_steps, args.lr, args.warmup_steps, args.min_lr_ratio)
             for group in optimizer.param_groups:
                 group['lr'] = lr
-            logits = model(batch['x'])
-            loss, parts = compute_multitask_loss(logits, batch, **loss_kwargs)
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
+                logits = model(batch['x'])
+            loss, parts = compute_multitask_loss(logits.float(), batch, **train_weights)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if args.grad_clip > 0:
@@ -705,7 +754,7 @@ def train(args: argparse.Namespace) -> None:
 
     wall_seconds = wall_before + (time.perf_counter() - t_run)
     best_ckpt = torch.load(run_dir / 'best.pt', map_location='cpu', weights_only=False)
-    model.load_state_dict(best_ckpt['model'])
+    model.cpu().load_state_dict(best_ckpt['model'])
     model.eval()
     summary = {
         'contract': contract,
@@ -722,7 +771,7 @@ def train(args: argparse.Namespace) -> None:
         'wallSeconds': round(wall_seconds, 1),
         'torchVersion': torch.__version__,
         'numThreads': torch.get_num_threads(),
-        'cpu': cpu_name(),
+        'cpu': cpu_name(), 'device': str(device), 'bf16': amp,
         'gitRevision': git_revision(),
         'trainData': train_info,
         'valData': val_info,

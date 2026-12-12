@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import deque
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -403,6 +404,12 @@ def apply_sparse_contact_augmentation(
     return inp_aug, mask_aug
 
 
+# Only truth geometry is cacheable. Passage cells, masks and random thinning remain sample-specific.
+@lru_cache(maxsize=12288)
+def _cached_targets(truth: bytes) -> MultitaskTargets:
+    return derive_multitask_targets(np.frombuffer(truth, dtype=np.uint8).reshape(SIZE, SIZE))
+
+
 def build_multitask_batch(
     dataset: MapV1ShardDataset,
     indices: np.ndarray,
@@ -422,7 +429,7 @@ def build_multitask_batch(
     isolated = np.empty((b, SIZE, SIZE), dtype=np.float32)
 
     for i in range(b):
-        mt = derive_multitask_targets(raw_targets[i])
+        mt = _cached_targets(raw_targets[i].tobytes())
         if sparse_aug_prob > 0.0 and rng is not None and rng.random() < sparse_aug_prob:
             inputs[i], masks[i] = apply_sparse_contact_augmentation(inputs[i], masks[i], mt.wall_surface, rng)
         wall[i] = mt.wall

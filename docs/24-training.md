@@ -568,3 +568,20 @@ The Python client sets `BB8_PHASE10_BINARY=1`. In this mode the JSON line's nume
 bridge still serves base64 for replay and inspection. Actions and JSON metrics are unchanged.
 `evaluate.ts --workers N` distributes whole missions, restores stage/seed/variant order, and
 computes paired statistics once. Model and recurrent state are local to each worker.
+
+### 8.6 Map fitting
+
+`--balanced-heads` estimates corner, passage and isolated-object positive weights from at most
+512 evenly spaced training crops, using the square root of negative/positive support clipped
+to [1, 16]. Absent classes keep their configured weights. Focal and Dice losses still mask
+unscored cells. Compare support, AP and false alarms before claiming a gain. Dense validation
+fits wall temperature on a reproducible random sample of up to 4096 scored cells per batch.
+ECE before and after uses every scored cell, including in sparse validation.
+
+The process-local cache holds up to 12,288 truth rasters and derived targets (roughly 1.5 GiB
+at capacity per process). Thinning, passage labels and masks stay outside the cache.
+`--loader-workers 0` shares the main cache. Try 1–2 persistent loaders to overlap preprocessing
+with GPU work. Batch seeds depend on epoch and batch index, independent of scheduling.
+`--device cuda` falls back to CPU when unavailable. Only capable CUDA devices use bfloat16
+for the training forward pass. Validation and export remain float32. Loss version 3 requires
+a fresh run.

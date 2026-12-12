@@ -35,8 +35,12 @@ const THERE_M = 0.15; // as close as BB-8 gets to a target
 const CHECK_MODELS_AFTER_MS = 500; // after the sheet has opened: validating the models takes a moment
 const CANVAS_INSET = 12;
 
-/** Fit keeps the map clear of the buttons on the right and the pose line at the bottom. */
-const FIT_INSETS = { top: CANVAS_INSET + 8, right: CANVAS_INSET + MAP_BUTTONS_WIDTH + 12, bottom: 44, left: CANVAS_INSET + 8 } as const;
+/**
+ * Fit keeps the map clear of the buttons on the right, the HUD card at the top (`hud`, its height
+ * while it shows) and the pose line at the bottom.
+ */
+const fitInsets = (hud: number) =>
+  ({ top: CANVAS_INSET + hud + 8, right: CANVAS_INSET + MAP_BUTTONS_WIDTH + 12, bottom: 44, left: CANVAS_INSET + 8 }) as const;
 
 const ALL_LAYERS: MapLayers = { grid: true, path: true, bumps: true, frontiers: true, particles: true, hypotheses: true };
 
@@ -53,6 +57,8 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
   const [question, setQuestion] = useState<Question | null>(null);
   const [reply, setReply] = useState<MapReply | null>(null);
   const [options, setOptions] = useState(false);
+  const [hud, setHud] = useState(0);
+  const insets = useMemo(() => fitInsets(hud), [hud]);
   const lifted = useRuntimeSnapshot(snapshot => snapshot.lifted);
   const asked = lifted && question?.kind === 'go' ? null : question; // it cannot go anywhere now
   const spot = asked?.kind === 'go' ? asked : null;
@@ -124,11 +130,15 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
     <View style={styles.body}>
       <View style={styles.canvas}>
         <MapCanvas
-          ref={map} layers={layers} following={following} asking={asking} fitInsets={FIT_INSETS}
+          ref={map} layers={layers} following={following} asking={asking} fitInsets={insets}
           onPan={stopFollowing} onTap={tapped} onLongPress={held}
         />
         <View pointerEvents="box-none" style={styles.top}>
-          <View pointerEvents="box-none" style={styles.hud}><MapHud /></View>
+          <View pointerEvents="box-none" style={styles.hud}>
+            <View pointerEvents="box-none" onLayout={event => setHud(Math.round(event.nativeEvent.layout.height))}>
+              <MapHud />
+            </View>
+          </View>
           <MapButtons
             following={following}
             onFollow={() => setFollowing(current => !current)}

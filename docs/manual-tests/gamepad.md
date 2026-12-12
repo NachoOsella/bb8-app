@@ -1,6 +1,6 @@
 # Manual test: driving with a PS4 gamepad
 
-- **Task / phase:** gamepad driving ([ADR-047](../01-decisions.md#adr-047--bluetooth-gamepad-driving-through-a-local-expo-module), [doc 09](../09-map-ui.md#gamepad))
+- **Task / phase:** gamepad driving ([ADR-048](../01-decisions.md#adr-048--bluetooth-gamepad-driving-through-a-local-expo-module), [doc 09](../09-map-ui.md#gamepad))
 - **App commit / version:** <hash>
 - **Estimated preparation:** 10 minutes
 

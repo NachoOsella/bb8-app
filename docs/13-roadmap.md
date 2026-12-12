@@ -7,20 +7,18 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 ## Current status
 
 **2026-12-12 — Gamepad driving in code.** A Bluetooth gamepad (PS4 DualShock 4) drives BB-8 from
-the Drive screen through the local `bb8-gamepad` Expo module (ADR-047, [doc 09](09-map-ui.md#gamepad)).
+the Drive screen through the local `bb8-gamepad` Expo module (ADR-048, [doc 09](09-map-ui.md#gamepad)).
 Needs an APK rebuild; the [phone test](manual-tests/gamepad.md) is open.
 
-**2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
-(ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
-policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
-67 critical tests (< 1 s), `check:phase10`, `check:sim` and `check:ml-bundle` pass. No paired
-benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
-Later the same day: geometry hints are applied at evidence points on phone and simulator, the
-recovery ladder sees real telemetry age, loop closure has a capped offline correction, and
-`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. Wave 6A recovered the initial coverage
-loss on three validation blocks, with higher contact counts and one fewer actual home arrival
-on the second block ([doc 25 §6.6](25-mission-evaluation.md#66-wave-6a-diagnosis-and-paired-validation)).
-Phase 13B is in code; its phone check is pending.
+**2026-12-12 — Phase 11 planner benchmark and offline retraining.** The Phase 11 planner
+modules (ADR-034–ADR-039) run inside the Phase 10 opt-in, still off by default. The 18-stage
+paired validation found better coverage and connected-zone completion than frozen pre-Phase-11,
+but about 41 additional contacts per mission and no clear true-return gain. Phase 12 spatial v2
+and DAgger were run offline alongside the new map and GRU. See simulator results and gate verdicts
+in [doc 27](27-phase11-rig-training.md). Spatial v2 is the default for Explore in development builds only (ADR-047). Production
+is unchanged; the [phone test](manual-tests/spatial-v2-preview.md) is open. Typecheck, lint,
+69 critical tests, simulator, baseline determinism, model bundle, Phase 12C and full Python checks
+passed. Phase 13B phone checks and the Phase 13A physical calibration remain open.
 
 **2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
 [autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and

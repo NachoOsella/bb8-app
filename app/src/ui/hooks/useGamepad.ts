@@ -8,7 +8,7 @@ import { useRuntime } from './useRuntime';
 const TICK_MS = 100;
 
 /**
- * Drives BB-8 with a Bluetooth gamepad while the Drive screen is mounted (ADR-047). Returns the
+ * Drives BB-8 with a Bluetooth gamepad while the Drive screen is mounted (ADR-048). Returns the
  * connected pad's name, or null. Losing the pad, leaving the app, or closing the screen stops BB-8.
  */
 export function useGamepad(): string | null {

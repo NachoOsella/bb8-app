@@ -7,6 +7,7 @@ import {
   type Phase10Status,
   type SawtoothTrace,
 } from '../autonomy';
+import type { SpatialObservationV2Source } from '../autonomy/spatialObservationV2';
 import type { Waypoint } from '../planning';
 import { Explore } from './Explore';
 import { GoTo } from './GoTo';
@@ -124,17 +125,23 @@ export class AutonomyController {
     decide?: ExploreDecider;
     phase10?: boolean;
     phase10Decide?: Phase10Decide;
+    phase10SpatialDecide?: (source: SpatialObservationV2Source) => number;
     /** Map-completer hints, applied by Phase10Explore at each candidate's evidence point (ADR-038). */
     phase10GeometryHints?: GeometryHints;
     phase10BudgetMs?: number;
   }): void {
     if (options?.phase10) {
-      this.phase10Explore = new Phase10Explore({
-        decide: options.phase10Decide,
+      const spatial = options.phase10SpatialDecide;
+      const explore: Phase10Explore = new Phase10Explore({
+        decide: spatial ? (features, mask) => {
+          const source = explore.spatialObservationSource(features, mask);
+          return source ? spatial(source) : -1;
+        } : options.phase10Decide,
         geometryHints: options.phase10GeometryHints,
         budgetMs: options.phase10BudgetMs,
       });
-      this.start(this.phase10Explore);
+      this.phase10Explore = explore;
+      this.start(explore);
       return;
     }
     this.phase10Explore = undefined;

@@ -18,7 +18,7 @@ declare class Bb8GamepadModule extends NativeModule<Events> {
 }
 
 /**
- * The local Bb8Gamepad module (ADR-047), or null in a build that predates it: an APK built
+ * The local Bb8Gamepad module (ADR-048), or null in a build that predates it: an APK built
  * before the gamepad simply has no gamepad, and the touch controls work as always.
  */
 export const Gamepad = requireOptionalNativeModule<Bb8GamepadModule>('Bb8Gamepad');

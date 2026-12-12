@@ -1,7 +1,7 @@
 import type { RuntimeSnapshot } from './Runtime';
 
 /**
- * Driving with a Bluetooth gamepad such as a PS4 DualShock 4 (ADR-047). Pure: the UI hook feeds it
+ * Driving with a Bluetooth gamepad such as a PS4 DualShock 4 (ADR-048). Pure: the UI hook feeds it
  * the pad's events and a clock, and it calls the same runtime intents the touch controls call, so
  * every rule of manual driving (frames, caps, assisted driving, autonomy cancel) still applies.
  *

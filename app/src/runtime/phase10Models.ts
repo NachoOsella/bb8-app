@@ -1,7 +1,8 @@
 import { GeometryHints } from '../brain/autonomy/GeometryHints';
+import { SpatialObservationV2Builder, type SpatialObservationV2Source } from '../brain/autonomy/spatialObservationV2';
 import type { Phase10MapCompleterModel } from '../brain/ml/phase10Index';
-import { loadPhase10MapCompleter, loadPhase10Policy } from '../brain/ml/phase10Index';
-import type { Phase10Decide } from '../shared/phase10';
+import { createSpatialPolicyState, loadPhase10MapCompleter, loadPhase10Policy, loadPhase10SpatialPolicy } from '../brain/ml/phase10Index';
+import { PHASE10_CANDIDATE_SLOTS, type Phase10Decide } from '../shared/phase10';
 import { base64Decode } from '../shared/base64';
 import * as models from './mlModels.generated';
 
@@ -75,6 +76,69 @@ export function phase10Models(now: () => number, notice: (message: string) => vo
     return { decide, geometryHints };
   } catch (error) {
     notice(String(error));
+    return undefined;
+  }
+}
+
+/** This source is injected only by the native development entry point, never by a release build. */
+export type SpatialPreviewBundles = Readonly<{ map: models.BundledModel; policy: models.BundledModel }>;
+
+export function spatialPreviewModels(
+  source: SpatialPreviewBundles,
+  now: () => number,
+  localized: () => boolean,
+  notice: (message: string) => void,
+): Readonly<{ decide: (frame: SpatialObservationV2Source) => number; geometryHints: GeometryHints }> | undefined {
+  const fallback = (why: string) => notice(`Spatial v2 preview unavailable: ${why}. Using deterministic exploration.`);
+  if (!localized()) {
+    fallback('re-anchor at home with Better localization on');
+    return undefined;
+  }
+  try {
+    const bytes = base64Decode(source.policy.weightsBase64.join(''));
+    const mapBytes = base64Decode(source.map.weightsBase64.join(''));
+    if (!bytes.ok || !mapBytes.ok) throw new Error('invalid model bytes');
+    // Preview only: do not claim readiness. Schema, weights hash, size and gates' consistency
+    // remain verified by the loaders, and release does not use this entry point.
+    const policy = loadPhase10SpatialPolicy(source.policy.manifest, bytes.value);
+    const map = loadPhase10MapCompleter(source.map.manifest, mapBytes.value);
+    if (!policy.ok) throw new Error(policy.error);
+    if (!map.ok) throw new Error(map.error);
+    if (policy.value.manifest.metadata?.mapV2Sha256 !== map.value.manifest.weights.sha256) {
+      throw new Error('geometry model does not match the training run');
+    }
+    const builder = new SpatialObservationV2Builder();
+    const state = createSpatialPolicyState();
+    const logits = new Float32Array(PHASE10_CANDIDATE_SLOTS);
+    const orientation = policy.value.manifest.metadata?.patchOrientation === 'world' ? 'world' : 'robot';
+    let disabled = false;
+    const disable = (why: string) => {
+      if (!disabled) fallback(why);
+      disabled = true;
+      return -1;
+    };
+    const geometryHints = new TimedGeometryHints(map.value, now, () => { disable('geometry inference failed'); });
+    return {
+      geometryHints,
+      decide(frame) {
+        if (disabled) return -1;
+        if (!localized()) return disable('localization was turned off or lost');
+        try {
+          const start = now();
+          const obs = builder.build({ ...frame, orientation });
+          const decision = policy.value.step(obs, state, logits);
+          if (now() - start > INFERENCE_BUDGET_MS) return disable('inference timed out');
+          if (!decision.ok) return disable(decision.error);
+          const slot = decision.value.action;
+          if (!Number.isInteger(slot) || !frame.mask[slot]) return disable('invalid candidate');
+          return slot;
+        } catch {
+          return disable('inference failed');
+        }
+      },
+    };
+  } catch (error) {
+    fallback(error instanceof Error ? error.message : 'model load failed');
     return undefined;
   }
 }

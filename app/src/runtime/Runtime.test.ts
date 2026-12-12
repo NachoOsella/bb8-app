@@ -6,6 +6,7 @@ import { Simulator } from '../sim/Simulator';
 // eslint-disable-next-line no-restricted-imports -- Test-only transport injected through the runtime's BLE interface.
 import { SimTransport } from '../transport/testing/SimTransport';
 import { Runtime } from './Runtime';
+import * as preview from './spatialPreviewModels.generated';
 
 class FakeClock implements Scheduler {
   private time = 0;
@@ -59,6 +60,8 @@ test('autonomy sends STOP at 500 ms without a fresh streaming sample', async () 
     await clock.advance(1400);
     await connecting;
     expect(runtime.getSnapshot().connection.kind).toBe('ready');
+    expect(runtime.getSnapshot().spatialPreviewAvailable).toBe(false);
+    expect(runtime.getSnapshot().phase10Autonomy).toBe(false);
 
     runtime.startExplore();
     await clock.advance(25);
@@ -251,6 +254,54 @@ test('collisions during a gesture never reach the map', async () => {
       await clock.advance(50);
     }
     expect(runtime.getSnapshot().mapCollisions.length).toBeGreaterThan(0);
+  } finally {
+    const disposing = runtime.dispose();
+    await clock.advance(500);
+    await disposing;
+  }
+});
+
+test('spatial preview requires Explore, uses a real model decision, and keeps STOP available', async () => {
+  const clock = new FakeClock();
+  const transport = new SimTransport(new Simulator({
+    name: 'spatial-preview-check', bounds: [[-2, -2], [2, -2], [2, 2], [-2, 2]], obstacles: [],
+    home: { x: 0, y: 0, headingDeg: 0 },
+  }, 31));
+  const runtime = new Runtime(transport, undefined, { scheduler: clock, spatialPreview: preview });
+  const rollModes = () => transport.commands
+    .filter(command => command.did === DID_SPHERO && command.cid === CID_ROLL)
+    .map(command => command.data[3]);
+  try {
+    const connecting = runtime.connect('bb8-sim');
+    await clock.advance(1400);
+    await connecting;
+    expect(runtime.getSnapshot().spatialPreviewAvailable).toBe(true);
+    expect(runtime.getSnapshot().phase10Autonomy).toBe(true);
+    expect(runtime.getSnapshot().localization).not.toBeNull();
+    expect(runtime.getSnapshot().mode).toBe('manual');
+    expect(rollModes()).not.toContain(ROLL_MODE_GO);
+    runtime.startExplore();
+    let decided = false;
+    for (let i = 0; i < 90 && !decided; i++) {
+      transport.step(100);
+      await clock.advance(100);
+      decided = runtime.getSnapshot().phase10?.usedPolicy === true;
+    }
+    expect(decided).toBe(true);
+    const stopping = runtime.stopAutonomy();
+    await clock.advance(25);
+    await stopping;
+    expect(runtime.getSnapshot().mode).toBe('manual');
+    expect(rollModes().at(-1)).toBe(ROLL_MODE_STOP);
+    runtime.setBetterLocalization(false);
+    runtime.startExplore();
+    expect(runtime.getSnapshot().mlNotice).toContain('Using deterministic exploration');
+    expect(runtime.getSnapshot().phase10?.usedPolicy).not.toBe(true);
+    const stopFallback = runtime.stopAutonomy();
+    await clock.advance(1500);
+    await stopFallback;
+    runtime.setPhase10Autonomy(false);
+    expect(runtime.getSnapshot().phase10Autonomy).toBe(false);
   } finally {
     const disposing = runtime.dispose();
     await clock.advance(500);

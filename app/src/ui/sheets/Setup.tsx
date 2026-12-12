@@ -185,19 +185,23 @@ function BetterLocalizationRow() {
 function Phase10AutonomyRow() {
   const runtime = useRuntime();
   const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  const preview = useRuntimeSnapshot(snapshot => snapshot.spatialPreviewAvailable);
+  const title = preview ? 'Spatial v2 AI (Preview)' : 'Phase 10 autonomy (Exp)';
   return (
     <View style={styles.lights}>
       <Pressable
         accessibilityRole="switch"
-        accessibilityLabel="Phase 10 autonomy experimental"
+        accessibilityLabel={title}
         accessibilityHint="Perimeter-first exploration with session memory, active localization and budgeted return home"
         accessibilityState={{ checked: on }}
         onPress={() => runtime.setPhase10Autonomy(!on)}
         style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
       >
         <View style={styles.toggleText}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Phase 10 autonomy (Exp)</Text>
-          <Body>Perimeter-first sawtooth trace, zone tracking, active localization, and conservative return home. Off uses classic Explore.</Body>
+          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>{title}</Text>
+          <Body>{preview
+            ? 'Development only; not validated on a real BB-8. Stops on request and falls back to deterministic exploration if inference fails. Off uses Classic.'
+            : 'Perimeter-first sawtooth trace, zone tracking, active localization, and conservative return home. Off uses classic Explore.'}</Body>
         </View>
         <View style={[styles.pill, on && styles.pillOn]}>
           <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>

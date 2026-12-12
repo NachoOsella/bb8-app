@@ -1,3 +1,4 @@
+import type { SpatialObservationV2Source } from './spatialObservationV2';
 import { wrapRad } from '../../shared/angles';
 import { LOG_ODDS_SCALE } from '../../shared/mapPalette';
 import type { Pose } from '../map/params';
@@ -295,6 +296,17 @@ export class Phase10Explore implements Behavior {
   /** Plan and inputs behind the latest decision (set before `decide` runs); read by the v2 observation builder. */
   get lastDecisionContext(): Phase10DecisionContext | undefined {
     return this.lastPlanValue;
+  }
+
+  /** Exactly the same spatial feature inputs for the offline evaluator and the app. */
+  spatialObservationSource(v1Features: Float32Array, mask: Uint8Array): SpatialObservationV2Source | undefined {
+    const ctx = this.lastPlanValue;
+    if (!ctx) return undefined;
+    return {
+      pose: ctx.pose, grid: ctx.grid, nowMs: ctx.nowMs,
+      memory: this.memory, hypotheses: this.hypotheses, v1Features, mask,
+      candidates: ctx.plan.candidates, remainingS: ctx.plan.remainingS, costMapRes: ctx.costMapRes,
+    };
   }
 
   get lastMask(): Readonly<Uint8Array> {

@@ -99,7 +99,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   );
 }
 
-/** The connected gamepad, so the driver knows its buttons are live (ADR-047). */
+/** The connected gamepad, so the driver knows its buttons are live (ADR-048). */
 function PadLine({ name }: { name: string }) {
   return (
     <View accessible accessibilityLabel={`Gamepad connected: ${name}`} style={styles.pad}>

@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
 
 /**
  * Bluetooth gamepads (a PS4 DualShock 4, or any pad Android maps to its standard layout) for the
- * Drive screen (ADR-047). React Native never sees joystick motion, so this wraps the activity's
+ * Drive screen (ADR-048). React Native never sees joystick motion, so this wraps the activity's
  * window callback: while JS listens, gamepad sticks and buttons become events and are consumed
  * (circle no longer acts as Back); everything else passes through untouched.
  *

@@ -171,7 +171,7 @@ Everything that moves is a Reanimated shared value; driving renders no React.
 
 ## Gamepad
 
-A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-047). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad · name** under the readout. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
+A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-048). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad · name** under the readout. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
 
 | Control | Action |
 |---|---|

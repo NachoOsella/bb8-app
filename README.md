@@ -4,6 +4,8 @@ An Android app that gives a Sphero BB-8 a second life after its official app bec
 
 > **Status:** Phase 0.2 has an Android Expo skeleton and shared utilities. The Android build and BLE spike are not yet verified.
 
+**Spatial v2 development preview:** [how to try it with BB-8](docs/manual-tests/spatial-v2-preview.md). The production default and gates are unchanged.
+
 ## Where to start
 
 - **For a person:** read [`docs/00-vision.md`](docs/00-vision.md), then [`docs/02-architecture.md`](docs/02-architecture.md) and [`docs/13-roadmap.md`](docs/13-roadmap.md).

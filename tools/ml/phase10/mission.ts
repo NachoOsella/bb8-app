@@ -116,6 +116,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   let stuck = 0;
   let recoveries = 0;
   let stalls = 0;
+  let stallActive = false;
   let first80 = -1;
   const milestonesS = [30, 60, 90, 120, 180];
   const coverageByTime: Record<string, number> = {};
@@ -135,11 +136,12 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     lastHeading = theta;
     if (world.zones > 1) entered = Math.max(entered, 1 + Math.floor((x + world.width / 2 - .15) / world.width));
     if (Math.hypot(x - checkpoint.x, y - checkpoint.y) > .12) {
-      if (t - lastMoved >= 5000) recoveries++;
+      if (stallActive) recoveries++;
+      stallActive = false;
       checkpoint = { x, y };
       lastMoved = t;
     } else if (t - lastMoved >= 5000) {
-      if (t - lastMoved === 5000) stalls++;
+      if (!stallActive) { stalls++; stallActive = true; }
       stuck += .1;
     }
     if (options.coverageSnapshots && milestonesS.includes(t / 1000)) {

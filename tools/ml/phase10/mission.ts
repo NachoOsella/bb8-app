@@ -1,6 +1,8 @@
 import { GeometryHints } from '../../../app/src/brain/autonomy/GeometryHints';
 import { Phase10Explore } from '../../../app/src/brain/autonomy/Phase10Explore';
 import { SpatialObservationV2Builder } from '../../../app/src/brain/autonomy/spatialObservationV2';
+import type { Phase10ExploreOptions } from '../../../app/src/brain/autonomy/types';
+import { Phase10Explore as P10Explore } from './p10/Phase10Explore';
 import type { CandidateTrace, DecisionTrace } from '../../../app/src/brain/autonomy/types';
 import type { Phase10MapCompleterModel } from '../../../app/src/brain/ml/phase10Index';
 import type { Phase10Decide, Phase10SpatialOrientation } from '../../../app/src/shared/phase10';
@@ -409,7 +411,8 @@ export type PrivilegedTutorInput = {
   readonly forceBranching?: boolean;
   readonly justEnteredRoom?: boolean;
   readonly horizonMs?: number;
-  readonly useUnifiedHomePlan?: boolean;
+  /** Planner and switches the branch rollouts replay (defaults to the full Phase 11 planner). */
+  readonly planner?: PlannerChoice;
 };
 
 /**
@@ -539,7 +542,7 @@ export function selectPrivilegedTutorAction(input: PrivilegedTutorInput): TutorD
       for (const candidateSlot of branchSet) {
         const res = runBranchRollout(
           input.config, simulator.nowMs, input.prefix, mask, candidateSlot,
-          truthLayout, horizonMs, input.useUnifiedHomePlan ?? true,
+          truthLayout, horizonMs, input.planner ?? plannerChoice({}),
         );
         if (!res.valid) {
           allValid = false;
@@ -578,7 +581,7 @@ function runBranchRollout(
   branchAction: number,
   truthLayout: TruthLayout,
   horizonMs: number,
-  useUnifiedHomePlan: boolean,
+  planner: PlannerChoice,
 ): { valid: boolean; score: number } {
   let index = 0;
   let valid = true;
@@ -590,8 +593,7 @@ function runBranchRollout(
       traj.push({ x: simulator.truePose.x, y: simulator.truePose.y, t: simulator.nowMs });
     },
     start: controller => {
-      const explore = new Phase10Explore({
-        useUnifiedHomePlan,
+      startPlanner(controller, planner, {
         decide: (features: Float32Array, legal: Uint8Array) => {
           const k = index++;
           if (k < prefix.length) return prefix[k]!;
@@ -609,12 +611,6 @@ function runBranchRollout(
           return bestCandidate(features, legal);
         },
       });
-      const internal = controller as unknown as {
-        phase10Explore?: Phase10Explore;
-        start(behavior: Phase10Explore): void;
-      };
-      internal.phase10Explore = explore;
-      internal.start(explore);
     },
   });
   const zoneEval = evaluateTruthZoneVisits(traj, truthLayout);
@@ -776,11 +772,58 @@ export type MissionOptions = {
   observationV2?: boolean | Phase10SpatialOrientation;
   /** Phase 11D loop closure: 'diagnostic' (default, read-only) or capped 'boundedCorrection' (ADR-037). */
   loopClosureMode?: 'diagnostic' | 'boundedCorrection';
+  /**
+   * 'p10' runs the frozen pre-Phase-11 planner (tools/ml/phase10/p10, commit ee3f506) for a true
+   * baseline; it has no DecisionTrace, so funnel and zone diagnostics stay empty. Default 'phase11'.
+   */
+  planner?: 'phase11' | 'p10';
+  /** Phase 11 ablation switches (doc 25); undefined keeps each feature on. */
+  useLookahead?: boolean;
+  useZoneGraphRouting?: boolean;
+  useRecoveryLadder?: boolean;
 };
+
+type ExploreSwitches = Pick<Phase10ExploreOptions, 'useUnifiedHomePlan' | 'useLookahead' | 'useZoneGraphRouting' | 'useRecoveryLadder'>;
+type PlannerChoice = Readonly<{ planner: 'phase11' | 'p10'; switches: ExploreSwitches }>;
+
+function plannerChoice(options: MissionOptions): PlannerChoice {
+  return {
+    planner: options.planner ?? 'phase11',
+    switches: {
+      useUnifiedHomePlan: options.useUnifiedHomePlan ?? true,
+      useLookahead: options.useLookahead,
+      useZoneGraphRouting: options.useZoneGraphRouting,
+      useRecoveryLadder: options.useRecoveryLadder,
+    },
+  };
+}
+
+/** Starts the chosen planner inside AutonomyController without changing the app's startExplore API. */
+function startPlanner(
+  controller: unknown,
+  choice: PlannerChoice,
+  options: Phase10ExploreOptions,
+): Phase10Explore | undefined {
+  const internal = controller as {
+    phase10Explore?: unknown;
+    start(behavior: unknown): void;
+  };
+  if (choice.planner === 'p10') {
+    const explore = new P10Explore({ decide: options.decide, budgetMs: options.budgetMs });
+    internal.phase10Explore = explore;
+    internal.start(explore);
+    return undefined;
+  }
+  const explore = new Phase10Explore({ ...options, ...choice.switches });
+  internal.phase10Explore = explore;
+  internal.start(explore);
+  return explore;
+}
 
 /** Progress is a potential difference. Repainting/revisiting the same wall cannot accumulate credit.
  * Training uses simulator truth only here. The robot decider receives the feature vector and mask alone. */
 export function mission(spec: Scenario, options: MissionOptions = {}) {
+  if (options.planner === 'p10' && options.map) throw new Error('The frozen p10 planner takes no geometry model');
   const world = scenario(spec);
   const hints = options.map && new GeometryHints(options.map);
   const config: EpisodeOptions = {
@@ -1311,7 +1354,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
           prefix,
           useSelectiveBranching: Boolean(options.lookahead || options.selectiveLookahead),
           justEnteredRoom,
-          useUnifiedHomePlan: options.useUnifiedHomePlan ?? true,
+          planner: plannerChoice(options),
         });
         tutorDecisionCount++;
         if (tutorResult.usedBranching) tutorBranchedCount++;
@@ -1330,23 +1373,15 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
         return action;
       };
 
-      // Wire Phase10Explore with M0 onDecision observer and Phase 11A useUnifiedHomePlan toggle
+      // Wire the planner with the M0 onDecision observer and the Phase 11 ablation switches
       // without modifying app/src/brain/behaviors/AutonomyController.ts.
-      const explore = new Phase10Explore({
+      exploreRef = startPlanner(controller, plannerChoice(options), {
         decide,
         geometryHints: hints,
         loopClosureMode: options.loopClosureMode,
         onDecision: observeDecisionTrace,
-        useUnifiedHomePlan: options.useUnifiedHomePlan ?? true,
         missionId: `${spec.split}-s${spec.stage}-seed${spec.seed}`,
       });
-      exploreRef = explore;
-      const internal = controller as unknown as {
-        phase10Explore?: Phase10Explore;
-        start(behavior: Phase10Explore): void;
-      };
-      internal.phase10Explore = explore;
-      internal.start(explore);
     };
   }
 

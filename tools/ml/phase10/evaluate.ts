@@ -77,10 +77,20 @@ type Row = {
 };
 
 const rows: Row[] = [];
+// Phase 11 ablations (doc 25). heuristic-p10 is the frozen pre-Phase-11 planner (commit ee3f506,
+// tools/ml/phase10/p10); heuristic-<feature> is the full planner minus that one feature;
+// heuristic-p11-off turns every switch off in the current planner, whose 11B scoring and pool remain.
 const variants: Record<string, () => MissionOptions> = {
   'classic-raw': () => ({ classic: true, localization: false }),
   classic: () => ({ classic: true }),
+  'heuristic-p10': () => ({ planner: 'p10' }),
+  'heuristic-p11-off': () => ({
+    useUnifiedHomePlan: false, useLookahead: false, useZoneGraphRouting: false, useRecoveryLadder: false,
+  }),
   'heuristic-legacy': () => ({ useUnifiedHomePlan: false }),
+  'heuristic-lookahead': () => ({ useLookahead: false }),
+  'heuristic-zonegraph': () => ({ useZoneGraphRouting: false }),
+  'heuristic-recovery': () => ({ useRecoveryLadder: false }),
   heuristic: () => ({ useUnifiedHomePlan: true }),
 };
 
@@ -169,7 +179,9 @@ if (values.v1) {
   });
 }
 
-const chosen = values.variants?.split(',') ?? Object.keys(variants);
+// Without --variants: the historical set plus any model variants; ablations run only when named.
+const ablationOnly = new Set(['heuristic-p10', 'heuristic-p11-off', 'heuristic-lookahead', 'heuristic-zonegraph', 'heuristic-recovery']);
+const chosen = values.variants?.split(',') ?? Object.keys(variants).filter(k => !ablationOnly.has(k));
 if (!chosen.length || new Set(chosen).size !== chosen.length || chosen.some(k => !Object.hasOwn(variants, k))) {
   throw new Error('Invalid --variants; available: ' + Object.keys(variants).join(','));
 }
@@ -185,7 +197,7 @@ for (const stage of stages) {
         falseContactRate,
         coverageSnapshots: true,
       });
-      if ((variant === 'heuristic' || variant === 'heuristic-legacy') && !metrics.decisions) {
+      if (variant.startsWith('heuristic') && !metrics.decisions) {
         throw new Error(`Phase 10 planner (${variant}) never reached a decision`);
       }
       rows.push({

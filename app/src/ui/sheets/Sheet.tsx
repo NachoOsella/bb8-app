@@ -6,6 +6,7 @@ import { MapBody, MapSubtitle } from './Map';
 import { PersonalityBody, PersonalitySubtitle } from './Personality';
 import { RoomsBody, RoomsSubtitle } from './Rooms';
 import { SessionsBody, SessionsSubtitle } from './Sessions';
+import { useInnerBack } from './innerBack';
 import { SetupBody, SetupSubtitle } from './Setup';
 
 export type SheetName = 'sessions' | 'setup' | 'diagnostics' | 'map' | 'rooms' | 'personality';
@@ -54,27 +55,32 @@ type HeaderProps = {
   gamepad?: ReactNode;
 };
 
-/** A TopBar for a sheet: its title and subtitle, and `×` for a top sheet or `‹ Parent` for a child. */
+/**
+ * A TopBar for a sheet: its title and subtitle, and `×` for a top sheet or `‹ Parent` for a child.
+ * When the body has opened a level of its own (a session in Stats), Back leaves that first.
+ */
 export function SheetHeader({ sheet, onBack, onClose, gamepad }: HeaderProps) {
   const { title, subtitle } = SHEETS[sheet];
   const parent = PARENT[sheet];
+  const inner = useInnerBack();
+  const back = inner ? inner.onBack : onBack;
 
   useEffect(() => {
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
+    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
+      back();
       return true;
     });
-    return () => back.remove();
-  }, [onBack]);
+    return () => listener.remove();
+  }, [back]);
 
   return (
     <TopBar
       title={title}
-      subtitle={subtitle}
+      subtitle={inner ? undefined : subtitle}
       gamepad={gamepad}
-      trailing={parent
-        ? <BackButton to={SHEETS[parent].title} onPress={onBack} />
-        : <CloseButton title={title} onPress={onClose} />}
+      trailing={inner ? <BackButton to={inner.to} onPress={inner.onBack} />
+        : parent ? <BackButton to={SHEETS[parent].title} onPress={onBack} />
+          : <CloseButton title={title} onPress={onClose} />}
     />
   );
 }

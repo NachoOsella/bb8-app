@@ -6,12 +6,13 @@ import { argmax } from '../../../app/src/brain/ml';
 import { loadCompleter } from '../rl/env';
 import { loadPolicy } from '../rl/worker';
 import { offlineMap, offlinePolicy } from './models';
-import { mission, type MissionOptions } from './mission';
+import { REWARD_VERSION, mission, type MissionOptions } from './mission';
 
 const { values } = parseArgs({ options: {
   episodes: { type: 'string', default: '10' }, stages: { type: 'string', default: '1,2,3,4,5,6,7,8,9,10' },
   noise: { type: 'string' }, 'battery-seconds': { type: 'string' }, 'false-contact-rate': { type: 'string' }, out: { type: 'string' }, test: { type: 'boolean' },
   policy: { type: 'string' }, map: { type: 'string' },
+  'previous-policy': { type: 'string' }, 'previous-map': { type: 'string' },
   seconds: { type: 'string' }, v1: { type: 'boolean' },
   variants: { type: 'string' }, ablate: { type: 'string' }, 'seed-start': { type: 'string', default: '0' },
 } });
@@ -58,6 +59,17 @@ if (model) {
   if (ablations.includes('map')) variants['gru-no-map'] = () => gru(false, true);
   if (ablations.includes('memory')) variants['gru-reset-memory'] = () => gru(true, false);
 }
+const previous = values['previous-policy'] ? offlinePolicy(values['previous-policy']) : undefined;
+const previousMap = values['previous-map'] ? offlineMap(values['previous-map']) : undefined;
+if (previous || previousMap) {
+  if (!previous || !previousMap || previous.manifest.metadata?.mapV2Sha256 !== previousMap.manifest.weights.sha256) {
+    throw new Error('Supply a matched --previous-policy and --previous-map pair');
+  }
+  variants.previous = () => {
+    previous.reset();
+    return { map: previousMap, choose: frame => previous.decide(Float32Array.from(frame.features), Uint8Array.from(frame.mask)) };
+  };
+}
 if (values.v1) {
   const policy = loadPolicy(resolve(import.meta.dir, '../artifacts/explore-policy'));
   const completer = loadCompleter();
@@ -98,11 +110,13 @@ for (const stage of stages) {
       wallCellsPerContact: mean('wallCellsPerContact'), coveragePerMinute: mean('coveragePerMinute'),
       ate: mean('ate'), declaredHome: mean('returned'), actualHome: mean('actualHome'),
       homeMedianM: median(distances), homeP95M: distances[Math.ceil(episodes * .95) - 1], allZones: part.filter(r => r.metrics.zoneFraction === 1).length / episodes,
+      forcedReserve: mean('forcedReserve'), forcedNoOptions: mean('forcedNoOptions'), voluntaryReturn: mean('voluntaryReturn'),
+      zonesAndHome: mean('zonesAndHome'), falseHome: mean('falseHome'), stalls: mean('stalls'),
       reached80: times.length / episodes, medianTime80Sec: median(times), worstSeed: worst.seed });
   }
 }
 // Resample each seed with all its stages: stages 1-3 reuse empty-room geometry.
-const pairKeys = ['coverage', 'coverage90', 'precision', 'actualHome', 'contacts', 'zoneFraction', 'home'];
+const pairKeys = ['coverage', 'coverage90', 'precision', 'actualHome', 'contacts', 'zoneFraction', 'home', 'allZones', 'zonesAndHome', 'stalls', 'falseHome'];
 const byKey = new Map(rows.map(row => [`${row.variant}:${row.stage}:${row.seed}`, row.metrics]));
 const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includes('heuristic')).map(variant => {
   const groupDeltas = Array.from({ length: episodes }, (_, index) => {
@@ -127,5 +141,7 @@ const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includ
       interval95: sorted.length ? [sorted[25], sorted[974]] : null }];
   })) };
 });
-if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, batteryRuntimeMs, falseContactRate, summaries, paired, rows }, null, 2));
+if (values.out) writeFileSync(values.out, JSON.stringify({
+  previousPolicyHash: previous?.manifest.weights.sha256, previousMapHash: previousMap?.manifest.weights.sha256,
+  rewardVersion: REWARD_VERSION, split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, batteryRuntimeMs, falseContactRate, summaries, paired, rows }, null, 2));
 console.table(summaries);

@@ -91,17 +91,27 @@ true coverage, precision, free coverage, home distance, battery fraction, pose e
 stuck time. The policy receives only on-device observations.
 
 The default teacher casts rays in truth along candidate bearings, looks for unmapped surfaces and
-prioritizes recovery or return using true pose error and remaining time. For expensive counterfactual
+prioritizes recovery or return using true pose error and remaining time. It also checks alignment
+and obstruction toward the next simulated doorway, prior visits, failures and contact cost. For expensive counterfactual
 labels set `BB8_TEACHER=1`. This replays each decision prefix from its seed, substitutes each valid
 candidate and then follows the heuristic for up to 30 simulated seconds. The score uses coverage,
 contacts, position error and arrival. The cost grows with episode length and branching factor.
 
-Reward v2 in [mission.ts](../tools/ml/phase10/mission.ts) is the difference between successive scores.
+Reward v3 in [mission.ts](../tools/ml/phase10/mission.ts) is the difference between successive scores.
 It measures current accurate wall and free coverage, new zones, perimeter closure, false walls, contacts,
 drift, rotation, lost time and duration. A return bonus requires leaving home and scales with both coverage
-and precision. A false arrival has an extra penalty. First time to 80% is sampled once per second.
+and precision. Reaching room three earns two additional points once. Completing all connected rooms and
+returning after departure adds up to three points scaled by progress. False arrivals, repeated
+contacts, stall events and stalled duration carry explicit costs. First time to 80% is sampled once per second.
 Total contacts count physical impacts plus soft contacts. Wall cells per exploring contact uses reported
 exploration collisions, as in 9B. The JSON keeps the raw metrics for each seed.
+
+Add `--previous-policy DIR --previous-map DIR` to evaluate the prior research pair on the same
+missions. The evaluator checks the pair hash. V3 reports separate voluntary return decisions,
+single-choice returns at zero reserve and single-choice returns with reserve remaining. These are
+observations of the action mask. A controller intervention outside the callback can bypass all three.
+The return budget, hardware protections and runtime planner are unchanged. The summary accepts
+older reports separately and rejects pooling across reward versions or different model pairs.
 
 ## 4. Release review
 

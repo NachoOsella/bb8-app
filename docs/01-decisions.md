@@ -380,3 +380,18 @@ The coupled GRU plateaued at curriculum stage 2. On 120 paired missions it made 
 and completed fewer connected layouts than the deterministic Phase 10 ranker, without an
 established final coverage or true-return gain. Preserve Classic as default and leave the runtime
 gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offline evidence.
+
+## ADR-033 — Train connected-room missions throughout the offline curriculum
+
+- **Status** Accepted for offline experiments
+- **Date** 2026-12-12
+- **Context** [The first run](26-phase10-training-record.md) plateaued at stage two. Full
+  connected missions were rare and the raster proxy included gaps between furniture.
+- **Decision** Mix connected missions and short guided prefixes into PPO from the start.
+  Use simulator passage labels for the new dataset and select checkpoints on unguided outcomes.
+- **Rejected alternatives**
+  - Lowering advancement gates would obscure regressions in simple rooms.
+  - Starting in a distant room with an empty map discards the actual path home.
+- **Consequences** Regenerate training shards and start new checkpoints. Extra simulation
+  increases CPU time. Earlier weights remain offline comparators. Application behavior is unchanged.
+- **Affected docs** [Training](24-training.md) and [missions](25-mission-evaluation.md).

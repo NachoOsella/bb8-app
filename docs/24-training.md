@@ -16,6 +16,37 @@ tooling, and pure-TypeScript runtime inference for:
 > trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android
 > inference run has been measured. Shipped Phase 9 models and artifacts remain unchanged.
 
+## Next run on Linux (trainer v3)
+
+Use a new name. This recipe trains both models from scratch in an ignored directory under
+`tools/ml/runs/phase10/<name>/`. The previous research pair is read only for paired evaluation.
+Use an existing compatible Python environment or create one outside the checkout.
+
+```bash
+bun install --cwd app --frozen-lockfile
+python3 -m venv "$HOME/.venvs/bb8-phase10"
+export PYTHON="$HOME/.venvs/bb8-phase10/bin/python"
+"$PYTHON" -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r tools/ml/requirements.txt
+export WORKERS=4 THREADS=2
+bash tools/ml/phase10/retrain.sh train rooms-v3
+# Only after an interruption, with the same environment and run name
+# bash tools/ml/phase10/retrain.sh resume rooms-v3
+# Once validation is reviewed and the candidate is frozen
+bash tools/ml/phase10/retrain.sh test rooms-v3
+```
+
+The recipe generates 480 training and 104 validation layouts with simulator-labelled doors,
+checks the rollout and crop invariants, trains Map v2 for 32 epochs, and freezes its hash for
+160 teacher episodes followed by up to 200 PPO iterations. Each validation check covers all
+ten stages. Ten consecutive checks without improvement or advancement end the run. The final
+validation report includes map and memory ablations. Test verifies both manifests, both weights
+and the validation threshold report against the frozen hashes, then evaluates 120 fresh geometry
+layouts and 24 fresh seeds per stage. Use the same split and seed for every comparator. Review
+`test-vs-previous.json` and `test-vs-heuristic.json`, especially `pairedThreeRoom`, plus
+`geometry-test.json` and `geometry-heads-test.json`. A fallback F1 threshold when validation
+constraints fail does not qualify the wall model. Leave both activation gates pending.
+The per-tool examples in §6 also support legacy datasets. Doc 26 describes the older run.
+
 ## 1. Layer boundaries and safety invariants
 
 - **App runtime (`app/src/shared/phase10.ts`, `app/src/brain/ml/phase10*.ts`):**
@@ -129,7 +160,7 @@ Implemented in `tools/ml/phase10/train_policy.py` and `tools/ml/phase10/curricul
    Monte Carlo returns. Saves `bc.pt` (also used as an optional KL anchor via `--bc-kl-coef`).
 2. **Time-based discounting and GAE:**
    For variable-duration macro-actions (`dt_t` in seconds) with time constant `τ` (`--discount-tau`,
-   default `60.0 s`):
+   default `150.0 s`):
    - Per-step discount: `γ_t = exp(-max(dt_t, 0) / τ)`.
    - TD residual and GAE per episode independently (zero cross-episode leakage):
      `δ_t = r_t + γ_t (1 - d_t) V(s_{t+1}) - V(s_t)`,
@@ -141,10 +172,17 @@ Implemented in `tools/ml/phase10/train_policy.py` and `tools/ml/phase10/curricul
    PPO uses clipped surrogate loss, masked entropy over valid slots only, target-KL early stop
    (`--target-kl`), and separate gradient-norm clipping.
 4. **Ten-stage curriculum (`curriculum.py`):**
-   - Training batches mix **60% current stage**, **25% earlier stages (`1..stage-1`)** to prevent
-     catastrophic forgetting, and **15% hard training seeds** replayed from a bounded pool
-     (`split='train'` only; failures and bottom-quartile returns enter, evicted after 2 consecutive
-     solves).
+   - About one third of each batch rotates through enabled stages 7–10. Up to one sixth
+     previews later single-room stages through stage 6. The remainder mixes current, earlier
+     (25%) and hard training seeds (15%) with at least one current episode. Both cursors,
+     seed counters and the replay pool survive resume.
+   - On alternate rotations through stages 8–10 the teacher drives until entry into room two
+     or eight decisions. PPO starts from the resulting map, trail and detached recurrent state.
+     Forced choices still carry reward through GAE and train the critic. Actor losses, advantage
+     statistics and action histograms only count decisions with alternatives after guidance.
+   - Validation runs without guidance. Selection uses coverage, precision, true return after
+     departure, mission success and completion with return in stages 8–10, with deductions for
+     false arrivals, contacts and stalls. The coefficients in `train_policy.py` are experimental.
    - Stage advancement (`stage → stage + 1`) requires meeting explicit per-stage held-out
      validation thresholds (`min_iters`, `min_success_rate`, `min_coverage`, and
      `min_actual_home_rate` on stages 9–10).
@@ -165,10 +203,16 @@ targets directly from each `[64, 64]` truth solid grid:
 | 1 | `wallCos2` | `tanh` | `cos(2θ)` of wall tangent from 3×3 Sobel gradient on truth wall surfaces |
 | 2 | `wallSin2` | `tanh` | `sin(2θ)` of wall tangent (undirected mod 180°, smooth across 0/π) |
 | 3 | `cornerProb` | `sigmoid` | Wall-surface cells with strong 3×3 structure-tensor corner eigenvalues |
-| 4 | `openingProb` | `sigmoid` | Truth-free doorway/gap throats (0.15–0.95 m wide, ≥ 0.20 m open axis) |
+| 4 | `openingProb` | `sigmoid` | Simulator door cells on connected-v2, geometric gap proxy on older shards |
 | 5 | `isolatedObstacleProb` | `sigmoid` | Interior 8-connected solid components not touching crop border (area ≤ 196 cells) |
 | 6 | `uncertainty` | `sigmoid` | Predicts stop-gradient wall error `|sigmoid(wall_logit) - wall_target|` |
 
+- **Rare targets.** The connected-v2 profile stores row-major free cells within each labelled
+  passage and one approach cell on each side. Other layouts carry explicit empty lists so that
+  gaps between furniture are negatives. These labels are never inputs. Corners, passages and
+  isolated obstacles use masked focal BCE plus soft Dice on positive batches. Report positive
+  support and binned average precision alongside fixed-threshold F1. Resume rejects earlier
+  loss versions and mixed passage schemas.
 - **Exact dihedral augmentation:** flips (`x → -x`) negate `wallSin2`; odd 90° rotations negate
   both `(wallCos2, wallSin2)`.
 - **Sparse contact augmentation (`--sparse-aug-prob`, default `0.5`):** randomly applies spatial
@@ -233,7 +277,7 @@ python3 -m venv .venv-ml
 For joint use, first train and verify the map in §6.2. Set
 `export BB8_PHASE10_MAP="$PWD/tools/ml/artifacts/map-completer-v2"` before starting or resuming
 the policy. Without the variable the GRU uses only geometric features from the deterministic planner.
-The trainer records the map hash, reward v2, bridge v1 and feature/action versions in its checkpoints.
+The trainer records the map hash, reward v3, bridge v1 and feature/action versions in its checkpoints.
 The simulator and phone use the same `GeometryHints` adapter. The policy must match the map hash.
 See [doc 25](25-mission-evaluation.md) for paired evaluation. Run `bun tools/ml/bundle.ts` after
 changing canonical artifacts. Phone loading additionally requires corrected localization on the baseline
@@ -245,7 +289,7 @@ mapper and both gate statuses set to passed, with supporting evidence.
   --run-name p10-v1 \
   --bc-episodes 60 --bc-epochs 12 --bc-lr 1e-3 \
   --iterations 200 --episodes-per-iter 24 \
-  --discount-tau 60.0 --gae-lambda 0.95 --seq-len 32 \
+  --discount-tau 150.0 --gae-lambda 0.95 --seq-len 32 \
   --workers 4 --threads 2 --seed 1 \
   --export-dir tools/ml/artifacts/phase10-policy \
   --model-version 2.0.0

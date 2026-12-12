@@ -301,16 +301,16 @@ def derive_multitask_targets(solid_u8: np.ndarray) -> MultitaskTargets:
     lam_max = 0.5 * (trace + disc)
     corner = (wall_surface & (lam_min >= 0.15 * lam_max) & (lam_min >= 0.4)).astype(np.float32)
 
-    # 3. Openings / doorways: truth-free cells inside narrow gaps (0.15-0.70 m) with open throat.
-    max_span = 14
+    # 3. Openings / doorways: truth-free cells inside narrow gaps (0.15-0.95 m) with open throat.
+    max_span = 20
     d_left = _distance_to_solid_1d(solid, axis=1, direction=-1, max_dist=max_span)
     d_right = _distance_to_solid_1d(solid, axis=1, direction=1, max_dist=max_span)
     d_up = _distance_to_solid_1d(solid, axis=0, direction=-1, max_dist=max_span)
     d_down = _distance_to_solid_1d(solid, axis=0, direction=1, max_dist=max_span)
     h_span = d_left + d_right
     v_span = d_up + d_down
-    h_opening = (d_left <= max_span) & (d_right <= max_span) & (h_span >= 3) & (h_span <= max_span) & (d_up >= 4) & (d_down >= 4)
-    v_opening = (d_up <= max_span) & (d_down <= max_span) & (v_span >= 3) & (v_span <= max_span) & (d_left >= 4) & (d_right >= 4)
+    h_opening = (d_left <= max_span) & (d_right <= max_span) & (h_span >= 4) & (h_span <= max_span) & (d_up >= 4) & (d_down >= 4)
+    v_opening = (d_up <= max_span) & (d_down <= max_span) & (v_span >= 4) & (v_span <= max_span) & (d_left >= 4) & (d_right >= 4)
     opening = (free & (h_opening | v_opening)).astype(np.float32)
 
     # 4. Isolated interior obstacles (table legs, pillars, boxes).

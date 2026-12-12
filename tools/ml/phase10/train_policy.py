@@ -52,6 +52,7 @@ from export import export_phase10_model, write_phase10_reference  # noqa: E402
 from models import (  # noqa: E402
     ACTION_COUNT,
     ACTIONS,
+    CANDIDATE_DIM,
     CANDIDATE_SLOTS,
     FEATURE_DIM,
     GLOBAL_DIM,
@@ -466,57 +467,25 @@ def run_behavior_cloning(
     episodes: list[EpisodeTrajectory],
     gen: torch.Generator,
 ) -> dict[str, Any]:
-    """Fit recurrent actor to privileged teacher actions and pretrain asymmetric critic on returns."""
-    # Compute discounted MC returns per episode for critic warm start.
-    chunks: list[SequenceChunk] = []
-    total_steps = 0
-    for ep in episodes:
-        T = ep.length
-        if T == 0:
-            continue
-        total_steps += T
-        gammas = time_discount(ep.dts, args.discount_tau)
-        mc_ret = np.zeros((T,), dtype=np.float32)
-        g = 0.0
-        for t in reversed(range(T)):
-            g = float(ep.rewards[t]) + float(gammas[t]) * (0.0 if ep.dones[t] else g)
-            mc_ret[t] = g
-        # Use full-episode chunks up to seq_len; chunk 0 starts at zero hidden state and subsequent
-        # chunks refresh hidden state on the fly via full-episode unroll below, so here we keep
-        # chunks of length seq_len with exact episode-start boundaries for clean BC.
-        for start in range(0, T, args.seq_len):
-            end = min(start + args.seq_len, T)
-            n = end - start
-            f_buf = np.zeros((args.seq_len, FEATURE_DIM), dtype=np.float32)
-            m_buf = np.zeros((args.seq_len, CANDIDATE_SLOTS), dtype=np.uint8)
-            p_buf = np.zeros((args.seq_len, PRIVILEGED_DIM), dtype=np.float32)
-            a_buf = np.zeros((args.seq_len,), dtype=np.int64)
-            ret_buf = np.zeros((args.seq_len,), dtype=np.float32)
-            sm_buf = np.zeros((args.seq_len,), dtype=np.float32)
-            f_buf[:n] = ep.features[start:end]
-            m_buf[:n] = ep.mask[start:end]
-            p_buf[:n] = ep.privileged[start:end]
-            a_buf[:n] = ep.actions[start:end]
-            ret_buf[:n] = mc_ret[start:end]
-            sm_buf[:n] = 1.0
-            if n < args.seq_len:
-                m_buf[n:, 0] = 1
-            chunks.append(SequenceChunk(
-                features=f_buf,
-                mask=m_buf,
-                privileged=p_buf,
-                actions=a_buf,
-                teacher=a_buf.copy(),
-                old_log_probs=np.zeros((args.seq_len,), dtype=np.float32),
-                advantages=np.zeros((args.seq_len,), dtype=np.float32),
-                returns=ret_buf,
-                step_mask=sm_buf,
-                h_actor_0=np.zeros((POLICY_GRU_HIDDEN,), dtype=np.float32),
-                h_critic_0=np.zeros((POLICY_GRU_HIDDEN,), dtype=np.float32),
-            ))
+    """Fit recurrent actor to privileged teacher actions and pretrain asymmetric critic on returns.
 
-    if not chunks:
-        return {'steps': 0, 'accuracy': 0.0, 'crossEntropy': 0.0, 'criticMse': 0.0}
+    Unrolls full episodes from zero hidden state (padded per minibatch with step_mask) so BPTT
+    during BC never introduces chunk-boundary hidden-state mismatch.
+    """
+    non_empty = [ep for ep in episodes if ep.length > 0]
+    total_steps = sum(ep.length for ep in non_empty)
+    if not non_empty:
+        return {'episodes': len(episodes), 'steps': 0, 'accuracy': 0.0, 'crossEntropy': 0.0, 'criticMse': 0.0}
+
+    mc_returns: list[np.ndarray] = []
+    for ep in non_empty:
+        gammas = time_discount(ep.dts, args.discount_tau)
+        ret = np.zeros((ep.length,), dtype=np.float32)
+        g = 0.0
+        for t in reversed(range(ep.length)):
+            g = float(ep.rewards[t]) + float(gammas[t]) * (0.0 if ep.dones[t] else g)
+            ret[t] = g
+        mc_returns.append(ret)
 
     for group in actor_opt.param_groups:
         group['lr'] = args.bc_lr
@@ -527,24 +496,51 @@ def run_behavior_cloning(
     critic.train()
     last_ce = 0.0
     last_mse = 0.0
+    ep_batch = max(1, min(args.minibatch_chunks, len(non_empty)))
     for _ in range(args.bc_epochs):
-        order = torch.randperm(len(chunks), generator=gen).tolist()
-        for start in range(0, len(order), args.minibatch_chunks):
-            mb = _stack_chunks(chunks, order[start:start + args.minibatch_chunks])
-            sm = mb['step_mask']
-            denom = sm.sum().clamp(min=1.0)
-            logits, _ = actor.forward_sequence(mb['features'], mb['mask'], mb['h_actor_0'], sm)
-            log_probs, _ = masked_log_softmax_and_entropy(logits, mb['mask'])
-            nll = -log_probs.gather(-1, mb['actions'].unsqueeze(-1)).squeeze(-1)
-            ce_loss = (nll * sm).sum() / denom
+        order = torch.randperm(len(non_empty), generator=gen).tolist()
+        for start in range(0, len(order), ep_batch):
+            sel = order[start:start + ep_batch]
+            b = len(sel)
+            max_t = max(non_empty[i].length for i in sel)
+            f_buf = np.zeros((b, max_t, FEATURE_DIM), dtype=np.float32)
+            m_buf = np.zeros((b, max_t, CANDIDATE_SLOTS), dtype=np.float32)
+            p_buf = np.zeros((b, max_t, PRIVILEGED_DIM), dtype=np.float32)
+            a_buf = np.zeros((b, max_t), dtype=np.int64)
+            r_buf = np.zeros((b, max_t), dtype=np.float32)
+            sm_buf = np.zeros((b, max_t), dtype=np.float32)
+            for row, ep_idx in enumerate(sel):
+                ep = non_empty[ep_idx]
+                t_len = ep.length
+                f_buf[row, :t_len] = ep.features
+                m_buf[row, :t_len] = ep.mask.astype(np.float32)
+                p_buf[row, :t_len] = ep.privileged
+                a_buf[row, :t_len] = ep.actions
+                r_buf[row, :t_len] = mc_returns[ep_idx]
+                sm_buf[row, :t_len] = 1.0
+                if t_len < max_t:
+                    m_buf[row, t_len:, 0] = 1.0
+
+            f_t = torch.from_numpy(f_buf)
+            m_t = torch.from_numpy(m_buf)
+            p_t = torch.from_numpy(p_buf)
+            a_t = torch.from_numpy(a_buf)
+            r_t = torch.from_numpy(r_buf)
+            sm_t = torch.from_numpy(sm_buf)
+            denom = sm_t.sum().clamp(min=1.0)
+
+            logits, _ = actor.forward_sequence(f_t, m_t, None, sm_t)
+            log_probs, _ = masked_log_softmax_and_entropy(logits, m_t)
+            nll = -log_probs.gather(-1, a_t.unsqueeze(-1)).squeeze(-1)
+            ce_loss = (nll * sm_t).sum() / denom
 
             actor_opt.zero_grad(set_to_none=True)
             ce_loss.backward()
             nn.utils.clip_grad_norm_(actor.parameters(), args.max_grad_norm)
             actor_opt.step()
 
-            values, _ = critic.forward_sequence(mb['features'], mb['mask'], mb['privileged'], mb['h_critic_0'], sm)
-            v_loss = (((values - mb['returns']) ** 2) * sm).sum() / denom
+            values, _ = critic.forward_sequence(f_t, m_t, p_t, None, sm_t)
+            v_loss = (((values - r_t) ** 2) * sm_t).sum() / denom
             critic_opt.zero_grad(set_to_none=True)
             v_loss.backward()
             nn.utils.clip_grad_norm_(critic.parameters(), args.max_grad_norm)
@@ -563,9 +559,7 @@ def run_behavior_cloning(
     ce_sum = 0.0
     action_type_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
     with torch.no_grad():
-        for ep in episodes:
-            if ep.length == 0:
-                continue
+        for ep in non_empty:
             f_t = torch.from_numpy(ep.features).unsqueeze(0)
             m_t = torch.from_numpy(ep.mask.astype(np.float32)).unsqueeze(0)
             a_t = torch.from_numpy(ep.actions).unsqueeze(0)
@@ -576,7 +570,8 @@ def run_behavior_cloning(
             ce_sum += float((-lp.gather(-1, a_t.unsqueeze(-1)).squeeze(-1)).sum().item())
             total += ep.length
             for t_idx, slot in enumerate(ep.actions.tolist()):
-                one_hot = ep.features[t_idx, GLOBAL_DIM + slot * 24:GLOBAL_DIM + slot * 24 + ACTION_COUNT]
+                base = GLOBAL_DIM + slot * CANDIDATE_DIM
+                one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
                 if one_hot.max() > 0.5:
                     action_type_hist[int(np.argmax(one_hot))] += 1
 
@@ -700,7 +695,8 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
     action_type_hist = np.zeros(ACTION_COUNT, dtype=np.int64)
     for ep in episodes:
         for t_idx, slot in enumerate(ep.actions.tolist()):
-            one_hot = ep.features[t_idx, GLOBAL_DIM + slot * 24:GLOBAL_DIM + slot * 24 + ACTION_COUNT]
+            base = GLOBAL_DIM + slot * CANDIDATE_DIM
+            one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
             if one_hot.max() > 0.5:
                 action_type_hist[int(np.argmax(one_hot))] += 1
 

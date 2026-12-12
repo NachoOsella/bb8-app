@@ -6,7 +6,7 @@ The owner asked for a full UI/UX redo: the app felt saturated, cramped and full 
 covers the whole redesign after its foundation; the foundation itself (tokens, primitives, skeleton,
 global notices, `PARENT` navigation, the two runtime notices) is in
 [`2026-12-12-ui-foundation.md`](2026-12-12-ui-foundation.md) and is not repeated here.
-Decision: [ADR-048](../../docs/01-decisions.md). Branch `feat/ui-redesign`.
+Decision: [ADR-049](../../docs/01-decisions.md). Branch `feat/ui-redesign`.
 
 ## Process
 
@@ -25,7 +25,7 @@ Decision: [ADR-048](../../docs/01-decisions.md). Branch `feat/ui-redesign`.
 4. **Independent review** of the merged screens against the design, the density budget and the
    multi-finger rule, then a polish pass (shared Menu button, disabled primary loses its fill, each
    error banner clears only its own error, the top bar's title height).
-5. **Docs** (this session): ADR-048, doc 09 rewritten from the code, the manual phone test, and every
+5. **Docs** (this session): ADR-049, doc 09 rewritten from the code, the manual phone test, and every
    doc that named old controls.
 
 Screenshots came from a web preview harness (react-native-web with a simulated runtime) kept
@@ -34,7 +34,7 @@ harness is part of the project.
 
 ## Changes (docs)
 
-- `docs/01-decisions.md`: ADR-048 (ADR-047 is taken by the open gamepad PR). ADR-022's status says
+- `docs/01-decisions.md`: ADR-049 (ADR-047 and ADR-048 went to the Spatial v2 preview and the gamepad, merged first). ADR-022's status says
   its HUD look is superseded (steering stays); ADR-023's says its Aim now cue became the hint + outlined Aim.
 - `docs/09-map-ui.md`: Screens table, navigation (tree, `PARENT`, inner Back, robot-only fallback),
   skeleton, global notices table, Drive, Map sheet (HUD card, Follow / Fit / More, pose line, toasts,
@@ -79,6 +79,6 @@ harness is part of the project.
 
 1. Run the UI redesign phone test, then the older tests that touch the UI (hud-steering, drive-feel,
    phase-9-ml) with their new wording.
-2. After a week of use, decide whether Patrol returns to Drive (ADR-048).
-3. Wire the gamepad PR into the status cluster's reserved `gamepad` slot.
+2. After a week of use, decide whether Patrol returns to Drive (ADR-049).
+3. ~~Wire the gamepad PR into the status cluster's `gamepad` slot.~~ Done when main (with PR 14) was merged in: Drive shows a **Gamepad** chip there.
 4. Delete the unused old components and, if wanted, the unused motion tokens or their animations.

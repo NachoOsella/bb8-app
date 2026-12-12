@@ -37,7 +37,8 @@ export function MapOptions({ layers, onLayer, onRooms, onAtHome, onClearMap, onD
   const room = useRuntimeSnapshot(snapshot => snapshot.room?.name ?? null);
   const hasParticles = useRuntimeSnapshot(snapshot => snapshot.mapParticles !== null);
   const hasGuesses = useRuntimeSnapshot(snapshot => snapshot.phase10?.hypothesisGeometry !== undefined);
-  const rlAvailable = useRuntimeSnapshot(snapshot => snapshot.rlAvailable === true);
+  // Classic / RL is for classic Explore; with smarter exploring (or the Spatial v2 preview) it does not apply.
+  const rlAvailable = useRuntimeSnapshot(snapshot => snapshot.rlAvailable === true && !snapshot.phase10Autonomy);
   const shown = LAYERS.filter(({ layer }) => (layer !== 'particles' || hasParticles) && (layer !== 'hypotheses' || hasGuesses));
 
   // Registered after the sheet's own handler, so it runs first (React Native calls the newest first).

@@ -215,11 +215,12 @@ function Candidate({ rank, candidate: c }: { rank: number; candidate: Phase10Top
 /** Phase 10 autonomy (doc 23, 13B in doc 09): intent, confidence, recovery, return plan and the top alternatives. */
 function Phase10() {
   const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  const preview = useRuntimeSnapshot(snapshot => snapshot.spatialPreviewAvailable);
   const state = useRuntimeSnapshot(snapshot => snapshot.phase10);
   if (!on && !state) return null;
   return (
     <>
-      <SectionHeading>Smarter exploring (Phase 10)</SectionHeading>
+      <SectionHeading>{preview ? 'Spatial v2 AI preview' : 'Smarter exploring (Phase 10)'}</SectionHeading>
       <View accessible style={styles.block}>
         <Body color={colors.textPrimary} style={styles.gap}>
           {on ? (state ? intentLine(state) : 'Ready. It starts with Explore.') : 'Off'}
@@ -227,6 +228,7 @@ function Phase10() {
         {state && (
           <>
             <Value name="Stage, intent" value={`${state.stage}, ${state.intent}`} />
+            {preview && <Value name="Decided by" value={state.usedPolicy ? 'Spatial v2' : 'Rules or guard'} />}
             <Value name="Confidence" value={`${measure(state.confidence * 100)}%`} />
             <Value name="Recovery" value={state.recoveryLevel ? `Level ${state.recoveryLevel}` : 'None'} />
             <Value name="Budget reserve" value={`${measure(state.budgetReserve * 100)}%`} />

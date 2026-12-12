@@ -2,7 +2,7 @@
 
 > The [experimental autonomy HUD card](23-autonomy.md) reports the current intent, target, pending zones and confidence. An estimated arrival does not confirm charging.
 
-The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`. The look and structure are the **Quiet cockpit** (ADR-048): one skeleton for every screen, global safety notices, at most three keys in the action row, and the rules in [Visual direction](#visual-direction-quiet-cockpit).
+The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`. The look and structure are the **Quiet cockpit** (ADR-049): one skeleton for every screen, global safety notices, at most three keys in the action row, and the rules in [Visual direction](#visual-direction-quiet-cockpit).
 
 ## Screens
 
@@ -20,7 +20,7 @@ The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sen
 
 ### Navigation
 
-There are no tabs and no navigation library (ADR-048). The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**. Each sheet has a fixed parent (`PARENT` in `sheets/Sheet.tsx`):
+There are no tabs and no navigation library (ADR-049). The connection state picks the screen (Drive while ready, Connect otherwise), and `AppShell` holds at most one open **sheet**. Each sheet has a fixed parent (`PARENT` in `sheets/Sheet.tsx`):
 
 ```text
  Connect (no robot)                          Drive (robot ready)
@@ -45,7 +45,7 @@ Every screen is one column (`components/Faceplate.tsx`):
 
 | Zone | Content |
 |---|---|
-| **Top bar** (`TopBar`) | Title (truncates first), the **status cluster** and one trailing button (Menu on Drive and Connect, `×` on a top sheet, `‹ Parent` on a child sheet, nothing while aiming). The cluster is information only: recording dot and clock, battery dot and word (Charging, OK, Low, Critical; never color alone), and a reserved `gamepad` slot that nothing fills yet. The voltage is in the Menu's context line and Diagnostics. |
+| **Top bar** (`TopBar`) | Title (truncates first), the **status cluster** and one trailing button (Menu on Drive and Connect, `×` on a top sheet, `‹ Parent` on a child sheet, nothing while aiming). The cluster is information only: recording dot and clock, battery dot and word (Charging, OK, Low, Critical; never color alone), and, on Drive, **Gamepad** while a Bluetooth gamepad is connected (ADR-048; TalkBack reads its name). The voltage is in the Menu's context line and Diagnostics. |
 | **Notice slot** | One global banner, else the screen's own hint (Drive's Aim hint), else nothing (it then takes no room). |
 | **Stage** | The screen's content. It takes the room left, gives it up to banners, large text and short phones, and clips; the deck never gives up room. |
 | **Action row** | Up to three `Button`s, at most one primary. A question borrows it for its two answers. |
@@ -268,9 +268,24 @@ BB-8 seen from above, in the middle of the dial: put a finger anywhere on the di
 
 Everything that moves is a Reanimated shared value; driving renders no React.
 
+## Gamepad
+
+A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-048). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad** in the top bar, next to the battery status, and TalkBack reads the pad's name. The pad also drives while a sheet is open. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
+
+| Control | Action |
+|---|---|
+| Left stick | Drive, like the dial: tilt sets the speed up to the Top speed. Release to stop. Touching it during Patrol or autonomy takes over, as the dial does. |
+| Circle (red) | STOP, and cancels Patrol or autonomy. While aiming: Cancel. |
+| Cross | Aim. While aiming: Set forward. The left stick turns BB-8 while aiming. |
+| Triangle | Go home. |
+| Square | Patrol on or off. |
+| D-pad up / down | Next or previous Top speed (Slow, Medium, Fast). |
+
+After Circle, Cross, Triangle or starting Patrol, let the stick come back to center before driving again, so a pushed stick cannot undo a STOP or take over the moment autonomy starts. BB-8 also stops when the pad disconnects, the app leaves the foreground, the Drive screen closes, or a pushed stick sends nothing for 5 s. The native side is the local module `app/modules/bb8-gamepad`; `runtime/gamepad.ts` holds the mapping and `ui/hooks/useGamepad.ts` connects them. An APK built without the module has no gamepad and nothing else changes.
+
 ## Visual direction: Quiet cockpit
 
-The app is a dark cockpit console, after Star Wars, chosen by the user on 2026-12-10 (ADR-022) and redone on 2026-12-12 as the **Quiet cockpit** (ADR-048) because every screen read as saturated, cramped and full of buttons. The pinned rails, white pins, hexagons, two-pin keys and caps labels are retired; grouping is done by space. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`; components: `app/src/ui/components/`. The design was checked against Anthropic's public `frontend-design` skill and two anti-slop checklists (rand/cc-polymath `anti-slop`, UIZZE `anti-ui-slop`): spend boldness in one place, structure must carry information, no invented controls or data.
+The app is a dark cockpit console, after Star Wars, chosen by the user on 2026-12-10 (ADR-022) and redone on 2026-12-12 as the **Quiet cockpit** (ADR-049) because every screen read as saturated, cramped and full of buttons. The pinned rails, white pins, hexagons, two-pin keys and caps labels are retired; grouping is done by space. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`; components: `app/src/ui/components/`. The design was checked against Anthropic's public `frontend-design` skill and two anti-slop checklists (rand/cc-polymath `anti-slop`, UIZZE `anti-ui-slop`): spend boldness in one place, structure must carry information, no invented controls or data.
 
 **Principles.**
 

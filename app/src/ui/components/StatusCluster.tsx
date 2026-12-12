@@ -8,9 +8,8 @@ import { StatusChip, type StatusVariant } from './StatusChip';
 
 type Props = {
   /**
-   * Reserved for the gamepad indicator (inventory G9), which the open gamepad pull request adds to
-   * Drive: pass its chip here, e.g. `<StatusChip variant="ok" text="Gamepad" />`. It comes first, and
-   * is the first to give up its word when the bar runs out of room. Nothing passes it today.
+   * The gamepad indicator (ADR-048): Drive passes `<StatusChip variant="ok" text="Gamepad" />` while
+   * a pad is connected, with the pad's name in its accessibility label. It comes first.
    */
   gamepad?: ReactNode;
 };

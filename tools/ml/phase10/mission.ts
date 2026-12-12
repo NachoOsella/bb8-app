@@ -1331,19 +1331,10 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
         step.features = Array.from(features);
         step.mask = Array.from(mask);
         if (v2Builder) {
-          const context = exploreRef?.lastDecisionContext;
-          if (!context) throw new Error('Spatial v2 observation needs the Phase 10 decision context');
+          const source = exploreRef?.spatialObservationSource(features, mask);
+          if (!source) throw new Error('Spatial v2 observation needs the Phase 10 decision context');
           v2Builder.build({
-            pose: context.pose,
-            nowMs: context.nowMs,
-            grid: context.grid,
-            memory: exploreRef!.memory,
-            hypotheses: exploreRef!.hypotheses,
-            v1Features: features,
-            mask,
-            candidates: context.plan.candidates,
-            remainingS: context.plan.remainingS,
-            costMapRes: context.costMapRes,
+            ...source,
             orientation: typeof options.observationV2 === 'string' ? options.observationV2 : undefined,
           });
           step.obsV2 = v2Builder.pack();

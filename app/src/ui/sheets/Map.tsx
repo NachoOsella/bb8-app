@@ -223,6 +223,7 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
 function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => void }) {
   const runtime = useRuntime();
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
+  const spatialPreview = useRuntimeSnapshot(snapshot => snapshot.spatialPreviewAvailable && snapshot.phase10Autonomy);
   const goHome = (
     <Button
       label="Go home"
@@ -251,8 +252,9 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
       return (
         <>
           <Button
-            label="Explore"
+            label={spatialPreview ? 'Explore (AI)' : 'Explore'}
             variant="primary"
+            accessibilityLabel={spatialPreview ? 'Explore with the Spatial v2 AI preview' : undefined}
             accessibilityHint="BB-8 maps the room by itself until you stop it or touch the joystick"
             onPress={() => begin(() => runtime.startExplore(), 'Can’t explore right now')}
             style={styles.key}

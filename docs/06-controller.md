@@ -92,7 +92,7 @@ Connecting makes BB-8's current facing heading 0, so the app always knows where 
 | `'room'` (default) | Steer from **Me** | 0, the way BB-8 faced on connecting, until aiming sets it, as in Sphero's own apps; with **Follow my phone** on, it also turns with the phone (below) |
 | `'robot'` | Steer from **BB-8** | BB-8's heading when the finger landed |
 
-**The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. In `'robot'`, the frame follows BB-8 again once the finger lifts. Every connection starts in `'room'` with the frame at 0 and `aligned: false`; Drive then shows an Aim hint in its notice slot and outlines the **Aim** key, without blocking driving (ADR-048).
+**The frame never changes while the finger is down.** Reading it again as BB-8 turns would make a sideways push spin it forever. In `'robot'`, the frame follows BB-8 again once the finger lifts. Every connection starts in `'room'` with the frame at 0 and `aligned: false`; Drive then shows an Aim hint in its notice slot and outlines the **Aim** key, without blocking driving (ADR-049).
 
 Aiming sets the `'room'` frame:
 

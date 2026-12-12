@@ -6,23 +6,25 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
-**2026-12-12 — UI redesign, the Quiet cockpit (ADR-048).** Every screen now shares one skeleton
+**2026-12-12 — UI redesign, the Quiet cockpit (ADR-049).** Every screen now shares one skeleton
 (top bar with status, global notice slot, stage, at most three keys, and STOP plus the dial), safety
 banners show on every screen, the Menu replaces Setup, Patrol moved to the Map, and the HUD look
 (rails, hexagons, caps labels) is gone ([doc 09](09-map-ui.md)). Checked in a web preview harness kept
 outside the repo; nothing on a phone yet: [UI redesign phone test](manual-tests/ui-redesign.md).
 
-**2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
-(ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
-policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
-67 critical tests (< 1 s), `check:phase10`, `check:sim` and `check:ml-bundle` pass. No paired
-benchmark, no long training and no robot session has been run. See §Phases 11–13 below.
-Later the same day: geometry hints are applied at evidence points on phone and simulator, the
-recovery ladder sees real telemetry age, loop closure has a capped offline correction, and
-`heuristic-p10` (the frozen pre-Phase-11 planner, ADR-043) exists. Wave 6A recovered the initial coverage
-loss on three validation blocks, with higher contact counts and one fewer actual home arrival
-on the second block ([doc 25 §6.6](25-mission-evaluation.md#66-wave-6a-diagnosis-and-paired-validation)).
-Phase 13B is in code; its phone check is pending.
+**2026-12-12 — Gamepad driving in code.** A Bluetooth gamepad (PS4 DualShock 4) drives BB-8 from
+the Drive screen through the local `bb8-gamepad` Expo module (ADR-048, [doc 09](09-map-ui.md#gamepad)).
+Needs an APK rebuild; the [phone test](manual-tests/gamepad.md) is open.
+
+**2026-12-12 — Phase 11 planner benchmark and offline retraining.** The Phase 11 planner
+modules (ADR-034–ADR-039) run inside the Phase 10 opt-in, still off by default. The 18-stage
+paired validation found better coverage and connected-zone completion than frozen pre-Phase-11,
+but about 41 additional contacts per mission and no clear true-return gain. Phase 12 spatial v2
+and DAgger were run offline alongside the new map and GRU. See simulator results and gate verdicts
+in [doc 27](27-phase11-rig-training.md). Spatial v2 is the default for Explore in development builds only (ADR-047). Production
+is unchanged; the [phone test](manual-tests/spatial-v2-preview.md) is open. Typecheck, lint,
+69 critical tests, simulator, baseline determinism, model bundle, Phase 12C and full Python checks
+passed. Phase 13B phone checks and the Phase 13A physical calibration remain open.
 
 **2026-12-12 — Phase 10 offline training.** [Training record](26-phase10-training-record.md),
 [autonomy](23-autonomy.md), [evaluation](25-mission-evaluation.md), and
@@ -197,7 +199,7 @@ All numeric criteria are design gates, not verified results. Parameter counts, o
 - [x] Three short-experiment tracks in the simulator: localization and return home ([21a](21a-research-a-localization-experiments.md)), exploration ([22a](22a-research-b-exploration-experiments.md)), driving ([20a](20a-research-c-driving-experiments.md)).
 - [x] **Better localization & return home** (ADR-030): simulator gate passed, return home 63.3% → 96.7%; one switch (Menu → Experimental → Better return home), off by default ([doc 21](21-localization-return-home.md)).
 - [x] Assisted driving (ADR-029): trained once, simulator gate failed, shipped inactive and hidden ([doc 20](20-assisted-driving.md)).
-- [x] The brain loop survives a frozen phone and every stop shows a reason (ADR-031; since ADR-048 as a global banner on every screen); the v0.5.0 report of modes standing still on the robot.
+- [x] The brain loop survives a frozen phone and every stop shows a reason (ADR-031; since ADR-049 as a global banner on every screen); the v0.5.0 report of modes standing still on the robot.
 - [ ] Phone tests: [localization and return home](manual-tests/localization-return-home.md), the autonomy stops step of the [Phase 6 test](manual-tests/phase-6-autonomy.md). **Nothing has run on the robot.**
 
 ## Phase 10 — Experimental autonomy (SIM + PC + PHONE)
@@ -242,13 +244,13 @@ evidence (the guide's planned "promotion protocol" ADR) is not decided yet (Q31)
 
 ## UI redesign — Quiet cockpit (SIM + PHONE)
 
-Asked by the owner because the UI felt saturated, cramped and full of buttons (ADR-048, [doc 09](09-map-ui.md)).
+Asked by the owner because the UI felt saturated, cramped and full of buttons (ADR-049, [doc 09](09-map-ui.md)).
 
 - [x] Foundation: tokens, `Button` / `Segmented` / `ToggleRow` / `ListRow` / `Notice` / `TopBar`, the `Faceplate` skeleton, STOP as an octagon, the dial with two sizes and no remount, global notices (`ui/notices.ts`) and the two new runtime notices (critical-battery stop, Patrol time limit), `PARENT` navigation.
 - [x] Drive and Connect; Map, Map options and Rooms (with Rename); Menu (with the offline Menu), Personality, Stats and Diagnostics.
 - [x] Independent review of the screens against the design and the density budget; screenshots from the web preview harness (outside the repo).
 - [ ] [Phone test](manual-tests/ui-redesign.md): STOP on every screen, multi-finger use, sheets never stopping BB-8, Back order, global banners, TalkBack, font scale 1.3, a 360 × 700 phone. **Not run.**
-- [ ] Decide after a week of use whether Patrol should come back to Drive (ADR-048).
+- [ ] Decide after a week of use whether Patrol should come back to Drive (ADR-049).
 
 ---
 

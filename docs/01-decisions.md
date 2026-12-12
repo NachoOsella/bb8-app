@@ -190,7 +190,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 ## ADR-022 — Steer from BB-8's own front, and a Star Wars HUD look
 
-- **Status:** Accepted (2026-12-10); default steering superseded by ADR-023; the HUD look superseded by ADR-048 (Quiet cockpit). The steering frame, heading 0 at connect and the back light stay.
+- **Status:** Accepted (2026-12-10); default steering superseded by ADR-023; the HUD look superseded by ADR-049 (Quiet cockpit). The steering frame, heading 0 at connect and the back light stay.
 - **Context:** The user reported that driving is hard because they never know which way is BB-8's front: pushing the stick up always meant heading 0, an arbitrary direction until aimed, and nothing on screen or on the robot showed the front. They asked for a control that rotates with the robot and for a full redesign with a Star Wars look, from a reference image (dark sci-fi console: thin pinned lines, hexagons, coral data, cream numbers).
 - **Decision:**
   - The joystick is read from a **frame**. By default (`steering: 'robot'`) pushing up drives BB-8 the way it already faces, and the dial turns with it. The frame is taken once per touch and held until the finger lifts. `steering: 'room'` ("Me" on screen) keeps up pointing away from the driver; it requires aiming.
@@ -206,7 +206,7 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
 
 ## ADR-023 — Steer from the driver by default, with a joystick centered where the finger lands
 
-- **Status:** Accepted (2026-12-10). Amends ADR-022. The **Aim now** cue became a notice-slot hint and an outlined Aim key in ADR-048.
+- **Status:** Accepted (2026-12-10). Amends ADR-022. The **Aim now** cue became a notice-slot hint and an outlined Aim key in ADR-049.
 - **Context:** After driving the ADR-022 build, the user reported that control is "horrible" and unintuitive. Under its default, every touch redefined which way up goes, following a ball whose head floats freely. In the recorded session (`20261210-170019-manual.ndjson`, `BB-533B`) the thumb also landed 32–48% off-center several times, with the eyes on BB-8, which drove it off in an unintended direction at once.
 - **Decision:**
   - `steering: 'room'` ("Me") is the default on every connection, with `roomFrame = 0`: up is always the same way across the room. Until BB-8 is aimed, that is the way it faced on connecting, and Drive shows a cue with **Aim now** that does not block driving. `'robot'` stays as an option.
@@ -744,13 +744,44 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Consequences:** Trainer v5 requires fresh runs. Selection can differ from the previous composite. No weights or release gates change.
 - **Affected docs:** [Training §8.7](24-training.md#87-trainer-v5-audit), [evaluation §3](25-mission-evaluation.md#3-teacher-and-credit-assignment).
 
-## ADR-048 — Quiet cockpit: a driving-first UI with one screen skeleton, global safety notices and a calmer look
+## ADR-047 — Spatial v2 as the development Explore preview, not a release default
+
+- **Status:** Accepted for development builds only. No release or physical validation gate changes.
+- **Context:** The Phase 11 rig run selected a spatial v2 research policy, with no convincing final
+  coverage or contact improvement. The project owner chose spatial v2 for the next hands-on trial.
+- **Decision:** In the native development build, Explore selects the spatial v2 preview by default.
+  A connection never initiates motion. The same observation adapter and feature builder serve the
+  simulator and phone. The preview loads the exact matched map/policy exports from the Phase 11 run
+  (see PR #13); checks their schema and hashes, uses corrected baseline localization, and returns
+  only a legal high-level slot. All STOP, lift, battery, telemetry and action guards still apply.
+  The previews' manifests keep both activation gates pending. Invalid weights, inference failure,
+  latency over budget, or loss of corrected localization fall back to the deterministic Phase 11
+  planner for that session. Setup can turn the preview off and return to Classic.
+- **Release boundary:** Production does not receive preview bundles from its composition root or
+  relax either gate. Classic remains the release default. Reconnect never resumes motion.
+- **Trade-off:** Inference and BLE behavior have not been tested on a physical BB-8. Use the
+  [development smoke checklist](manual-tests/spatial-v2-preview.md) before collecting sessions.
+
+## ADR-048 — Bluetooth gamepad driving through a local Expo module
+
+- **Status:** Accepted
+- **Date:** 2026-12-12
+- **Context:** The developer wants to drive BB-8 with a PS4 DualShock 4 paired to the phone over Bluetooth. Android delivers gamepad sticks as `MotionEvent`s (`SOURCE_JOYSTICK`) and buttons as `KeyEvent`s to the activity's window; React Native exposes neither. Android only reports a stick when it moves, so a held stick is silent, and Android's own Back action fires on the pad's circle button (`BUTTON_B`).
+- **Decision:** A local Expo module, `app/modules/bb8-gamepad` (Kotlin, autolinked from `modules/`), wraps the activity's `Window.Callback` while JS listens. It turns the left stick into `onStick`, standard buttons and the D-pad hat into `onButton` with PlayStation names, and connected pads into `onControllers`, and consumes those events so circle is not Back. A pure `runtime/gamepad.ts` (`GamepadDriver`) maps them onto the same runtime intents as the touch controls: left stick drives (deadzone 0.15, resent every 175 ms); circle = STOP (or cancel Aim); cross = Aim (then Set forward), with the left stick turning BB-8 at up to 120°/s while aiming; triangle = Return home; square = Patrol on/off; D-pad up/down = next/previous Speed stop. After circle, cross, triangle or starting Patrol the stick must return to center before it drives again, so a pushed, jittering stick cannot undo a STOP or cancel autonomy the moment it starts. Centering the stick, the pad disconnecting, the app leaving the foreground or the Drive screen closing stops BB-8. A deflected stick that reports nothing for 5 s also stops it (any movement resumes), in case the pad died before Android noticed. The module is loaded with `requireOptionalNativeModule`, so a build without it simply has no gamepad.
+- **Rejected alternatives:**
+  - *A third-party gamepad library:* the few React Native ones are unmaintained or keys-only (no analog axes), and each adds a dependency to vet; the needed native code is under 200 lines.
+  - *Overriding `dispatchGenericMotionEvent` in `MainActivity` with a config plugin:* edits generated code by text matching, which breaks more easily on Expo upgrades than wrapping the window callback at runtime.
+  - *Right stick or triggers for throttle:* the Speed stops and stick tilt already set speed; one stick keeps the Sphero Aim driving model.
+- **Consequences:** Native code changes, so the APK must be rebuilt. Button positions follow Android's standard layout, which a DualShock 4 matches on Android 10 and later; older Android versions may swap buttons. The 5 s silence stop can interrupt a long, perfectly still full-tilt push. Untested on a phone and a real pad ([manual test](manual-tests/gamepad.md)).
+- **Affected docs:** [doc 09 §Gamepad](09-map-ui.md#gamepad), [manual test](manual-tests/gamepad.md), [roadmap](13-roadmap.md#current-status).
+
+## ADR-049 — Quiet cockpit: a driving-first UI with one screen skeleton, global safety notices and a calmer look
 
 - **Status:** Accepted (2026-12-12). Supersedes the look part of ADR-022 (the HUD); ADR-022's steering stays as amended by ADR-023. Replaces ADR-023's **Aim now** cue with a notice and an outlined Aim key.
 - **Date:** 2026-12-12
 - **Context:** The owner asked for a full UI/UX redo because the app felt saturated, cramped and full of buttons. Counted in the code on a 360 × 780 dp phone: Drive showed 12 targets at rest and 16 while recording; the Map sheet 17–19 (8 chips, a mode badge, a 3-line Phase 10 strip, two key rows) over a map of about 360 × 213 dp. Every element had the same treatment (outlined key with two white pins, caps label, pinned rail), so nothing led. Safety information lived in the wrong place: why autonomy stopped, a lift and a lost position showed only inside the Map, for 4 s; critical battery stopped Patrol with no message; every sheet hid the battery. Disconnect sat beside Stats and Setup with no confirmation, though it forgets an unsaved map. Half the driving controls (Drive keys, speed switch, Aim cue) did not work with a thumb on the stick. The redo was designed by parallel agents (inventory, critique, information architecture, visual system) and checked against Anthropic's public `frontend-design` skill and two anti-slop checklists (rand/cc-polymath `anti-slop`, UIZZE `anti-ui-slop`): spend boldness in one place, structure must carry information, no caps eyebrow labels, no `A · B · C` meta strings, no cards in cards, no invented controls, motion only in answer to a person.
 - **Decision:**
-  - **One skeleton for every screen** (`components/Faceplate.tsx`): top bar (title, status cluster, one trailing button) → notice slot → stage → action row (at most three `Button`s, at most one primary) → deck. The status cluster is information only: recording dot and clock, battery dot and word (Charging, OK, Low, Critical; the voltage moved to Diagnostics and the Menu), and a reserved, empty `gamepad` slot.
+  - **One skeleton for every screen** (`components/Faceplate.tsx`): top bar (title, status cluster, one trailing button) → notice slot → stage → action row (at most three `Button`s, at most one primary) → deck. The status cluster is information only: recording dot and clock, battery dot and word (Charging, OK, Low, Critical; the voltage moved to Diagnostics and the Menu), and, on Drive, a **Gamepad** chip while a pad is connected (ADR-048).
   - **The deck.** STOP is a 96 dp red octagon (88 below 760 dp), the only octagon and the only red fill, at the same bottom-left place on every connected screen and sheet; it fires on touch-down, answers TalkBack's activate and buzzes 20 ms. The dial stays mounted at the same tree position while connected and has two sizes, full on Drive and compact (168 dp) under any sheet; Joystick and AimDial take the size as a prop and re-measure without remounting, because unmounting stops BB-8 and ends Patrol.
   - **Density budget**, a rule: Drive at rest at most 5 targets outside the dial and STOP (6 while BB-8 drives itself), the Map Follow / Fit / More plus at most three keys and the map itself, a sheet one primary plus its rows. What breaks it moves to a sheet.
   - **Global notices** (`ui/notices.ts`, a pure function of the snapshot): one sticky banner at a time by priority on Drive, the Map and every sheet (reconnecting; lifted with **I'm at home**; why autonomy stopped; `lastError`; recording problem; lost position; estimated arrival; critical battery; low battery once per connection). Two new runtime notices so no stop is silent (ADR-031): a critical-battery stop and the Patrol time limit (`AUTONOMY_NOTICE`). Map-only toasts stay on the canvas.

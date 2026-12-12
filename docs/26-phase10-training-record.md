@@ -323,10 +323,8 @@ mode. Record identical Classic and experimental runs from a taped point and head
 doorway crossing and measure true distance before re-anchoring. Follow the
 [Phase 10 phone checklist](manual-tests/phase-10.md). No steps have been marked passed.
 
-## 7. Phase 12A/12B tooling (no results)
+## 7. Phase 12A/12B follow-up
 
-Spatial policy v2, DAgger and the PPO diagnostics were added as offline tooling (ADR-040,
-[training §8](24-training.md#8-phase-12a12b-spatial-policy-v2-dagger-and-ppo-diagnostics-adr-040)).
-No v2 or DAgger run has been made, so there are no measurements to record. The rooms-v3 retrain of
-§1–5's recipe is also still pending. When a run is made, record it here with the commit, command,
-hashes, validation reports and the paired comparison against `heuristic` (doc 25 §6.5).
+This document preserves the Phase 10 record. The complete Phase 11 planner validation, new Map v2
+and GRU run, spatial v2/DAgger run, and the paired frozen evaluation are in
+[doc 27](27-phase11-rig-training.md). Both generations of research artifacts remain offline.

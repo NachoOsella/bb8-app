@@ -11,8 +11,10 @@ import { MARK_CAPTION_HEIGHT, MARK_KEYS_HEIGHT, MarkRow } from '../components/Ma
 import { Notice } from '../components/Notice';
 import { Segmented } from '../components/Segmented';
 import { TASK_CARD_HEIGHT, TASK_CARD_MIN_HEIGHT, TaskCard } from '../components/TaskCard';
+import { StatusChip } from '../components/StatusChip';
 import { MenuButton, TopBar } from '../components/TopBar';
 import { TOP_SPEEDS } from '../format';
+import { useGamepad } from '../hooks/useGamepad';
 import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
@@ -39,6 +41,8 @@ export function DriveScreen({ sheet, onOpen, onBack, onClose }: Props) {
     steering === 'room' && !aligned && mode === 'manual' && !busy);
   const well = useRef<DragHandle>(null);
   usePhoneHeading();
+  // A paired Bluetooth gamepad drives too (ADR-048), under sheets as well; its name shows in the top bar.
+  const pad = useGamepad();
 
   const drive = useCallback((x: number, y: number) => runtime.setJoystick(x, y), [runtime]);
   const release = useCallback(() => void runtime.releaseJoystick(), [runtime]);
@@ -54,7 +58,7 @@ export function DriveScreen({ sheet, onOpen, onBack, onClose }: Props) {
 
   return (
     <Faceplate
-      topBar={sheet ? <SheetHeader sheet={sheet} onBack={onBack} onClose={onClose} /> : <DriveTopBar onOpen={onOpen} />}
+      topBar={sheet ? <SheetHeader sheet={sheet} onBack={onBack} onClose={onClose} /> : <DriveTopBar pad={pad} onOpen={onOpen} />}
       hint={!sheet && unaimed ? <Notice severity="info" text="Up is the way BB-8 first faced. Aim it so up is away from you." /> : undefined}
       actions={sheet ? undefined : aiming ? <AimActions /> : <DriveActions unaimed={unaimed} onMap={openMap} />}
       deck={{
@@ -192,7 +196,7 @@ function AimActions() {
   );
 }
 
-function DriveTopBar({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
+function DriveTopBar({ pad, onOpen }: { pad: string | null; onOpen: (sheet: SheetName) => void }) {
   const device = useRuntimeSnapshot(snapshot => snapshot.connectedDevice);
   // Cancel and Set forward are in the action row; nothing may open over the aim dial meanwhile.
   const aiming = useRuntimeSnapshot(snapshot => snapshot.aiming);
@@ -201,6 +205,7 @@ function DriveTopBar({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
       title={aiming ? 'Aim BB-8' : device?.name ?? 'BB-8'}
       size={aiming ? 'title' : 'heading'}
       trailing={aiming ? undefined : <MenuButton onPress={() => onOpen('setup')} />}
+      gamepad={pad ? <StatusChip variant="ok" text="Gamepad" accessibilityLabel={`Gamepad connected: ${pad}`} /> : undefined}
     />
   );
 }

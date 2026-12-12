@@ -1,6 +1,6 @@
 # Manual test: Quiet cockpit UI redesign
 
-- **Task / phase:** [ADR-048](../01-decisions.md#adr-048--quiet-cockpit-a-driving-first-ui-with-one-screen-skeleton-global-safety-notices-and-a-calmer-look), [doc 09](../09-map-ui.md)
+- **Task / phase:** [ADR-049](../01-decisions.md#adr-049--quiet-cockpit-a-driving-first-ui-with-one-screen-skeleton-global-safety-notices-and-a-calmer-look), [doc 09](../09-map-ui.md)
 - **App commit / version:** <hash>
 - **Estimated preparation:** 10 minutes; the test takes about 45 minutes (Patrol's time limit alone is 5 minutes)
 

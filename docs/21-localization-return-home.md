@@ -91,7 +91,7 @@ ReturnHome runs and still end it at once; a 5-minute backstop ends retrying when
 
 ### 2.4 App integration
 
-- Menu → Experimental: **Better return home** (shown as "Better localization & return home" before ADR-048; off by default, not persisted, like Predicted walls). Turning it
+- Menu → Experimental: **Better return home** (shown as "Better localization & return home" before ADR-049; off by default, not persisted, like Predicted walls). Turning it
   on takes effect the next time the map starts at home (connect, I'm at home, Reset map, loading a room).
 - Diagnostics → **Localization**: Correcting / Raw odometry (and why), turn bias (%), heading correction (°), bumps
   and the share that agree with square walls, the estimated bump-direction error (°), wall lines (seen / fixed),

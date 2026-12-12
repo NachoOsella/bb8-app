@@ -1,0 +1,79 @@
+{
+  "contract": {
+    "lossVersion": 3,
+    "exactPassages": true,
+    "weights": {
+      "wall_pos_weight": null,
+      "corner_pos_weight": 15.930389404296875,
+      "opening_pos_weight": 15.890022277832031,
+      "isolated_pos_weight": 16.0,
+      "w_orient": 0.5,
+      "w_corner": 0.4,
+      "w_opening": 0.3,
+      "w_isolated": 0.3,
+      "w_uncertainty": 0.25
+    }
+  },
+  "runName": "map",
+  "epochs": 32,
+  "batchSize": 64,
+  "sparseAugProb": 0.5,
+  "seed": 0,
+  "bestEpoch": 31,
+  "initV1Sha256": null,
+  "bestValLoss": 0.5915168455013862,
+  "calibration": {
+    "wallTemperature": 1.0357,
+    "denseEceBefore": 0.003998510425229222,
+    "denseEceAfter": 0.004015465601120889,
+    "denseBrier": 0.02988732440195935,
+    "denseNll": 0.12016103216877187,
+    "sparseWallTol1At05": {
+      "precision": 0.9070713162993018,
+      "recall": 0.5059657699135556,
+      "fpr": 0.003478009261238546
+    },
+    "orientationMaeDeg": 22.410727505432583,
+    "uncertaintyErrorAuroc": 0.8480122296666415
+  },
+  "parameters": 32149,
+  "wallSeconds": 1555.4,
+  "torchVersion": "2.15.0+cpu",
+  "numThreads": 2,
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "device": "cpu",
+  "bf16": false,
+  "gitRevision": "4c1f0bb3ea274e3e01c831dd9cb4e35a77294d1d",
+  "trainData": {
+    "samples": 7698,
+    "shards": 60,
+    "exactPassages": true,
+    "layouts": 480,
+    "categories": {
+      "corridor": 3131,
+      "l-shape": 897,
+      "cluttered": 974,
+      "table-legs": 820,
+      "empty": 971,
+      "box": 905
+    },
+    "layoutSeedMin": 0,
+    "layoutSeedMax": 479
+  },
+  "valData": {
+    "samples": 1664,
+    "shards": 13,
+    "exactPassages": true,
+    "layouts": 104,
+    "categories": {
+      "corridor": 685,
+      "empty": 187,
+      "box": 188,
+      "l-shape": 196,
+      "cluttered": 230,
+      "table-legs": 178
+    },
+    "layoutSeedMin": 1000000,
+    "layoutSeedMax": 1000103
+  }
+}

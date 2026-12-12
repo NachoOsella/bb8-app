@@ -178,6 +178,8 @@ function Experimental() {
   const assistNotice = useRuntimeSnapshot(snapshot => snapshot.assistNotice);
   const better = useRuntimeSnapshot(snapshot => snapshot.betterLocalization);
   const phase10 = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  // Development builds with the Spatial v2 models turn it on at connect (ADR-047).
+  const preview = useRuntimeSnapshot(snapshot => snapshot.spatialPreviewAvailable);
   const [open, setOpen] = useState(false);
   const on = [predicted, assisted, better, phase10].filter(Boolean).length;
   const attention = !!mlNotice || !!assistNotice;
@@ -194,7 +196,7 @@ function Experimental() {
         <View style={styles.foldText}>
           <Body color={colors.textPrimary}>Experimental</Body>
           <Small color={attention ? colors.warning : colors.textSecondary} numberOfLines={1}>
-            {attention ? 'A notice needs a look.' : 'Being tested. Off by default.'}
+            {attention ? 'A notice needs a look.' : preview ? 'Being tested. The AI preview is on in this build.' : 'Being tested. Off by default.'}
           </Small>
         </View>
         <Body>{on ? `${on} on` : 'All off'}</Body>
@@ -223,8 +225,10 @@ function Experimental() {
             onChange={value => runtime.setBetterLocalization(value)}
           />
           <ToggleRow
-            title="Smarter exploring"
-            description="Walls first, remembers zones, plans its way home. Off is classic Explore."
+            title={preview ? 'Spatial v2 AI (preview)' : 'Smarter exploring'}
+            description={preview
+              ? 'Development build only, not checked on a real BB-8. Stops when asked and falls back to rule-based exploring if the model fails. Off is classic Explore.'
+              : 'Walls first, remembers zones, plans its way home. Off is classic Explore.'}
             value={phase10}
             onChange={value => runtime.setPhase10Autonomy(value)}
           />

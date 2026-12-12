@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["app.bb8.gamepad.Bb8GamepadModule"]
+  }
+}

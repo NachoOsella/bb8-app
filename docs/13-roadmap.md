@@ -6,6 +6,12 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-12 — UI redesign, the Quiet cockpit (ADR-048).** Every screen now shares one skeleton
+(top bar with status, global notice slot, stage, at most three keys, and STOP plus the dial), safety
+banners show on every screen, the Menu replaces Setup, Patrol moved to the Map, and the HUD look
+(rails, hexagons, caps labels) is gone ([doc 09](09-map-ui.md)). Checked in a web preview harness kept
+outside the repo; nothing on a phone yet: [UI redesign phone test](manual-tests/ui-redesign.md).
+
 **2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
 (ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
 policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,
@@ -160,7 +166,7 @@ Phase 9 is after Phase 8 and does **not** block any earlier phase. Phase 5 exite
 - [x] Freeze and version the Float32 model/feature manifest (`weights.bin` + `manifest.json`, tensor shapes, model version, SHA-256, gates and threshold in `metadata`); pure TypeScript inference in `app/src/brain/ml/` with a workspace allocated once; one critical test against PyTorch reference vectors (`forward.test.ts`).
 - [x] Dataset generator: randomized rooms in 6 categories with randomized simulator noise, classic Explore on `BaselineMapper`, 64 × 64 crops with targets and scored-cell masks; train/validation/test split by layout seed (`tools/ml/map-completion/generate.ts`).
 - [x] Small U-Net with depthwise-separable convolutions (31,615 parameters, about 19.3 M multiply-accumulates, about 22 ms per forward in Bun) and CPU training in PyTorch (`train.py`).
-- [x] Separate predicted layer (`brain/map/predicted/`), hatched display-only overlay with a Setup toggle; soft A* cost (`λ = 4`) only for unobserved cells and only when `gates.sim` and `gates.real` both pass (off in this release).
+- [x] Separate predicted layer (`brain/map/predicted/`), hatched display-only overlay with a toggle in the Menu (Experimental); soft A* cost (`λ = 4`) only for unobserved cells and only when `gates.sim` and `gates.real` both pass (off in this release).
 - [x] Evaluation tool against no prediction and the line extrapolator with one-cell tolerance; threshold and extrapolator frozen on validation (`evaluate.ts`).
 - [x] Train on the full dataset, freeze the threshold, run the held-out test, record the sim gate and bundle the trained artifact: precision 90.8%, recall 45.9%, FPR 0.27%, **sim gate passed** ([doc 19](19-ml-training-record.md)).
 - [ ] Phone test of the overlay ([manual test](manual-tests/phase-9-ml.md)) and inference latency on the phone.
@@ -189,14 +195,14 @@ All numeric criteria are design gates, not verified results. Parameter counts, o
 ### After Phase 9 — a several-times better experience ([doc 22](22-rl-experience.md))
 
 - [x] Three short-experiment tracks in the simulator: localization and return home ([21a](21a-research-a-localization-experiments.md)), exploration ([22a](22a-research-b-exploration-experiments.md)), driving ([20a](20a-research-c-driving-experiments.md)).
-- [x] **Better localization & return home** (ADR-030): simulator gate passed, return home 63.3% → 96.7%; one Setup switch, off by default ([doc 21](21-localization-return-home.md)).
+- [x] **Better localization & return home** (ADR-030): simulator gate passed, return home 63.3% → 96.7%; one switch (Menu → Experimental → Better return home), off by default ([doc 21](21-localization-return-home.md)).
 - [x] Assisted driving (ADR-029): trained once, simulator gate failed, shipped inactive and hidden ([doc 20](20-assisted-driving.md)).
-- [x] The brain loop survives a frozen phone and every stop shows a reason on the Map (ADR-031); the v0.5.0 report of modes standing still on the robot.
+- [x] The brain loop survives a frozen phone and every stop shows a reason (ADR-031; since ADR-048 as a global banner on every screen); the v0.5.0 report of modes standing still on the robot.
 - [ ] Phone tests: [localization and return home](manual-tests/localization-return-home.md), the autonomy stops step of the [Phase 6 test](manual-tests/phase-6-autonomy.md). **Nothing has run on the robot.**
 
 ## Phase 10 — Experimental autonomy (SIM + PC + PHONE)
 
-Session memory, structure hypotheses, candidate ranking and HUD behind **Setup → Phase 10 autonomy (Exp)**,
+Session memory, structure hypotheses, candidate ranking and HUD behind **Menu → Experimental → Smarter exploring**,
 off by default (ADR-032, ADR-033; docs [23](23-autonomy.md)–[26](26-phase10-training-record.md)).
 Research GRU and map v2 trained offline and kept inactive. Phone checklist: [phase-10](manual-tests/phase-10.md), not run.
 
@@ -233,6 +239,16 @@ the 13B phone check; Phase 13A sessions A and B on the robot.
 paired benchmark shows no regression in true return, false arrivals and contacts on validation and then
 test seeds. No learned model is activated without its simulator and real gates. Promotion from real
 evidence (the guide's planned "promotion protocol" ADR) is not decided yet (Q31).
+
+## UI redesign — Quiet cockpit (SIM + PHONE)
+
+Asked by the owner because the UI felt saturated, cramped and full of buttons (ADR-048, [doc 09](09-map-ui.md)).
+
+- [x] Foundation: tokens, `Button` / `Segmented` / `ToggleRow` / `ListRow` / `Notice` / `TopBar`, the `Faceplate` skeleton, STOP as an octagon, the dial with two sizes and no remount, global notices (`ui/notices.ts`) and the two new runtime notices (critical-battery stop, Patrol time limit), `PARENT` navigation.
+- [x] Drive and Connect; Map, Map options and Rooms (with Rename); Menu (with the offline Menu), Personality, Stats and Diagnostics.
+- [x] Independent review of the screens against the design and the density budget; screenshots from the web preview harness (outside the repo).
+- [ ] [Phone test](manual-tests/ui-redesign.md): STOP on every screen, multi-finger use, sheets never stopping BB-8, Back order, global banners, TalkBack, font scale 1.3, a 360 × 700 phone. **Not run.**
+- [ ] Decide after a week of use whether Patrol should come back to Drive (ADR-048).
 
 ---
 

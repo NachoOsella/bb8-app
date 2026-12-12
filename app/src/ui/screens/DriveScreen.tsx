@@ -3,29 +3,36 @@ import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-n
 import { AimCue } from '../components/AimCue';
 import { AimDial } from '../components/AimDial';
 import { AimPanel } from '../components/AimPanel';
-import { Contact } from '../components/Contact';
+import { Button } from '../components/Button';
 import { DriveKeys } from '../components/DriveKeys';
 import { Faceplate } from '../components/Faceplate';
 import type { DragHandle } from '../components/fingerTracker';
 import { HeaderLink } from '../components/HeaderLink';
-import { HexButton } from '../components/HexButton';
 import { Joystick } from '../components/Joystick';
 import { RecordingPanel } from '../components/RecordingPanel';
 import { SpeedSwitch } from '../components/SpeedSwitch';
-import { Label, Reading, Title } from '../components/Type';
-import { measure, MODES, powerStatus } from '../format';
+import { TopBar } from '../components/TopBar';
+import { Body, Label, Reading } from '../components/Type';
+import { measure, MODES } from '../format';
 import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
 import { COMPACT_HEIGHT, colors, EDGE, fonts, space } from '../theme';
 
-type Props = { sheet: SheetName | null; onOpen: (sheet: SheetName) => void; onClose: () => void };
+type Props = {
+  sheet: SheetName | null;
+  onOpen: (sheet: SheetName) => void;
+  /** Up one level from the open sheet. */
+  onBack: () => void;
+  onClose: () => void;
+};
 
 /**
  * Mounted only while the robot is ready; unmounting stops it. Re-rendering it re-renders the
  * joystick, so select only what rarely changes here: live readings belong in their own leaves.
+ * A sheet opens over the top bar and the stage; the dial only shrinks, so BB-8 keeps going.
  */
-export function DriveScreen({ sheet, onOpen, onClose }: Props) {
+export function DriveScreen({ sheet, onOpen, onBack, onClose }: Props) {
   const runtime = useRuntime();
   const maxSpeed = useRuntimeSnapshot(snapshot => snapshot.maxSpeed);
   const compact = useWindowDimensions().height < COMPACT_HEIGHT;
@@ -50,47 +57,36 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
 
   return (
     <Faceplate
-      header={sheet ? <SheetHeader sheet={sheet} onClose={onClose} /> : <DriveHeader onOpen={onOpen} />}
-      corner={!aiming && autonomous
-        ? <Label color={colors.cream} numberOfLines={2}>{'Touch dial\nto drive'}</Label>
+      topBar={sheet ? <SheetHeader sheet={sheet} onBack={onBack} onClose={onClose} /> : <DriveTopBar onOpen={onOpen} />}
+      actions={!sheet && !aiming
+        ? <DriveKeys patrolling={patrolling} recording={recording} onMap={() => onOpen('map')} />
         : undefined}
-      main={size => (
-        aiming
-          ? <AimDial ref={well} size={size} onHeading={turn} />
-          : <Joystick ref={well} size={size} onVector={drive} onRelease={release} />
-      )}
-      side={size => (
-        <Contact onContact={stop}>
-          <HexButton
-            size={size}
-            fill={colors.red}
-            pressedFill={colors.redPressed}
-            stroke={colors.white}
-            accessibilityLabel="Stop BB-8"
-            onPress={stop}
-          >
-            <Text maxFontSizeMultiplier={1.2} style={styles.stop}>STOP</Text>
-          </HexButton>
-        </Contact>
-      )}
+      deck={{
+        dial: sheet ? 'compact' : 'full',
+        onStop: stop,
+        main: size => (
+          aiming
+            ? <AimDial ref={well} size={size} onHeading={turn} />
+            : <Joystick ref={well} size={size} onVector={drive} onRelease={release} />
+        ),
+      }}
     >
       {sheet ? <SheetBody sheet={sheet} onOpen={onOpen} onClose={onClose} /> : (
         <ScrollView overScrollMode="never" contentContainerStyle={[styles.panels, compact && styles.panelsCompact]}>
           {aiming ? <AimPanel compact={compact} /> : (
             <>
+              <View style={styles.links}>
+                <HeaderLink label="Stats" onPress={() => onOpen('sessions')} />
+                <HeaderLink label="Disconnect" accessibilityLabel="Disconnect BB-8" onPress={() => void runtime.disconnect()} />
+              </View>
               <DriveReadout />
+              {autonomous && <Body color={colors.cream} style={styles.edge}>Touch the dial to take over.</Body>}
               {unaimed && <AimCue />}
               {recording && <RecordingPanel />}
               <SpeedSwitch value={maxSpeed} onChange={speed => runtime.setMaxSpeed(speed)} />
             </>
           )}
         </ScrollView>
-      )}
-      {/* Outside the scroll, so Stop patrol and Stop rec stay on screen at any text size. */}
-      {!sheet && !aiming && (
-        <View style={styles.keys}>
-          <DriveKeys patrolling={patrolling} recording={recording} onMap={() => onOpen('map')} />
-        </View>
       )}
     </Faceplate>
   );
@@ -125,36 +121,18 @@ function DriveReadout() {
   );
 }
 
-function DriveHeader({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
-  const runtime = useRuntime();
+function DriveTopBar({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
   const device = useRuntimeSnapshot(snapshot => snapshot.connectedDevice);
-  const battery = useRuntimeSnapshot(snapshot => snapshot.battery);
   // Set forward and Cancel are in the panel a sheet would cover.
   const aiming = useRuntimeSnapshot(snapshot => snapshot.aiming);
-  const power = battery && powerStatus(battery);
-
   return (
-    <>
-      <View style={styles.robot}>
-        <Title>{device?.name ?? 'BB-8'}</Title>
-        {battery && power && (
-          <View
-            accessible
-            accessibilityLabel={`Battery ${power.label}, ${battery.voltage.toFixed(2)} volts`}
-            style={styles.battery}
-          >
-            <View style={[styles.batteryDot, { backgroundColor: power.color }]} />
-            <Reading style={styles.voltage}>{battery.voltage.toFixed(2)}<Text style={styles.unit}> V</Text></Reading>
-            <Label color={power.color}>{power.label}</Label>
-          </View>
-        )}
-      </View>
-      <View style={styles.links}>
-        <HeaderLink label="Stats" disabled={aiming} onPress={() => onOpen('sessions')} />
-        <HeaderLink label="Setup" disabled={aiming} onPress={() => onOpen('setup')} />
-        <HeaderLink label="Disconnect" accessibilityLabel="Disconnect BB-8" onPress={() => void runtime.disconnect()} />
-      </View>
-    </>
+    <TopBar
+      title={device?.name ?? 'BB-8'}
+      size="heading"
+      trailing={aiming ? undefined : (
+        <Button variant="quiet" label="Menu" accessibilityLabel="Open the menu" onPress={() => onOpen('setup')} />
+      )}
+    />
   );
 }
 
@@ -173,12 +151,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.panel,
   },
   modePillActive: { borderColor: colors.cream, backgroundColor: colors.cream },
-  keys: { paddingTop: 4, paddingBottom: 6 },
-  stop: { color: '#FFFFFF', fontFamily: fonts.bold, fontSize: 24, lineHeight: 30, letterSpacing: 0.5 },
-  robot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
-  battery: { flexDirection: 'row', alignItems: 'baseline', gap: 7 },
-  batteryDot: { width: 7, height: 7, borderRadius: 4, alignSelf: 'center' },
-  voltage: { fontSize: 18, lineHeight: 22 },
   unit: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14 },
-  links: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 2 },
+  links: { flexDirection: 'row', gap: space.lg, paddingHorizontal: EDGE },
+  edge: { paddingHorizontal: EDGE },
 });

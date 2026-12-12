@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
+import { autonomyNoticeKind } from '../notices';
 import { colors, fonts } from '../theme';
 
 const SHOWN_MS = 2000;
-const ASKS_SHOWN_MS = 4000; // it asks for something, so it stays longer
 const JUMP_M = 0.1;
 
-type Shown = { text: string; shownMs: number; urgent?: boolean };
+type Shown = { text: string; shownMs: number };
 
 /**
- * Why BB-8 stopped driving itself, why its marker just moved without BB-8 moving, or that the
- * marker can no longer be trusted. `reply`, the answer to what the user just did, yields only to
- * what asks them to act.
+ * Why BB-8's marker just moved without BB-8 moving, or that it arrived home, over the map for a
+ * moment. `reply` is the answer to what the user just did. Why BB-8 stopped, a lift and a lost
+ * position are global banners in the notice slot (`ui/notices.ts`), not here.
  */
 export function MapNotice({ reply }: { reply: string | null }) {
   const runtime = useRuntime();
@@ -20,7 +20,6 @@ export function MapNotice({ reply }: { reply: string | null }) {
   const reanchoredAtMs = useRuntimeSnapshot(snapshot => snapshot.lastReanchorAtMs);
   const localization = useRuntimeSnapshot(snapshot => snapshot.lastLocalizationEvent);
   const autonomy = useRuntimeSnapshot(snapshot => snapshot.autonomyNotice);
-  const lifted = useRuntimeSnapshot(snapshot => snapshot.lifted);
   const [notice, setNotice] = useState<Shown>();
   const last = useRef({ pose, reanchoredAtMs, localization, autonomy, atMs: 0 });
 
@@ -33,14 +32,12 @@ export function MapNotice({ reply }: { reply: string | null }) {
       setNotice({ text: 'Position set to home', shownMs: SHOWN_MS });
       return;
     }
-    if (autonomy && autonomy !== previous.autonomy) {
-      setNotice({ text: autonomy.text, shownMs: ASKS_SHOWN_MS, urgent: true });
+    if (autonomy && autonomy !== previous.autonomy && autonomyNoticeKind(autonomy.text) === 'arrived') {
+      setNotice({ text: 'Arrived home', shownMs: SHOWN_MS });
       return;
     }
-    if (localization && localization !== previous.localization) {
-      setNotice(localization.kind === 'Lost'
-        ? { text: 'Position uncertain — return home', shownMs: ASKS_SHOWN_MS, urgent: true }
-        : { text: 'Position recovered', shownMs: SHOWN_MS });
+    if (localization && localization !== previous.localization && localization.kind !== 'Lost') {
+      setNotice({ text: 'Position recovered', shownMs: SHOWN_MS });
       return;
     }
     const { latestSample, mapPath, slamLost } = runtime.getSnapshot();
@@ -60,10 +57,8 @@ export function MapNotice({ reply }: { reply: string | null }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  // BB-8 will not drive itself again until it is home, so this one stays.
-  if (lifted) return <Notice urgent text={autonomy?.text ?? 'BB-8 lifted — place at home'} />;
-  if (reply !== null && !notice?.urgent) return <Notice text={reply} />;
-  return notice ? <Notice urgent={notice.urgent} text={notice.text} /> : null;
+  if (reply !== null) return <Notice text={reply} />;
+  return notice ? <Notice text={notice.text} /> : null;
 }
 
 /** A line of text over the bottom of the map. */

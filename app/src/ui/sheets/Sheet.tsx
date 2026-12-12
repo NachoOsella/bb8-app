@@ -1,10 +1,6 @@
 import { useEffect, type ReactNode } from 'react';
 import { BackHandler, StyleSheet, View } from 'react-native';
-import { Key } from '../components/Key';
-import { RecordingClock } from '../components/RecordingClock';
-import { Title } from '../components/Type';
-import { useRuntimeSnapshot } from '../hooks/useRuntime';
-import { space } from '../theme';
+import { BackButton, CloseButton, TopBar } from '../components/TopBar';
 import { DiagnosticsBody, DiagnosticsSubtitle } from './Diagnostics';
 import { MapBody, MapSubtitle } from './Map';
 import { PersonalityBody, PersonalitySubtitle } from './Personality';
@@ -32,34 +28,54 @@ const SHEETS: Record<SheetName, Contents> = {
   rooms: { title: 'Rooms', subtitle: <RoomsSubtitle />, body: ({ onOpen }) => <RoomsBody onBack={() => onOpen('map')} /> },
 };
 
-/** Takes the place of a Faceplate's header. Android's Back closes the sheet too. */
-export function SheetHeader({ sheet, onClose }: { sheet: SheetName; onClose: () => void }) {
-  const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
+/**
+ * The sheet a Back goes to (ia.md §4): Rooms to the Map, Personality, Stats and Diagnostics to
+ * Setup (the Menu). A sheet with none closes. Back and Android's Back both go up one level.
+ */
+export const PARENT: Readonly<Record<SheetName, SheetName | null>> = {
+  map: null, rooms: 'map', setup: null, personality: 'setup', sessions: 'setup', diagnostics: 'setup',
+};
+
+/** Sheets that need the robot: they close when the connection ends. */
+export const ROBOT_ONLY: ReadonlySet<SheetName> = new Set(['map', 'rooms', 'setup', 'personality']);
+
+/** The sheet to show: this one, or without a robot its nearest ancestor that does not need one. */
+export function survivingSheet(sheet: SheetName | null, ready: boolean): SheetName | null {
+  let shown = sheet;
+  while (shown && !ready && ROBOT_ONLY.has(shown)) shown = PARENT[shown];
+  return shown;
+}
+
+type HeaderProps = {
+  sheet: SheetName;
+  /** Up one level: to the parent sheet, or closed. Android's Back does the same. */
+  onBack: () => void;
+  onClose: () => void;
+  gamepad?: ReactNode;
+};
+
+/** A TopBar for a sheet: its title and subtitle, and `×` for a top sheet or `‹ Parent` for a child. */
+export function SheetHeader({ sheet, onBack, onClose, gamepad }: HeaderProps) {
   const { title, subtitle } = SHEETS[sheet];
-  // Elsewhere the clock takes the subtitle's place, but the map's subtitle is the robot's position.
-  const clockBesideTitle = recording && sheet === 'map';
+  const parent = PARENT[sheet];
 
   useEffect(() => {
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      onClose();
+      onBack();
       return true;
     });
     return () => back.remove();
-  }, [onClose]);
+  }, [onBack]);
 
   return (
-    <View style={styles.header}>
-      <View style={styles.text}>
-        <View style={styles.titleLine}>
-          <Title>{title}</Title>
-          {clockBesideTitle && <RecordingClock />}
-        </View>
-        {recording && !clockBesideTitle ? <RecordingClock /> : subtitle}
-      </View>
-      <View>
-        <Key label="Close" accessibilityLabel={`Close ${title}`} onPress={onClose} />
-      </View>
-    </View>
+    <TopBar
+      title={title}
+      subtitle={subtitle}
+      gamepad={gamepad}
+      trailing={parent
+        ? <BackButton to={SHEETS[parent].title} onPress={onBack} />
+        : <CloseButton title={title} onPress={onClose} />}
+    />
   );
 }
 
@@ -69,8 +85,5 @@ export function SheetBody({ sheet, onOpen, onClose }: { sheet: SheetName } & She
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  text: { flex: 1 },
-  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   body: { flex: 1 },
 });

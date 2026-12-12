@@ -16,12 +16,11 @@ type Contents = { title: string; subtitle: ReactNode; body: (props: SheetProps) 
 
 const SHEETS: Record<SheetName, Contents> = {
   sessions: { title: 'Stats', subtitle: <SessionsSubtitle />, body: () => <SessionsBody /> },
+  // The Menu. Its key stays 'setup' so screens and the preview keep working.
   setup: {
-    title: 'Setup',
+    title: 'Menu',
     subtitle: <SetupSubtitle />,
-    body: ({ onOpen, onClose }) => (
-      <SetupBody onOpenDiagnostics={() => onOpen('diagnostics')} onOpenPersonality={() => onOpen('personality')} onClose={onClose} />
-    ),
+    body: ({ onOpen, onClose }) => <SetupBody onOpen={onOpen} onClose={onClose} />,
   },
   diagnostics: { title: 'Diagnostics', subtitle: <DiagnosticsSubtitle />, body: () => <DiagnosticsBody /> },
   map: { title: 'Map', subtitle: <MapSubtitle />, body: ({ onOpen }) => <MapBody onOpenRooms={() => onOpen('rooms')} /> },
@@ -31,14 +30,17 @@ const SHEETS: Record<SheetName, Contents> = {
 
 /**
  * The sheet a Back goes to (ia.md §4): Rooms to the Map, Personality, Stats and Diagnostics to
- * Setup (the Menu). A sheet with none closes. Back and Android's Back both go up one level.
+ * the Menu ('setup'). A sheet with none closes. Back and Android's Back both go up one level.
  */
 export const PARENT: Readonly<Record<SheetName, SheetName | null>> = {
   map: null, rooms: 'map', setup: null, personality: 'setup', sessions: 'setup', diagnostics: 'setup',
 };
 
-/** Sheets that need the robot: they close when the connection ends. */
-export const ROBOT_ONLY: ReadonlySet<SheetName> = new Set(['map', 'rooms', 'setup', 'personality']);
+/**
+ * Sheets that need the robot: they close when the connection ends. The Menu is not one: without a
+ * robot it keeps only Stats and Diagnostics, so Personality falls back to it.
+ */
+export const ROBOT_ONLY: ReadonlySet<SheetName> = new Set(['map', 'rooms', 'personality']);
 
 /** The sheet to show: this one, or without a robot its nearest ancestor that does not need one. */
 export function survivingSheet(sheet: SheetName | null, ready: boolean): SheetName | null {

@@ -1,278 +1,310 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Rgb } from '../../runtime';
+import { Button } from '../components/Button';
 import { ColorPicker } from '../components/ColorPicker';
-import { Key } from '../components/Key';
-import { Rail } from '../components/Rail';
+import { ListRow } from '../components/ListRow';
+import { SectionHeading } from '../components/SectionHeading';
 import { SteeringSwitch } from '../components/SteeringSwitch';
-import { Body, Label } from '../components/Type';
+import { ToggleRow } from '../components/ToggleRow';
+import { Body, Heading, Small } from '../components/Type';
+import { measure, plural } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
-import { colors, EDGE, fonts, space, touchTarget } from '../theme';
+import { colors, control, EDGE, maxFontSize, space, stroke, type } from '../theme';
+import { moodWord } from './Personality';
+import type { SheetName } from './Sheet';
 
+/** The Menu's context line: which robot, and its battery voltage (the top bar shows only the word). */
 export function SetupSubtitle() {
-  const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
-  const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
+  const name = useRuntimeSnapshot(snapshot => snapshot.connectedDevice?.name ?? null);
+  const ready = useRuntimeSnapshot(snapshot => snapshot.connection.kind === 'ready');
+  const voltage = useRuntimeSnapshot(snapshot => snapshot.battery?.voltage ?? null);
+  if (!ready) return null;
+  const robot = name ?? 'BB-8';
   return (
-    <Text maxFontSizeMultiplier={1.3} numberOfLines={1} style={styles.subtitle}>
-      {steering === 'room' ? 'Steer from Me' : 'Steer from BB-8'} · Tail light {tailLight ? 'on' : 'off'}
-    </Text>
+    <Small numberOfLines={1}>
+      {voltage === null ? robot : `${robot}, battery at ${measure(voltage, 2)} V`}
+    </Small>
   );
 }
 
-export function SetupBody({ onOpenDiagnostics, onOpenPersonality, onClose }: {
-  onOpenDiagnostics: () => void; onOpenPersonality: () => void; onClose: () => void;
-}) {
+type Props = { onOpen: (sheet: SheetName) => void; onClose: () => void };
+
+/**
+ * The Menu (ia.md §6.10): everything that is set rather than done. With a robot: driving, lights,
+ * the ways to Personality, Stats and Diagnostics, the folded experiments, and Disconnect at the
+ * bottom. Without one, only Stats and Diagnostics. Rows, not buttons: it scrolls.
+ */
+export function SetupBody({ onOpen, onClose }: Props) {
   const runtime = useRuntime();
-  const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
-  const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
+  const ready = useRuntimeSnapshot(snapshot => snapshot.connection.kind === 'ready');
+  const [confirming, setConfirming] = useState(false);
+
+  // The Stats row shows how many recordings there are.
+  useEffect(() => { void runtime.refreshSessions(); }, [runtime]);
+
+  if (!ready) {
+    return (
+      <ScrollView overScrollMode="never" contentContainerStyle={styles.content}>
+        <View style={styles.firstGroup}>
+          <StatsRow onOpen={onOpen} />
+          <DiagnosticsRow onOpen={onOpen} />
+        </View>
+        <Small style={styles.note}>Driving, lights and personality appear here once BB-8 is connected.</Small>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <ScrollView overScrollMode="never" contentContainerStyle={styles.content}>
+        <SectionHeading first>Driving</SectionHeading>
+        <Driving onClose={onClose} />
+
+        <SectionHeading>Lights</SectionHeading>
+        <Lights />
+
+        <View style={styles.group}>
+          <PersonalityRow onOpen={onOpen} />
+          <StatsRow onOpen={onOpen} />
+          <DiagnosticsRow onOpen={onOpen} />
+        </View>
+
+        <Experimental />
+
+        <View style={styles.group}>
+          <Disconnect confirming={confirming} onAsk={() => setConfirming(true)} onClose={onClose} />
+        </View>
+      </ScrollView>
+      {confirming && <DisconnectQuestion onStay={() => setConfirming(false)} onClose={onClose} />}
+    </View>
+  );
+}
+
+function Driving({ onClose }: { onClose: () => void }) {
+  const runtime = useRuntime();
   const aligned = useRuntimeSnapshot(snapshot => snapshot.aligned);
   const steering = useRuntimeSnapshot(snapshot => snapshot.steering);
   const followPhone = useRuntimeSnapshot(snapshot => snapshot.followPhone);
-  const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
-
-  const startAim = () => {
-    onClose();
-    void runtime.beginAim();
-  };
-
   return (
-    <ScrollView overScrollMode="never" contentContainerStyle={styles.content}>
-      <View style={styles.section}>
-        <SteeringSwitch />
-        <View style={styles.aimRow}>
-          <Key
-            label={aligned ? 'Re-aim BB-8' : 'Aim BB-8'}
-            accessibilityLabel="Aim BB-8"
-            latched={!aligned}
-            onPress={startAim}
-          />
-        </View>
+    <>
+      <SteeringSwitch />
+      <View style={styles.afterTrack}>
+        <ListRow
+          title={aligned ? 'Re-aim BB-8' : 'Aim BB-8'}
+          meta="Closes the menu and starts aiming."
+          onPress={() => {
+            onClose();
+            void runtime.beginAim();
+          }}
+          accessibilityLabel="Aim BB-8"
+        />
         {steering === 'room' && (
-          <Pressable
-            accessibilityRole="switch"
-            accessibilityLabel="Follow my phone"
-            accessibilityState={{ checked: followPhone }}
-            onPress={() => runtime.setFollowPhone(!followPhone)}
-            style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-          >
-            <View style={styles.toggleText}>
-              <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Follow my phone</Text>
-              <Body>Extra mode: when you turn, up turns with you. Off is the Sphero way.</Body>
-            </View>
-            <View style={[styles.pill, followPhone && styles.pillOn]}>
-              <Label color={followPhone ? colors.inkOnCream : colors.muted}>{followPhone ? 'On' : 'Off'}</Label>
-            </View>
-          </Pressable>
+          <ToggleRow
+            title="Follow my phone"
+            description="Up turns as you turn. Off is the Sphero way."
+            value={followPhone}
+            onChange={on => runtime.setFollowPhone(on)}
+          />
         )}
       </View>
+    </>
+  );
+}
 
-      <View style={styles.rail}><Rail /></View>
+function Lights() {
+  const runtime = useRuntime();
+  const ledColor = useRuntimeSnapshot(snapshot => snapshot.ledColor);
+  const tailLight = useRuntimeSnapshot(snapshot => snapshot.tailLight);
+  const setColor = useCallback((rgb: Rgb) => runtime.setMainLed(rgb), [runtime]);
+  return (
+    <>
+      <ColorPicker value={ledColor} onChange={setColor} />
+      <ToggleRow
+        title="Blue tail light"
+        description="Marks BB-8's back while driving."
+        value={tailLight}
+        onChange={on => runtime.setTailLight(on)}
+      />
+    </>
+  );
+}
 
-      <View style={styles.lights}>
-        <ColorPicker value={ledColor} onChange={setColor} />
-        <Pressable
-          accessibilityRole="switch"
-          accessibilityLabel="Blue tail light"
-          accessibilityState={{ checked: tailLight }}
-          onPress={() => runtime.setTailLight(!tailLight)}
-          style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-        >
-          <View style={styles.toggleText}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Blue tail light</Text>
-            <Body>Marks BB-8’s back while driving.</Body>
-          </View>
-          <View style={[styles.pill, tailLight && styles.pillOn]}>
-            <View style={[styles.lamp, tailLight && styles.lampOn]} />
-            <Label color={tailLight ? colors.inkOnCream : colors.muted}>{tailLight ? 'On' : 'Off'}</Label>
-          </View>
-        </Pressable>
+function PersonalityRow({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
+  const mood = useRuntimeSnapshot(snapshot => moodWord(snapshot.mood));
+  return (
+    <ListRow
+      title="Personality"
+      value={`Feels ${mood.toLowerCase()}`}
+      onPress={() => onOpen('personality')}
+      accessibilityLabel="Open Personality"
+    />
+  );
+}
+
+function StatsRow({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
+  const count = useRuntimeSnapshot(snapshot => snapshot.sessions.length);
+  return (
+    <ListRow
+      title="Stats"
+      value={count ? plural(count, 'recording') : undefined}
+      onPress={() => onOpen('sessions')}
+      accessibilityLabel="Open Stats"
+    />
+  );
+}
+
+function DiagnosticsRow({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
+  const errors = useRuntimeSnapshot(snapshot => snapshot.diagnostics.errorCount);
+  return (
+    <ListRow
+      title="Diagnostics"
+      value={errors > 0 ? plural(errors, 'error') : undefined}
+      onPress={() => onOpen('diagnostics')}
+      accessibilityLabel="Open Diagnostics"
+    />
+  );
+}
+
+/**
+ * Research switches, folded: each is off by default and none is needed to drive. The folded row says
+ * how many are on, and in the warning color when one has a notice.
+ */
+function Experimental() {
+  const runtime = useRuntime();
+  const predicted = useRuntimeSnapshot(snapshot => snapshot.predictedWalls);
+  const mlNotice = useRuntimeSnapshot(snapshot => snapshot.mlNotice);
+  const assisted = useRuntimeSnapshot(snapshot => snapshot.assistedDriving);
+  const assistNotice = useRuntimeSnapshot(snapshot => snapshot.assistNotice);
+  const better = useRuntimeSnapshot(snapshot => snapshot.betterLocalization);
+  const phase10 = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  const [open, setOpen] = useState(false);
+  const on = [predicted, assisted, better, phase10].filter(Boolean).length;
+  const attention = !!mlNotice || !!assistNotice;
+
+  return (
+    <View style={styles.group}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Experimental, ${on ? `${on} on` : 'all off'}`}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={({ pressed }) => [styles.fold, pressed && styles.pressed]}
+      >
+        <View style={styles.foldText}>
+          <Body color={colors.textPrimary}>Experimental</Body>
+          <Small color={attention ? colors.warning : colors.textSecondary} numberOfLines={1}>
+            {attention ? 'A notice needs a look.' : 'Being tested. Off by default.'}
+          </Small>
+        </View>
+        <Body>{on ? `${on} on` : 'All off'}</Body>
+        <Text maxFontSizeMultiplier={maxFontSize.body} style={[styles.chevron, open && styles.chevronOpen]}>{'›'}</Text>
+      </Pressable>
+      {open && (
+        <>
+          <ToggleRow
+            title="Predicted walls"
+            description="Hatched walls a model guesses on the map. They never block BB-8."
+            value={predicted}
+            onChange={value => runtime.setPredictedWalls(value)}
+          />
+          {mlNotice && <Small color={colors.warning} style={styles.rowNotice}>{mlNotice}</Small>}
+          <ToggleRow
+            title="Assisted driving"
+            description="Slows or bends the stick away from walls on the map, never faster."
+            value={assisted}
+            onChange={value => runtime.setAssistedDriving(value)}
+          />
+          {assistNotice && <Small color={colors.warning} style={styles.rowNotice}>{assistNotice}</Small>}
+          <ToggleRow
+            title="Better return home"
+            description="Straightens the map from wall bumps. Starts next time BB-8 is home."
+            value={better}
+            onChange={value => runtime.setBetterLocalization(value)}
+          />
+          <ToggleRow
+            title="Smarter exploring"
+            description="Walls first, remembers zones, plans its way home. Off is classic Explore."
+            value={phase10}
+            onChange={value => runtime.setPhase10Autonomy(value)}
+          />
+        </>
+      )}
+    </View>
+  );
+}
+
+/** What a disconnect now would lose: a user disconnect forgets the live map (Runtime.disconnect). */
+function useDisconnectLoss() {
+  const recording = useRuntimeSnapshot(snapshot => snapshot.recording);
+  // A map not saved as a room: nothing says whether a saved one changed since, so only this counts.
+  const unsavedMap = useRuntimeSnapshot(snapshot => snapshot.room === null && snapshot.mapPath.length > 0);
+  return { recording, unsavedMap };
+}
+
+function Disconnect({ confirming, onAsk, onClose }: { confirming: boolean; onAsk: () => void; onClose: () => void }) {
+  const runtime = useRuntime();
+  const { recording, unsavedMap } = useDisconnectLoss();
+  return (
+    <ListRow
+      title="Disconnect BB-8"
+      color={confirming ? colors.textDisabled : colors.danger}
+      chevron={false}
+      onPress={() => {
+        if (recording || unsavedMap) onAsk();
+        else disconnect(runtime, onClose);
+      }}
+    />
+  );
+}
+
+/** Asked in place, over the bottom of the Menu, never as a dialog over STOP. */
+function DisconnectQuestion({ onStay, onClose }: { onStay: () => void; onClose: () => void }) {
+  const runtime = useRuntime();
+  const { recording, unsavedMap } = useDisconnectLoss();
+  const loss = recording && unsavedMap
+    ? 'The recording stops, and this map is not saved to a room, so it will be lost.'
+    : unsavedMap
+      ? 'This map is not saved to a room, so it will be lost. Save it from Map, More, Rooms.'
+      : 'The recording stops here. What it has so far is kept in Stats.';
+  return (
+    <View accessibilityLiveRegion="polite" style={styles.question}>
+      <Heading>Disconnect BB-8?</Heading>
+      <Body>{loss}</Body>
+      <View style={styles.answers}>
+        <Button label="Stay connected" onPress={onStay} style={styles.answer} />
+        <Button variant="danger" label="Disconnect" onPress={() => disconnect(runtime, onClose)} style={styles.answer} />
       </View>
-
-      <View style={styles.rail}><Rail /></View>
-
-      <PredictedWallsRow />
-      <AssistedDrivingRow />
-      <BetterLocalizationRow />
-      <Phase10AutonomyRow />
-
-      <View style={styles.rail}><Rail /></View>
-
-      <View style={styles.section}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Personality"
-          onPress={onOpenPersonality}
-          style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
-        >
-          <View style={styles.toggleText}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Personality</Text>
-            <Body>Sounds, light flashes and gestures, and buttons to try each one.</Body>
-          </View>
-          <Label color={colors.cream}>Open</Label>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Open Diagnostics"
-          onPress={onOpenDiagnostics}
-          style={({ pressed }) => [styles.linkRow, pressed && styles.pressed]}
-        >
-          <View style={styles.toggleText}>
-            <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Diagnostics</Text>
-            <Body>Live speed trace, sensors, reply latency and hex packets.</Body>
-          </View>
-          <Label color={colors.cream}>Open</Label>
-        </Pressable>
-      </View>
-    </ScrollView>
-  );
-}
-
-/** The Phase 9 research overlay: off unless switched on here, and never in BB-8's way. */
-function PredictedWallsRow() {
-  const runtime = useRuntime();
-  const on = useRuntimeSnapshot(snapshot => snapshot.predictedWalls);
-  const notice = useRuntimeSnapshot(snapshot => snapshot.mlNotice);
-  return (
-    <View style={styles.lights}>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Predicted walls"
-        accessibilityHint="Research overlay: walls a model guesses from the map, drawn hatched"
-        accessibilityState={{ checked: on }}
-        onPress={() => runtime.setPredictedWalls(!on)}
-        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-      >
-        <View style={styles.toggleText}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Predicted walls</Text>
-          <Body>Research overlay: hatched walls a model guesses from the map. They never block BB-8.</Body>
-          {notice && <Text maxFontSizeMultiplier={1.3} style={styles.notice}>{notice}</Text>}
-        </View>
-        <View style={[styles.pill, on && styles.pillOn]}>
-          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
-        </View>
-      </Pressable>
     </View>
   );
 }
 
-/** Doc 21: off unless switched on here; corrects the map's drift from bumps and keeps trying to get home. */
-function BetterLocalizationRow() {
-  const runtime = useRuntime();
-  const on = useRuntimeSnapshot(snapshot => snapshot.betterLocalization);
-  return (
-    <View style={styles.lights}>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Better localization and return home"
-        accessibilityHint="Corrects the map's drift from wall bumps and keeps trying to get home"
-        accessibilityState={{ checked: on }}
-        onPress={() => runtime.setBetterLocalization(!on)}
-        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-      >
-        <View style={styles.toggleText}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Better localization & return home</Text>
-          <Body>Straightens the map from wall bumps and keeps trying to get home. Starts the next time BB-8 is at home.</Body>
-        </View>
-        <View style={[styles.pill, on && styles.pillOn]}>
-          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
-        </View>
-      </Pressable>
-    </View>
-  );
-}
-
-/** Doc 23: experimental Phase 10 autonomy (off by default, classic Explore fallback). */
-function Phase10AutonomyRow() {
-  const runtime = useRuntime();
-  const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
-  return (
-    <View style={styles.lights}>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Phase 10 autonomy experimental"
-        accessibilityHint="Perimeter-first exploration with session memory, active localization and budgeted return home"
-        accessibilityState={{ checked: on }}
-        onPress={() => runtime.setPhase10Autonomy(!on)}
-        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-      >
-        <View style={styles.toggleText}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Phase 10 autonomy (Exp)</Text>
-          <Body>Perimeter-first sawtooth trace, zone tracking, active localization, and conservative return home. Off uses classic Explore.</Body>
-        </View>
-        <View style={[styles.pill, on && styles.pillOn]}>
-          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
-        </View>
-      </Pressable>
-    </View>
-  );
-}
-
-/** Assisted driving (doc 20): off unless switched on here; it can only slow or bend the joystick. */
-function AssistedDrivingRow() {
-  const runtime = useRuntime();
-  const on = useRuntimeSnapshot(snapshot => snapshot.assistedDriving);
-  const notice = useRuntimeSnapshot(snapshot => snapshot.assistNotice);
-  return (
-    <View style={styles.lights}>
-      <Pressable
-        accessibilityRole="switch"
-        accessibilityLabel="Assisted driving"
-        accessibilityHint="Slows or bends the joystick away from obstacles already on the map"
-        accessibilityState={{ checked: on }}
-        onPress={() => runtime.setAssistedDriving(!on)}
-        style={({ pressed }) => [styles.toggleRow, pressed && styles.pressed]}
-      >
-        <View style={styles.toggleText}>
-          <Text maxFontSizeMultiplier={1.2} style={styles.rowTitle}>Assisted driving</Text>
-          <Body>Slows or bends the joystick away from walls already on the map. Never faster than your thumb.</Body>
-          {notice && <Text maxFontSizeMultiplier={1.3} style={styles.notice}>{notice}</Text>}
-        </View>
-        <View style={[styles.pill, on && styles.pillOn]}>
-          <Label color={on ? colors.inkOnCream : colors.muted}>{on ? 'On' : 'Off'}</Label>
-        </View>
-      </Pressable>
-    </View>
-  );
+/** Close first: once disconnected, the Menu would otherwise stay up as the offline Menu. */
+function disconnect(runtime: ReturnType<typeof useRuntime>, onClose: () => void) {
+  onClose();
+  void runtime.disconnect();
 }
 
 const styles = StyleSheet.create({
-  content: { paddingVertical: 6 },
-  section: { paddingHorizontal: EDGE, paddingVertical: 14, gap: 12 },
-  lights: { paddingVertical: 14, gap: 12 },
-  rail: { paddingHorizontal: EDGE },
-  subtitle: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },
-  aimRow: { flexDirection: 'row' },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-    minHeight: touchTarget,
-    paddingHorizontal: EDGE,
-    paddingVertical: 6,
+  root: { flex: 1 },
+  content: { paddingBottom: space.lg },
+  firstGroup: { paddingTop: space.sm },
+  group: { marginTop: space.lg },
+  afterTrack: { marginTop: space.xs },
+  note: { paddingHorizontal: EDGE, marginTop: space.lg },
+  fold: {
+    flexDirection: 'row', alignItems: 'center', gap: space.md,
+    minHeight: control.rowHeightTwoLine, paddingHorizontal: EDGE, paddingVertical: space.sm,
   },
-  linkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: space.md,
-    minHeight: touchTarget,
+  foldText: { flex: 1, gap: space.xxs },
+  pressed: { backgroundColor: colors.raisedHigh },
+  chevron: { ...type.heading, color: colors.textSecondary, transform: [{ rotate: '90deg' }] },
+  chevronOpen: { transform: [{ rotate: '-90deg' }] },
+  rowNotice: { paddingHorizontal: EDGE, marginTop: -space.xs, paddingBottom: space.sm },
+  question: {
+    gap: space.sm, paddingHorizontal: EDGE, paddingTop: space.md,
+    borderTopWidth: stroke.hairline, borderTopColor: colors.hairline, backgroundColor: colors.ground,
   },
-  toggleText: { flex: 1, gap: 2 },
-  rowTitle: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
-  notice: { color: colors.warning, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
-  pressed: { opacity: 0.65 },
-  pill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: colors.line,
-    backgroundColor: colors.panel,
-  },
-  pillOn: { borderColor: colors.cream, backgroundColor: colors.cream },
-  lamp: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5, borderColor: colors.faint },
-  lampOn: { borderColor: colors.tail, backgroundColor: colors.tail },
+  answers: { flexDirection: 'row', gap: space.sm, marginTop: space.xs },
+  answer: { flex: 1 },
 });

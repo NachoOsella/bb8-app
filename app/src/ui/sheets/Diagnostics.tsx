@@ -4,7 +4,7 @@ import type { PacketTrace, Phase10TopCandidateSummary } from '../../runtime';
 import { SectionHeading } from '../components/SectionHeading';
 import { SpeedTrace, type Trace } from '../components/SpeedTrace';
 import { Body, Caption, Heading, Label, Small } from '../components/Type';
-import { connectionStatus, measure, plural, powerStatus, TOP_SPEEDS } from '../format';
+import { connectionStatus, intentLine, measure, plural, powerStatus, TOP_SPEEDS } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, control, EDGE, fonts, maxFontSize, radius, space, type } from '../theme';
 
@@ -170,7 +170,7 @@ function Localization() {
   if (!on) return null;
   const status = !state ? 'Starts the next time BB-8 is at home (baseline map only)'
     : state.active ? 'Correcting' : `Raw odometry (${state.contacts < 6 ? 'too few bumps yet' : 'bumps do not agree on square walls'})`;
-  const inliers = state?.inlierFraction == null ? '–' : `${Math.round(100 * state.inlierFraction)} %`;
+  const inliers = state?.inlierFraction == null ? '–' : `${Math.round(100 * state.inlierFraction)}%`;
   return (
     <>
       <SectionHeading>Localization</SectionHeading>
@@ -178,13 +178,13 @@ function Localization() {
         <Small style={styles.gap}>{status}</Small>
         {state && (
           <>
-            <Reading name="Turn bias" values={[measure(100 * state.bias, 2)]} unit="%" />
-            <Reading name="Heading fix" values={[measure(state.headingCorrectionRad * 180 / Math.PI, 1)]} unit="°" />
-            <Reading name="Bumps / agree" values={[String(state.contacts), inliers]} unit="" />
-            <Reading name="Bump direction error" values={[measure(state.sigmaDeg, 1)]} unit="°" />
-            <Reading name="Walls / fixed" values={[String(state.walls), String(state.establishedWalls)]} unit="" />
-            <Reading name="Wall re-anchors" values={[String(state.reanchors)]} unit="" />
-            <Reading name="Last re-anchor" values={[state.lastReanchorM === null ? '–' : measure(100 * state.lastReanchorM, 1)]} unit="cm" />
+            <Value name="Turn bias" value={`${measure(100 * state.bias, 2)}%`} />
+            <Value name="Heading fix" value={`${measure(state.headingCorrectionRad * 180 / Math.PI, 1)}°`} />
+            <Value name="Bumps" value={`${state.contacts}, ${inliers} agree`} />
+            <Value name="Bump direction error" value={`${measure(state.sigmaDeg, 1)}°`} />
+            <Value name="Walls" value={`${state.walls}, ${state.establishedWalls} fixed`} />
+            <Value name="Wall re-anchors" value={String(state.reanchors)} />
+            <Value name="Last re-anchor" value={state.lastReanchorM === null ? '–' : `${measure(100 * state.lastReanchorM, 1)} cm`} />
           </>
         )}
       </View>
@@ -206,7 +206,7 @@ function Candidate({ rank, candidate: c }: { rank: number; candidate: Phase10Top
   ].join(', ');
   return (
     <View accessible accessibilityLabel={`${dropped ? `Dropped, ${c.dropReason}` : `Option ${rank}`}: ${c.action}, score ${measure(c.score, 2)}, ${parts}`}>
-      <Reading name={dropped ? `Dropped: ${c.action} (${c.dropReason})` : `${rank}. ${c.action}`} values={[measure(c.score, 2)]} unit="score" />
+      <Value name={dropped ? `Dropped: ${c.action} (${c.dropReason})` : `${rank}. ${c.action}`} value={`score ${measure(c.score, 2)}`} />
       <Caption style={styles.parts}>{parts}</Caption>
     </View>
   );
@@ -221,27 +221,32 @@ function Phase10() {
     <>
       <SectionHeading>Smarter exploring (Phase 10)</SectionHeading>
       <View accessible style={styles.block}>
-        <Body color={colors.textPrimary}>{on ? (state ? `${state.stage}, ${state.intent}` : 'Ready (starts on Explore)') : 'Off'}</Body>
+        <Body color={colors.textPrimary} style={styles.gap}>
+          {on ? (state ? intentLine(state) : 'Ready. It starts with Explore.') : 'Off'}
+        </Body>
         {state && (
           <>
-            {state.intentSummary && <Small style={styles.gap}>{state.intentSummary}</Small>}
-            <Reading name="Confidence" values={[measure(state.confidence * 100)]} unit="%" />
-            <Reading name="Recovery level" values={[state.recoveryLevel ? `L${state.recoveryLevel}` : 'none']} unit="" />
-            <Reading name="Budget reserve" values={[measure(state.budgetReserve * 100)]} unit="%" />
-            <Reading name="Pending zones" values={[String(state.pendingZones)]} unit="" />
-            <Reading name="Arrival" values={[state.arrivalConfidence]} unit="" />
-            <Reading name="Loop recoveries" values={[String(state.loopRecoveries)]} unit="" />
-            <Reading
-              name="Walls, corners, openings"
-              values={[String(state.hypotheses.walls), String(state.hypotheses.corners), String(state.hypotheses.openings)]}
-              unit=""
+            <Value name="Stage, intent" value={`${state.stage}, ${state.intent}`} />
+            <Value name="Confidence" value={`${measure(state.confidence * 100)}%`} />
+            <Value name="Recovery" value={state.recoveryLevel ? `Level ${state.recoveryLevel}` : 'None'} />
+            <Value name="Budget reserve" value={`${measure(state.budgetReserve * 100)}%`} />
+            <Value name="Zones left" value={String(state.pendingZones)} />
+            <Value name="Arrival" value={ARRIVAL[state.arrivalConfidence]} />
+            <Value name="Loop recoveries" value={String(state.loopRecoveries)} />
+            <Value
+              name="Guesses"
+              value={`${plural(state.hypotheses.walls, 'wall')}, ${plural(state.hypotheses.corners, 'corner')}, ${plural(state.hypotheses.openings, 'opening')}`}
             />
             {state.home && (
               <>
                 <Label style={styles.sub}>Return plan</Label>
-                <Reading name={`Route (${state.home.routeMode})`} values={[seconds(state.home.etaRawS), seconds(state.home.etaUpperS)]} unit="s ETA" />
-                <Reading name="Left / reserve" values={[seconds(state.home.remainingS), seconds(state.home.reserveS)]} unit="s" />
-                {state.returnReason && <Small>Return reason: {state.returnReason}</Small>}
+                <Value name="Route" value={state.home.routeMode} />
+                <Value
+                  name="Time home"
+                  value={state.home.etaRawS == null ? '–' : `${seconds(state.home.etaRawS)} s, at most ${seconds(state.home.etaUpperS)} s`}
+                />
+                <Value name="Time left" value={`${seconds(state.home.remainingS)} s, keeps ${seconds(state.home.reserveS)} s`} />
+                {state.returnReason && <Value name="Why home" value={state.returnReason} />}
               </>
             )}
             {(state.topCandidates?.length ?? 0) > 0 && (
@@ -258,6 +263,8 @@ function Phase10() {
     </>
   );
 }
+
+const ARRIVAL = { none: 'Not home', estimated: 'Home, estimated', evidence: 'Home, by the walls' } as const;
 
 function Packets() {
   const live = useRuntimeSnapshot(snapshot => snapshot.diagnostics.recentPackets);

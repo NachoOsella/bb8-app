@@ -605,6 +605,25 @@ export class Runtime {
     }
   }
 
+  /** Gives a saved room a new name. Its map, home and save time stay as they are. */
+  async renameRoom(roomId: string, name: string): Promise<void> {
+    const storage = this.options.roomStorage;
+    const label = name.trim().slice(0, ROOM_NAME_MAX);
+    if (!storage || this.disposed || this.snapshot.roomBusy || !label) return;
+    this.log({ k: 'intent', kind: 'renameRoom', roomId, name: label });
+    this.update({ roomBusy: true, roomError: null });
+    try {
+      const map = await storage.loadRoom(roomId);
+      await storage.saveRoom({ ...map, meta: { ...map.meta, name: label } });
+      if (!this.disposed && this.snapshot.room?.id === roomId) this.update({ room: { id: roomId, name: label } });
+      await this.refreshRooms();
+    } catch (cause) {
+      this.reportRoomError(cause);
+    } finally {
+      if (!this.disposed) this.update({ roomBusy: false });
+    }
+  }
+
   /** Deletes a saved room. The live map stays, unsaved, if it came from it. */
   async deleteRoom(roomId: string): Promise<void> {
     const storage = this.options.roomStorage;

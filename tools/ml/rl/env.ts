@@ -231,6 +231,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
 
   // SimAutonomy-equivalent sensor bookkeeping (tools/sim/autonomy.ts).
   let lastSample: SensorSample | undefined;
+  let lastSampleAtMs = 0;
   let lastOdometry: { x: number; y: number; theta: number } | undefined;
   let initialYaw: number | undefined;
   let impactDirRad: number | undefined;
@@ -282,7 +283,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     contactThisTick = impactDirRad !== undefined;
     const fromWallFollow = controller.wallFollowSide !== undefined;
     const result = controller.step({
-      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap,
+      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap, telemetryAgeMs: t - lastSampleAtMs,
       confidence: 1, lost: false, collision: impactDirRad !== undefined,
       impactDirRad: impactDirRad ?? mapper.pose.theta,
       measuredSpeedMps: Math.hypot(vx ?? 0, vy ?? 0) / 1000, commandedSpeedMps,
@@ -398,6 +399,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
 
   function observe(event: SimEvent): void {
     if (event.kind === 'sample') {
+      lastSampleAtMs = event.t;
       const { locatorX, locatorY, yaw } = lastSample = event.sample;
       if (locatorX == null || locatorY == null) return;
       if (yaw != null) initialYaw ??= yaw;

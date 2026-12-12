@@ -675,7 +675,7 @@ export class Phase10Explore implements Behavior {
       recentContacts,
       recentTargets: this.recentTargets,
       localizationConfidence: this.memory.localizationConfidence,
-      telemetryAgeMs: 0,
+      telemetryAgeMs: Math.max(0, ctx.telemetryAgeMs ?? 0),
       remainingBudgetReserveS: this.lastReserveS,
       currentTargetKey: this.task?.targetKey,
       approachSide: this.task?.side ?? 'default',

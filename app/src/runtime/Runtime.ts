@@ -1213,6 +1213,7 @@ export class Runtime {
     const locState = this.liveMap.localizationState;
     const result = controller.step({
       nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle,
+      telemetryAgeMs: nowMs - (this.telemetry.lastSampleAtMs ?? nowMs),
       ...(nav.rl && { predicted: this.ml.predicted() }),
       confidence: this.liveMap.confidence ?? 1, lost: this.liveMap.lost,
       maxSpeed: this.snapshot.maxSpeed, batteryState: this.controller.powerState?.state ?? null,

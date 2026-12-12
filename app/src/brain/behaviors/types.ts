@@ -54,6 +54,11 @@ export type BehaviorContext = {
   spread?: number;
   /** "Better localization & return home" (doc 21): ReturnHome retries instead of giving up. */
   persistentReturnHome?: boolean;
+  /**
+   * Age (ms) of the newest sensor sample at `nowMs`, measured by the caller on the same clock.
+   * Omitted means fresh (the simulators step on every sample). Phase 10's RecoveryLadder halts when stale.
+   */
+  telemetryAgeMs?: number;
   /** Optional WallLineCorrector state (doc 21) consumed by Phase 10 autonomy when active. */
   localization?: Phase10LocalizationInput;
 };

@@ -8,6 +8,7 @@ import {
   PHASE10_GLOBAL_DIM,
   PHASE10_GLOBAL_FEATURES,
   type Phase10Action,
+  type Phase10CueKind,
   type Phase10Decide,
 } from '../../shared/phase10';
 import type { PlanSuccess, Waypoint } from '../planning';
@@ -24,6 +25,7 @@ export {
   PHASE10_GLOBAL_DIM,
   PHASE10_GLOBAL_FEATURES,
   type Phase10Action,
+  type Phase10CueKind,
   type Phase10Decide,
 };
 
@@ -41,18 +43,6 @@ export type ArrivalConfidence = 'none' | 'estimated' | 'evidence';
 
 /** How ReturnHome navigates back to the home approach area. */
 export type ReturnRouteMode = 'direct' | 'breadcrumbs';
-
-/** Meaningful transitions surfaced to the existing personality layer when safe. */
-export type Phase10CueKind =
-  | 'openingDiscovered'
-  | 'cornerConfirmed'
-  | 'loopClosed'
-  | 'localizationDegraded'
-  | 'localizationRecovered'
-  | 'loopRecovery'
-  | 'returnHomeStarted'
-  | 'arrivedHomeEvidence'
-  | 'arrivedHomeEstimated';
 
 /** Subset of WallLineCorrector / localization state consumed by Phase 10 (pure data, no runtime coupling). */
 export type Phase10LocalizationInput = Readonly<{
@@ -79,6 +69,38 @@ export type Phase10TopCandidateSummary = Readonly<{
   action: Phase10Action;
   score: number;
   dropReason?: string;
+  /** Score components (doc 23, 13B diagnostics). Raw units, copied once per decision. */
+  infoGain?: number;
+  travelTimeS?: number;
+  homeCostS?: number;
+  /** remainingS − travelTimeS − homeCostS at decision time; negative means it would eat the return reserve. */
+  returnMarginS?: number;
+  /** Candidate uncertainty in [0, 1], shown as risk. */
+  risk?: number;
+}>;
+
+/**
+ * Structural hypotheses as flat geometry for the HUD (13B). Rebuilt only when the hypotheses
+ * change (`revision`), never per frame. Advisory: never confirmed occupancy.
+ */
+export type Phase10HypothesisGeometry = Readonly<{
+  revision: number;
+  /** [x0, y0, x1, y1, confidence] per inferred wall segment, meters. */
+  walls: Float32Array;
+  /** [xa, ya, xb, yb, traversed 0|1] per candidate opening threshold. */
+  openings: Float32Array;
+  /** [xa, ya, xb, yb] per wall gap. */
+  gaps: Float32Array;
+}>;
+
+/** The home route as last planned at a decision (13B diagnostics). */
+export type Phase10HomeSummary = Readonly<{
+  routeMode: string;
+  routeId: number | null;
+  etaRawS: number | null;
+  etaUpperS: number | null;
+  reserveS: number;
+  remainingS: number;
 }>;
 
 /** Read-only HUD / diagnostics snapshot published via RuntimeSnapshot. */
@@ -100,6 +122,12 @@ export type Phase10Status = Readonly<{
   frameEpoch?: number;
   activeZoneId?: number;
   recoveryLevel?: number;
+  /** 13B: live return ETA (s), counted down from the last decision's conservative ETA. */
+  homeEtaS?: number | null;
+  home?: Phase10HomeSummary | null;
+  hypothesisGeometry?: Phase10HypothesisGeometry;
+  /** 13B: true while a recovery maneuver (ladder level > 0) drives the robot. */
+  recovering?: boolean;
 }>;
 
 export type Phase10Stats = {

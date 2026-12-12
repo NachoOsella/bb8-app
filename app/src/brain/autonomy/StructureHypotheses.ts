@@ -5,7 +5,9 @@ import { MAP_PARAMS } from '../map/params';
 import { PLANNING_PARAMS, type Waypoint } from '../planning';
 import { distance } from '../behaviors/motion';
 import type { ContactRecord, SessionMemory } from './SessionMemory';
-import { clamp01, PHASE10_PARAMS, type Phase10HypothesisCounts, type Phase10Params } from './types';
+import {
+  clamp01, PHASE10_PARAMS, type Phase10HypothesisCounts, type Phase10HypothesisGeometry, type Phase10Params,
+} from './types';
 
 export type WallSegmentHypothesis = {
   readonly id: number;
@@ -103,6 +105,7 @@ export class StructureHypotheses {
   private freeCellCount = 0;
   private occupiedCellCount = 0;
   private nextId = 1;
+  private revisionValue = 0;
 
   constructor(readonly params: Phase10Params = PHASE10_PARAMS) {}
 
@@ -119,6 +122,12 @@ export class StructureHypotheses {
     this.freeCellCount = 0;
     this.occupiedCellCount = 0;
     this.nextId = 1;
+    this.revisionValue++;
+  }
+
+  /** Bumps on every change (sync, marks, reset); consumers rebuild derived views only when it moves. */
+  get revision(): number {
+    return this.revisionValue;
   }
 
   /** Re-infers structural hypotheses deterministically from contacts and read-only grid. */
@@ -129,9 +138,11 @@ export class StructureHypotheses {
     this.inferIsolatedObstacles(grid, memory);
     this.updateCoverageProgress(grid, frontiers, memory);
     this.promoteReliableWallReferences(memory, nowMs);
+    this.revisionValue++;
   }
 
   markOpeningTraversed(point: Waypoint): void {
+    this.revisionValue++;
     if (!this.traversedOpenings.some(p => distance(p, point) <= 0.35)) {
       this.traversedOpenings.push({ x: point.x, y: point.y });
       if (this.traversedOpenings.length > this.params.maxOpenings * 2) this.traversedOpenings.shift();
@@ -142,6 +153,7 @@ export class StructureHypotheses {
   }
 
   markCornerConfirmed(point: Waypoint): void {
+    this.revisionValue++;
     if (!this.confirmedCorners.some(p => distance(p, point) <= 0.30)) {
       this.confirmedCorners.push({ x: point.x, y: point.y });
       if (this.confirmedCorners.length > this.params.maxCorners * 2) this.confirmedCorners.shift();
@@ -152,6 +164,7 @@ export class StructureHypotheses {
   }
 
   markObstacleInspected(point: Waypoint): void {
+    this.revisionValue++;
     if (!this.inspectedObstacles.some(p => distance(p, point) <= 0.35)) {
       this.inspectedObstacles.push({ x: point.x, y: point.y });
       if (this.inspectedObstacles.length > this.params.maxIsolatedObstacles * 2) this.inspectedObstacles.shift();
@@ -183,6 +196,33 @@ export class StructureHypotheses {
 
   get coverageProgress(): number {
     return this.coverageProgressValue;
+  }
+
+  /**
+   * Flat geometry for the HUD hypothesis layer (13B). Allocates; call only when `revision` moved.
+   * Openings and gaps become threshold segments across the passage, perpendicular to it.
+   */
+  buildGeometry(): Phase10HypothesisGeometry {
+    const walls = new Float32Array(this.walls.length * 5);
+    this.walls.forEach((w, i) => walls.set([w.x0, w.y0, w.x1, w.y1, w.confidence], i * 5));
+    const openings = new Float32Array(this.openings.length * 5);
+    this.openings.forEach((o, i) => {
+      const dx = o.throughPoint.x - o.x;
+      const dy = o.throughPoint.y - o.y;
+      const len = Math.hypot(dx, dy) || 1;
+      // Threshold runs across the way through.
+      const tx = -dy / len * o.widthM / 2;
+      const ty = dx / len * o.widthM / 2;
+      openings.set([o.x - tx, o.y - ty, o.x + tx, o.y + ty, o.traversed ? 1 : 0], i * 5);
+    });
+    const gaps = new Float32Array(this.gaps.length * 4);
+    this.gaps.forEach((g, i) => {
+      // Along the wall: perpendicular to its normal.
+      const tx = -Math.sin(g.normalRad) * g.widthM / 2;
+      const ty = Math.cos(g.normalRad) * g.widthM / 2;
+      gaps.set([g.x - tx, g.y - ty, g.x + tx, g.y + ty], i * 4);
+    });
+    return { revision: this.revisionValue, walls, openings, gaps };
   }
 
   get counts(): Phase10HypothesisCounts {

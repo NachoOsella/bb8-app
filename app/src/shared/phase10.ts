@@ -118,6 +118,27 @@ export const PHASE10_MAP_V2_SCHEMA = {
  */
 export type Phase10Decide = (features: Float32Array, mask: Uint8Array) => number;
 
+/**
+ * Meaningful autonomy transitions the brain emits for the personality layer (doc 23, doc 10 §13B).
+ * Lives in `shared/` so the pure expression gate can read it without importing the brain.
+ */
+export const PHASE10_CUE_KINDS = [
+  'openingSelected',
+  'openingDiscovered',
+  'cornerConfirmed',
+  'obstacleProbed',
+  'loopClosed',
+  'localizationDegraded',
+  'localizationRecovered',
+  'loopRecovery',
+  'recoveryResolved',
+  'goalsExhausted',
+  'returnHomeStarted',
+  'arrivedHomeEvidence',
+  'arrivedHomeEstimated',
+] as const;
+export type Phase10CueKind = (typeof PHASE10_CUE_KINDS)[number];
+
 export type Phase10Split = 'train' | 'val' | 'test';
 
 /** JSON-lines command sent from Python trainer to `bun tools/ml/phase10/bridge.ts`. */

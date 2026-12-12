@@ -62,6 +62,8 @@ import {
   type Phase10Stage,
   type Phase10Stats,
   type Phase10Status,
+  type Phase10HomeSummary,
+  type Phase10HypothesisGeometry,
   type Phase10TopCandidateSummary,
   type ReturnRouteMode,
 } from './types';
@@ -92,29 +94,54 @@ type ActiveTask = {
   crossing?: { from: number; point: Waypoint; nx: number; ny: number; halfWidth: number; crossed: boolean };
 };
 
-function formatIntentSummary(
+const RETURN_REASON_TEXT: Readonly<Record<string, string>> = {
+  manual: 'asked to',
+  'battery-low': 'battery low',
+  budget: 'saving time to return',
+  'budget-per-action': 'saving time to return',
+  'no-alternative': 'no reachable goals',
+  'no-candidate': 'no reachable goals',
+  complete: 'nothing left to explore',
+};
+
+/** Zone ids as the HUD names them: 0 is home (A), then B, C, … */
+export function zoneLetter(zoneId: number): string {
+  return zoneId >= 0 && zoneId < 26 ? String.fromCharCode(65 + zoneId) : String(zoneId);
+}
+
+/**
+ * One short line for the HUD (13B, doc 09): what BB-8 is doing and why, from brain state only.
+ * Never claims precision it does not have: the ETA is the conservative upper bound, rounded.
+ */
+export function formatIntentSummary(
   action: Phase10Action,
   zoneId: number,
   returnReason: string | null,
   recoveryLevel: number,
+  extra: Readonly<{ crossing?: boolean; homeEtaS?: number | null; lowConfidence?: boolean }> = {},
 ): string {
+  const suffix = recoveryLevel > 0 ? ` · recovering (L${recoveryLevel})` : '';
   if (action === 'ReturnHome') {
-    return returnReason ? `Return home (${returnReason})` : 'Return home';
+    const eta = extra.homeEtaS != null && Number.isFinite(extra.homeEtaS) ? ` — ETA ${Math.max(0, Math.round(extra.homeEtaS))} s` : '';
+    const why = returnReason ? RETURN_REASON_TEXT[returnReason] : undefined;
+    return `Returning home${eta}${why ? ` (${why})` : ''}${suffix}`;
   }
+  if (extra.crossing) return `Crossing doorway${suffix}`;
+  if (extra.lowConfidence || action === 'RecoverLocalization') return `Looking for a reference${suffix}`;
+  const zone = zoneLetter(zoneId);
   const labels: Readonly<Record<Phase10Action, string>> = {
-    TracePerimeter: 'Trace perimeter',
-    InvestigateOpening: 'Investigate opening',
-    ConfirmCorner: 'Confirm corner',
-    BridgeWallGap: 'Bridge wall gap',
-    ExploreInterior: 'Explore interior',
-    InspectObstacle: 'Inspect obstacle',
-    CloseLoop: 'Close loop',
-    RecoverLocalization: 'Recover localization',
-    ReturnToZone: 'Return to zone',
-    ReturnHome: 'Return home',
+    TracePerimeter: `Tracing the walls of zone ${zone}`,
+    InvestigateOpening: 'Investigating a possible doorway',
+    ConfirmCorner: 'Confirming a corner',
+    BridgeWallGap: 'Checking a gap in the wall',
+    ExploreInterior: `Exploring zone ${zone}`,
+    InspectObstacle: 'Probing an unknown object',
+    CloseLoop: 'Closing the loop on a known place',
+    RecoverLocalization: 'Looking for a reference',
+    ReturnToZone: `Going back to zone ${zone}`,
+    ReturnHome: 'Returning home',
   };
-  const suffix = recoveryLevel > 0 ? ` [L${recoveryLevel}]` : '';
-  return `${labels[action]} (zone ${zoneId})${suffix}`;
+  return `${labels[action]}${suffix}`;
 }
 
 /**
@@ -197,6 +224,14 @@ export class Phase10Explore implements Behavior {
   private lastDecisionMs = -Infinity;
   private lastConfidenceLow = false;
   private finished = false;
+  // 13B visibility state (read-only views; never feeds back into decisions)
+  private lastNowMs = 0;
+  private homeSummaryValue: Phase10HomeSummary | null = null;
+  private homeSummaryAtMs = 0;
+  private geometryCache?: Phase10HypothesisGeometry;
+  private lastRecoveryLevel = 0;
+  private lastAnnouncedOpeningId: number | null = null;
+  private goalsExhaustedAnnounced = false;
 
   constructor(options: Phase10ExploreOptions = {}) {
     this.decide = options.decide;
@@ -247,6 +282,10 @@ export class Phase10Explore implements Behavior {
   get status(): Phase10Status {
     const recoveryLevel = this.recovery.currentLevel;
     const activeZoneId = this.memory.activeZoneId;
+    const etaUpper = this.homeSummaryValue?.etaUpperS ?? null;
+    const homeEtaS = etaUpper === null ? null
+      : Math.max(0, etaUpper - Math.max(0, this.lastNowMs - this.homeSummaryAtMs) / 1000);
+    const crossing = this.task?.crossing !== undefined && !this.task.crossing.crossed;
     return {
       stage: this.stage,
       intent: this.currentIntent,
@@ -266,11 +305,22 @@ export class Phase10Explore implements Behavior {
         activeZoneId,
         this.returnReasonValue,
         recoveryLevel,
+        { crossing, homeEtaS, lowConfidence: this.lastConfidenceLow },
       ),
       frameEpoch: this.memory.frameEpoch,
       activeZoneId,
       recoveryLevel,
+      homeEtaS,
+      home: this.homeSummaryValue,
+      hypothesisGeometry: this.hypothesisGeometry,
+      recovering: recoveryLevel > 0,
     };
+  }
+
+  /** Cached flat hypothesis geometry; rebuilt only when the hypotheses changed (13B). */
+  get hypothesisGeometry(): Phase10HypothesisGeometry {
+    if (this.geometryCache?.revision !== this.hypotheses.revision) this.geometryCache = this.hypotheses.buildGeometry();
+    return this.geometryCache;
   }
 
   /** Resets session memory, hypotheses, recovery ladder, and loop closure cleanly (new map or re-anchor). */
@@ -311,6 +361,12 @@ export class Phase10Explore implements Behavior {
     this.lastDecisionMs = -Infinity;
     this.lastConfidenceLow = false;
     this.finished = false;
+    this.lastNowMs = nowMs;
+    this.homeSummaryValue = null;
+    this.homeSummaryAtMs = nowMs;
+    this.lastRecoveryLevel = 0;
+    this.lastAnnouncedOpeningId = null;
+    this.goalsExhaustedAnnounced = false;
   }
 
   resetNavigation(): void {
@@ -320,6 +376,7 @@ export class Phase10Explore implements Behavior {
 
   step(ctx: BehaviorContext): BehaviorResult {
     const events: BrainEvent[] = [];
+    this.lastNowMs = ctx.nowMs;
     if (this.finished) {
       return this.wrap({ command: { kind: 'stop' }, status: 'succeeded' }, events);
     }
@@ -442,6 +499,9 @@ export class Phase10Explore implements Behavior {
     // Step RecoveryLadder (command-conditioned stall classification + return-order preservation)
     const recoveryDirective = this.stepRecoveryLadder(ctx);
     this.lastRecoveryDirective = recoveryDirective;
+    const recoveryLevelNow = this.recovery.currentLevel;
+    if (this.lastRecoveryLevel > 0 && recoveryLevelNow === 0) this.emitCue(events, 'recoveryResolved', ctx.nowMs);
+    this.lastRecoveryLevel = recoveryLevelNow;
 
     // Initial discovery: on an empty map with no free cells yet, drive straight until first contact or free space
     if (this.discovering && this.discoveryHeading === undefined) {
@@ -825,10 +885,15 @@ export class Phase10Explore implements Behavior {
     this.returnReasonValue = returnReason;
 
     // Build compact top-candidates summary for HUD / diagnostics
-    const topKept: Phase10TopCandidateSummary[] = plan.candidates.slice(0, 4).map(c => ({
+    const topKept: Phase10TopCandidateSummary[] = plan.candidates.slice(0, 3).map(c => ({
       action: c.action,
       score: c.heuristicScore,
       dropReason: 'kept',
+      infoGain: c.infoGain,
+      travelTimeS: c.travelTimeS,
+      homeCostS: c.homeCostS,
+      returnMarginS: plan.remainingS - c.travelTimeS - c.homeCostS,
+      risk: c.uncertainty,
     }));
     const firstDropped = plan.candidateTraces.find(t => t.dropReason !== 'kept');
     if (firstDropped && topKept.length < 5) {
@@ -836,9 +901,33 @@ export class Phase10Explore implements Behavior {
         action: firstDropped.action,
         score: firstDropped.heuristicScore,
         dropReason: firstDropped.dropReason,
+        infoGain: firstDropped.infoGain,
+        travelTimeS: firstDropped.travelTimeS,
+        homeCostS: firstDropped.homeCostS,
+        returnMarginS: plan.remainingS - firstDropped.travelTimeS - firstDropped.homeCostS,
+        risk: firstDropped.uncertainty,
       });
     }
     this.topCandidatesValue = topKept;
+    this.homeSummaryValue = {
+      routeMode: plan.routeMode,
+      routeId: plan.routeId,
+      etaRawS: plan.homeEtaRawS,
+      etaUpperS: plan.homeEtaUpperS,
+      reserveS: plan.reserveS,
+      remainingS: plan.remainingS,
+    };
+    this.homeSummaryAtMs = ctx.nowMs;
+    // 13B cues from the decision itself: a doorway first chosen, and goals exhausted (once per mission).
+    if (chosen?.action === 'InvestigateOpening' && chosen.hypothesisId !== undefined &&
+        chosen.hypothesisId !== this.lastAnnouncedOpeningId) {
+      this.lastAnnouncedOpeningId = chosen.hypothesisId;
+      this.emitCue(events, 'openingSelected', ctx.nowMs);
+    }
+    if (returnReason === 'complete' && !this.goalsExhaustedAnnounced) {
+      this.goalsExhaustedAnnounced = true;
+      this.emitCue(events, 'goalsExhausted', ctx.nowMs);
+    }
 
     if (this.onDecision) {
       let mapRevision = 0;
@@ -1199,6 +1288,7 @@ export class Phase10Explore implements Behavior {
       }
       if (task.candidate.action === 'InspectObstacle') {
         this.hypotheses.markObstacleInspected(task.candidate.target);
+        this.emitCue(events, 'obstacleProbed', ctx.nowMs);
       }
       if (res.status === 'succeeded') {
         this.recovery.markTaskCompleted(ctx.nowMs);

@@ -8,8 +8,23 @@ import {
 } from '../../shared/phase10';
 import { AutonomyController, BATTERY_CRITICAL, BATTERY_LOW, type BehaviorContext } from '../behaviors';
 import { ChunkedGrid } from '../map/ChunkedGrid';
-import { CostMap, planRoute } from '../planning';
+import { MAP_CROP } from '../map/mlFeatures';
+import {
+  PHASE10_MODEL_FORMAT,
+  PHASE10_MODEL_FORMAT_VERSION,
+  type Phase10MapCompleterModel,
+} from '../ml/phase10Index';
+import { CostMap, FrontierBlacklist, FrontierTracker, planRoute } from '../planning';
+import {
+  PHASE10_MAP_V2_CHANNELS,
+  PHASE10_MAP_V2_SCHEMA,
+} from '../../shared/phase10';
+import { ok } from '../../shared/result';
+import { planPhase10Candidates } from './CandidatePlanner';
+import { GeometryHints } from './GeometryHints';
 import { buildHomeRoutePlan, isLineClearStrict } from './HomeRoutePlan';
+import { evaluateTwoStepLookahead } from './Lookahead';
+import { classifyArrivalHonesty } from './LoopClosure';
 import { Phase10Explore } from './Phase10Explore';
 import { SessionMemory, type TrustedBreadcrumb } from './SessionMemory';
 import { StructureHypotheses } from './StructureHypotheses';
@@ -463,4 +478,331 @@ test('Manual return and low battery override plans without reverting, and Decisi
   expect(batteryAfter.selectedBy).toBe('controller');
   expect(batteryAfter.returnReason).toBe('battery-low');
   expect(batteryAfter.legalCount).toBe(1);
+});
+
+test('SessionMemory.markReferenceVerified validates ID and separates sources; arrival none is never promoted', () => {
+  const grid = makeExploredGrid();
+  const memory = new SessionMemory();
+  memory.reset(1_000, grid);
+
+  // Degrade confidence via low SLAM confidence & drift
+  memory.step({
+    pose: { x: 0.4, y: 0.2, theta: 0 },
+    nowMs: 20_000,
+    grid,
+    slamConfidence: 0.35,
+    slamSpread: 0.30,
+    lost: false,
+    collision: false,
+  });
+  const degradedConf = memory.localizationConfidence;
+  const ageBefore = memory.referenceAgeS;
+  expect(degradedConf).toBeLessThan(0.6);
+  expect(ageBefore).toBeGreaterThan(15);
+
+  // 1. Nonexistent reference ID or undefined must be rejected without touching confidence or referenceAgeS
+  expect(memory.markReferenceVerified(undefined, 20_000, 0.35, 'evidence')).toBe(false);
+  expect(memory.markReferenceVerified(9999, 20_000, 0.35, 'evidence')).toBe(false);
+  expect(memory.localizationConfidence).toBe(degradedConf);
+  expect(memory.referenceAgeS).toBe(ageBefore);
+
+  // Register a real wall reference
+  const ref = memory.upsertReference({
+    kind: 'wall',
+    x: 0.5,
+    y: 0.5,
+    normalRad: Math.PI / 2,
+    nowMs: 5_000,
+    confidence: 0.7,
+    verifiedNow: false,
+  });
+
+  // 2. Generic 'action' completion never bumps confidence or refreshes reference age
+  expect(memory.markReferenceVerified(ref.id, 20_000, 0.30, 'action')).toBe(false);
+  expect(memory.localizationConfidence).toBe(degradedConf);
+  expect(memory.referenceAgeS).toBe(ageBefore);
+
+  // 3. Raw 'contact' gives only modest confidence nudge and does NOT reset high-trust verification timestamp
+  expect(memory.markReferenceVerified(ref.id, 20_000, 0.30, 'contact')).toBe(true);
+  expect(memory.localizationConfidence).toBeGreaterThan(degradedConf);
+  expect(memory.localizationConfidence).toBeLessThan(0.72);
+  expect(memory.referenceAgeS).toBe(ageBefore);
+
+  // 4. Independent 'evidence' refreshes high-trust verification floor and resets reference age
+  expect(memory.markReferenceVerified(ref.id, 20_000, 0.30, 'evidence')).toBe(true);
+  expect(memory.localizationConfidence).toBeGreaterThanOrEqual(0.72);
+  expect(memory.referenceAgeS).toBe(0);
+
+  // 5. Arrival honesty: 'none' outside home zone or while lost is NEVER auto-promoted to 'estimated' or 'evidence'
+  const outside = classifyArrivalHonesty({
+    behaviorSucceeded: true,
+    estimatedDistanceM: 0.25,
+    homeZoneRadiusM: PHASE10_PARAMS.homeZoneRadiusM,
+    dockedByWalls: false,
+    odometryValid: true,
+    priorConfidence: 'none',
+  });
+  expect(outside.arrivalConfidence).toBe('none');
+  expect(outside.category).toBe('none');
+
+  const lostArrival = classifyArrivalHonesty({
+    behaviorSucceeded: true,
+    estimatedDistanceM: 0.04,
+    lost: true,
+    dockedByWalls: true,
+    priorConfidence: 'none',
+  });
+  expect(lostArrival.arrivalConfidence).toBe('none');
+  expect(lostArrival.category).toBe('none');
+
+  const uncorroboratedPriorNone = classifyArrivalHonesty({
+    behaviorSucceeded: true,
+    estimatedDistanceM: 0.05,
+    priorConfidence: 'none',
+  });
+  expect(uncorroboratedPriorNone.arrivalConfidence).toBe('none');
+});
+
+test('Lookahead never mutates grid/CostMap, and CandidatePlanner reserves ReturnHome and filters unbudgeted actions', () => {
+  const grid = makeExploredGrid();
+  const costMap = new CostMap(grid);
+  const memory = new SessionMemory();
+  const hypotheses = new StructureHypotheses();
+  const tracker = new FrontierTracker();
+  const blacklist = new FrontierBlacklist();
+  memory.reset(0, grid);
+  memory.step({
+    pose: { x: 0, y: 0, theta: Math.PI / 2 },
+    nowMs: 1_000,
+    grid,
+    slamConfidence: 1,
+    lost: false,
+    collision: false,
+  });
+
+  // Snapshot grid and CostMap cells before planning + Lookahead-2
+  const beforeGrid = grid.exportSnapshot(undefined, true);
+  const beforeCostSamples: number[] = [];
+  for (let j = -10; j <= 10; j += 2) {
+    for (let i = -10; i <= 10; i += 2) {
+      beforeCostSamples.push(costMap.traversalCost(i, j, false));
+    }
+  }
+
+  const plan = planPhase10Candidates({
+    pose: { x: 0, y: 0, theta: Math.PI / 2 },
+    grid,
+    costMap,
+    nowMs: 1_000,
+    budgetMs: 240_000,
+    batteryLow: false,
+    atContact: true,
+    impactDirRad: Math.PI / 2,
+    memory,
+    hypotheses,
+    tracker,
+    blacklist,
+    useLookahead: true,
+  });
+
+  // ReturnHome is always reserved within the 12 slots, and evidencePoints aligns 1:1 with candidates
+  expect(plan.candidates.length).toBeLessThanOrEqual(PHASE10_CANDIDATE_SLOTS);
+  const homeSlot = plan.candidates.findIndex(c => c.action === 'ReturnHome');
+  expect(homeSlot).toBeGreaterThanOrEqual(0);
+  expect(plan.evidencePoints.length).toBe(plan.candidates.length);
+  expect(plan.evidencePoints[homeSlot]).toBeNull();
+
+  // Explicitly invoke evaluateTwoStepLookahead and verify zero mutation + bounded expansions
+  const la = evaluateTwoStepLookahead({
+    pose: { x: 0, y: 0, theta: Math.PI / 2 },
+    grid,
+    costMap,
+    candidates: plan.candidates,
+    remainingS: plan.remainingS,
+    homeUpperS: plan.homeEtaUpperS ?? 30,
+  }, { maxFinalists: 4, maxExpansions: 16 });
+  expect(la.expansionsUsed).toBeLessThanOrEqual(16);
+
+  const afterGrid = grid.exportSnapshot(undefined, true);
+  expect(afterGrid.chunks.map(c => [c.key, c.revision])).toEqual(beforeGrid.chunks.map(c => [c.key, c.revision]));
+  const afterCostSamples: number[] = [];
+  for (let j = -10; j <= 10; j += 2) {
+    for (let i = -10; i <= 10; i += 2) {
+      afterCostSamples.push(costMap.traversalCost(i, j, false));
+    }
+  }
+  expect(afterCostSamples).toEqual(beforeCostSamples);
+
+  // Tight budget: unbudgeted exploration actions must be filtered BEFORE scoring (only ReturnHome kept)
+  memory.step({
+    pose: { x: 0.35, y: 0.35, theta: 0 },
+    nowMs: 29_500,
+    grid,
+    slamConfidence: 1,
+    lost: false,
+    collision: false,
+  });
+  const tightPlan = planPhase10Candidates({
+    pose: { x: 0.35, y: 0.35, theta: 0 },
+    grid,
+    costMap,
+    nowMs: 29_500,
+    budgetMs: 30_000,
+    batteryLow: false,
+    atContact: false,
+    impactDirRad: 0,
+    memory,
+    hypotheses,
+    tracker,
+    blacklist,
+    useLookahead: true,
+  });
+  expect(tightPlan.candidates.length).toBe(1);
+  expect(tightPlan.candidates[0]!.action).toBe('ReturnHome');
+  const dropped = tightPlan.candidateTraces.filter(t => t.dropReason === 'must-return' || t.dropReason === 'budget');
+  expect(dropped.length).toBeGreaterThan(0);
+  for (const d of dropped) {
+    expect(d.slot).toBeNull();
+    expect(d.heuristicScore).toBe(0);
+  }
+});
+
+test('Phase10Explore wires RecoveryLadder, ZoneGraph, LoopClosure, and GeometryHints evidencePoints deterministically', () => {
+  const makeTwoRoomGrid = () => {
+    const g = new ChunkedGrid(0);
+    for (let j = -10; j <= 10; j++) {
+      for (let i = -10; i <= 30; i++) g.add(i, j, -0.8);
+    }
+    // Dividing wall at x = 0.50 (i = 10) with doorway at y in [-0.25, 0.25] (j = -5..5)
+    for (let j = -10; j <= 10; j++) {
+      if (j < -5 || j > 5) g.add(10, j, 2.4);
+    }
+    return g;
+  };
+
+  const makeMockMapModel = (): Phase10MapCompleterModel => ({
+    manifest: {
+      format: PHASE10_MODEL_FORMAT,
+      formatVersion: PHASE10_MODEL_FORMAT_VERSION,
+      modelId: PHASE10_MAP_V2_SCHEMA.modelId,
+      modelVersion: 'test-mock',
+      architecture: PHASE10_MAP_V2_SCHEMA.architecture,
+      featureVersion: PHASE10_MAP_V2_SCHEMA.featureVersion,
+      weights: { file: 'mock.bin', byteOrder: 'little-endian', byteLength: 0, sha256: '0'.repeat(64) },
+      tensors: [],
+    },
+    parameterCount: 0,
+    workspaceBytes: 0,
+    wallTemperature: 1.0,
+    forward(_crop: Float32Array, out: Float32Array) {
+      out.fill(0);
+      const channels = PHASE10_MAP_V2_CHANNELS.length;
+      const mid = Math.floor(MAP_CROP / 2);
+      const idx = (mid * MAP_CROP + mid) * channels;
+      out[idx + 0] = 0.85;
+      out[idx + 4] = 0.90;
+      out[idx + 6] = 0.10;
+      return ok(true);
+    },
+  });
+
+  const runEpisode = () => {
+    const grid = makeTwoRoomGrid();
+    const costMap = new CostMap(grid);
+    const hints = new GeometryHints(makeMockMapModel());
+    const traces: DecisionTrace[] = [];
+    const explore = new Phase10Explore({
+      budgetMs: 240_000,
+      useLookahead: true,
+      useEvidencePoints: true,
+      loopClosureMode: 'diagnostic',
+      geometryHints: hints,
+      onDecision: t => traces.push(t),
+    });
+
+    // Register a doorway passage in ZoneGraph at x = 0.50, y = 0 pointing east
+    explore.memory.zoneGraph.upsertPassage({
+      center: { x: 0.50, y: 0 },
+      normal: { x: 1, y: 0 },
+      spanM: 0.55,
+      zoneA: 0,
+      nowMs: 1_000,
+    });
+
+    // Step across the doorway independently of action name (x: 0.20 -> 0.85)
+    const poses = [
+      { x: 0.20, y: 0, theta: 0, t: 1_000 },
+      { x: 0.35, y: 0, theta: 0, t: 1_500 },
+      { x: 0.55, y: 0, theta: 0, t: 2_000 },
+      { x: 0.72, y: 0, theta: 0, t: 2_500 },
+      { x: 0.85, y: 0, theta: 0, t: 3_000 },
+    ];
+    for (const p of poses) {
+      explore.step(makeCtx({
+        grid,
+        costMap,
+        pose: { x: p.x, y: p.y, theta: p.theta },
+        nowMs: p.t,
+      }));
+    }
+    const crossedZoneId = explore.memory.activeZoneId;
+    const crossedPassageTraversals = explore.memory.passageTracker
+      .getPassages(0)
+      .reduce((sum, p) => sum + p.traversalsAB + p.traversalsBA, 0);
+
+    // Trigger frameEpoch bump via wall-line re-anchor
+    explore.step(makeCtx({
+      grid,
+      costMap,
+      pose: { x: 0.85, y: 0, theta: 0 },
+      nowMs: 3_500,
+      localization: {
+        active: true,
+        bias: 0,
+        headingCorrectionRad: 0,
+        contacts: 4,
+        inlierFraction: 0.85,
+        sigmaDeg: 2,
+        establishedWalls: 2,
+        reanchors: 1,
+        lastReanchorAtMs: 3_500,
+      },
+    }));
+
+    return {
+      status: explore.status,
+      crossedZoneId,
+      crossedPassageTraversals,
+      activeZoneId: explore.memory.activeZoneId,
+      frameEpoch: explore.memory.frameEpoch,
+      recoveryStats: explore.recovery.stats,
+      keyframes: explore.loopClosure.keyframes.length,
+      evidencePoints: explore.lastEvidencePoints,
+      features: Array.from(explore.lastFeatures),
+      traces,
+    };
+  };
+
+  const runA = runEpisode();
+  const runB = runEpisode();
+
+  // Doorway crossing detected by ZoneGraph independent of action name, and frameEpoch incremented cleanly
+  expect(runA.crossedZoneId).toBeGreaterThan(0);
+  expect(runA.crossedPassageTraversals).toBeGreaterThanOrEqual(1);
+  expect(runA.traces.length).toBeGreaterThan(0);
+  expect(runA.frameEpoch).toBe(1);
+  expect(runA.status.frameEpoch).toBe(1);
+  expect(runA.status.activeZoneId).toBe(runA.activeZoneId);
+  expect(runA.status.recoveryLevel).toBe(runA.recoveryStats.currentLevel);
+  expect(runA.status.intentSummary).toBeDefined();
+  expect(runA.status.topCandidates?.length).toBeGreaterThan(0);
+  expect(runA.keyframes).toBeGreaterThanOrEqual(2);
+  expect(runA.evidencePoints.length).toBeGreaterThan(0);
+
+  // Bit-identical determinism across repeated runs
+  expect(runB.crossedZoneId).toBe(runA.crossedZoneId);
+  expect(runB.features).toEqual(runA.features);
+  expect(runB.status).toEqual(runA.status);
+  expect(runB.evidencePoints).toEqual(runA.evidencePoints);
+  expect(runB.keyframes).toBe(runA.keyframes);
 });

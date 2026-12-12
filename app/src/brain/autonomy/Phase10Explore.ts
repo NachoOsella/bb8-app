@@ -1,4 +1,6 @@
+import { wrapRad } from '../../shared/angles';
 import { LOG_ODDS_SCALE } from '../../shared/mapPalette';
+import type { Pose } from '../map/params';
 import {
   FrontierBlacklist,
   FrontierTracker,
@@ -10,9 +12,36 @@ import { ReturnHome } from '../behaviors/ReturnHome';
 import { BATTERY_LOW } from '../behaviors/safety';
 import { direction, distance, driveToward, roll } from '../behaviors/motion';
 import type { Behavior, BehaviorContext, BehaviorResult, BrainEvent, WallFollowSide } from '../behaviors/types';
-import { planPhase10Candidates } from './CandidatePlanner';
+import {
+  candidateApproachTargetKey,
+  planPhase10Candidates,
+  type ActiveTargetContext,
+} from './CandidatePlanner';
 import { buildPhase10Features, selectPhase10Candidate } from './features';
-import { buildHomeRoutePlan, isLineClearStrict, isReturnLegValid, type HomePlan, type HomePlanSuccess } from './HomeRoutePlan';
+import type { EvidencePointMeta, GeometryHints } from './GeometryHints';
+import {
+  buildHomeRoutePlan,
+  isLineClearStrict,
+  isReturnLegValid,
+  type HomePlan,
+  type HomePlanSuccess,
+} from './HomeRoutePlan';
+import {
+  classifyArrivalHonesty,
+  createConfidenceCalibrationState,
+  driftWindowFromCalibration,
+  LoopClosureEngine,
+  updateConfidenceCalibration,
+  type ConfidenceCalibrationState,
+  type KeyframeTrigger,
+  type LandmarkSignature,
+} from './LoopClosure';
+import {
+  RecoveryLadder,
+  type RecoveryContactSample,
+  type RecoveryDirective,
+  type RecoveryTargetSample,
+} from './RecoveryLadder';
 import { SawtoothTrace } from './SawtoothTrace';
 import { SessionMemory } from './SessionMemory';
 import { StructureHypotheses } from './StructureHypotheses';
@@ -33,16 +62,21 @@ import {
   type Phase10Stage,
   type Phase10Stats,
   type Phase10Status,
+  type Phase10TopCandidateSummary,
   type ReturnRouteMode,
 } from './types';
 
 const HOME: Waypoint = { x: 0, y: 0 };
 const MAX_HOME_PLAN_REBUILDS = 2;
+const MAX_RECENT_TARGETS = 16;
 
 type ActiveTask = {
   readonly candidate: Phase10Candidate;
   readonly startedAtMs: number;
   readonly timeoutMs: number;
+  readonly targetKey: string;
+  readonly startPose: Waypoint;
+  bestTargetDistM: number;
   goTo?: GoTo;
   sawtooth?: SawtoothTrace;
   returnHome?: ReturnHome;
@@ -58,20 +92,48 @@ type ActiveTask = {
   crossing?: { from: number; point: Waypoint; nx: number; ny: number; halfWidth: number; crossed: boolean };
 };
 
+function formatIntentSummary(
+  action: Phase10Action,
+  zoneId: number,
+  returnReason: string | null,
+  recoveryLevel: number,
+): string {
+  if (action === 'ReturnHome') {
+    return returnReason ? `Return home (${returnReason})` : 'Return home';
+  }
+  const labels: Readonly<Record<Phase10Action, string>> = {
+    TracePerimeter: 'Trace perimeter',
+    InvestigateOpening: 'Investigate opening',
+    ConfirmCorner: 'Confirm corner',
+    BridgeWallGap: 'Bridge wall gap',
+    ExploreInterior: 'Explore interior',
+    InspectObstacle: 'Inspect obstacle',
+    CloseLoop: 'Close loop',
+    RecoverLocalization: 'Recover localization',
+    ReturnToZone: 'Return to zone',
+    ReturnHome: 'Return home',
+  };
+  const suffix = recoveryLevel > 0 ? ` [L${recoveryLevel}]` : '';
+  return `${labels[action]} (zone ${zoneId})${suffix}`;
+}
+
 /**
- * Full Phase 10 autonomy behavior:
- * - Bounded pure deterministic SessionMemory (reset on new map / re-anchor)
+ * Full Phase 10 / 11 autonomy behavior:
+ * - Bounded pure deterministic SessionMemory backed by ZoneGraph & PassageTracker
  * - Structural hypotheses kept separate from confirmed occupancy (never mutates ChunkedGrid or blocks A*)
- * - Up to 12 concrete reachable candidates covering all 10 PHASE10_ACTIONS
- * - Multi-stage strategy: perimeter-first low-turn SawtoothTrace -> interior -> pending zones -> proactive return
- * - Active localization at reliable references, loop detection & recovery, interrupt/timeout handling
- * - Reverse trusted breadcrumbs vs direct safe route home, honest arrival confidence (`estimated` vs `evidence`)
+ * - Phase 11B bounded raw pool (~32) -> safety/budget filter -> swept-disk IG + normalized scoring + Lookahead-2 -> 12 diverse slots
+ * - RecoveryLadder with command-conditioned stall classification, (target, approachSide) cooldowns, and return-order preservation
+ * - LoopClosureEngine in diagnostic (read-only default) or boundedCorrection mode with anisotropic calibration
+ * - GeometryHints.applyWithEvidence wired with per-slot evidencePoints & frameEpoch
+ * - Honest arrival classification via classifyArrivalHonesty (never promotes 'none')
  * - Exposes exact Float32Array(304) & Uint8Array(12) to optional `phase10Decide` callback with heuristic fallback
  */
 export class Phase10Explore implements Behavior {
   readonly name = 'Phase10Explore' as const;
   readonly memory = new SessionMemory();
   readonly hypotheses = new StructureHypotheses();
+  readonly recovery = new RecoveryLadder();
+  readonly loopClosure: LoopClosureEngine;
   readonly stats: Phase10Stats = {
     decisions: 0,
     policyDecisions: 0,
@@ -82,14 +144,18 @@ export class Phase10Explore implements Behavior {
   };
 
   private readonly decide?: Phase10Decide;
+  private readonly geometryHints?: GeometryHints;
   private readonly budgetMs: number;
   private readonly onDecision?: DecisionObserver;
   private readonly useUnifiedHomePlan: boolean;
+  private readonly useLookahead: boolean;
+  private readonly useEvidencePoints: boolean;
   private readonly missionId: string;
   private readonly tracker = new FrontierTracker();
   private readonly blacklist = new FrontierBlacklist();
   private readonly featuresBuf = new Float32Array(PHASE10_FEATURE_DIM);
   private readonly maskBuf = new Uint8Array(PHASE10_CANDIDATE_SLOTS);
+  private readonly recentTargets: RecoveryTargetSample[] = [];
 
   private task?: ActiveTask;
   private returnRequested = false;
@@ -97,18 +163,28 @@ export class Phase10Explore implements Behavior {
   private batteryLowLatched = false;
   private discovering = true;
   private decisionSequence = 0;
-  private frameEpoch = 0;
   private nextPlanIdCounter = 1;
   private lastReanchors = 0;
+  private lastPose?: Pose;
+  private lastCommandKind: 'none' | 'stop' | 'rotate' | 'roll' = 'none';
+  private lastCommandSpeedMps = 0;
+  private lastReserveS: number;
+  private calibration: ConfidenceCalibrationState = createConfidenceCalibrationState();
+  private lastRecoveryDirective?: RecoveryDirective;
+  private lastEvidencePointsValue: readonly (EvidencePointMeta | null)[] = [];
+  private topCandidatesValue: readonly Phase10TopCandidateSummary[] = [];
+  private returnReasonValue: string | null = null;
 
   /** Preserve the session route when the user asks to return mid-exploration. */
   requestReturn(): void {
     this.manualReturnRequested = true;
     this.returnRequested = true;
+    this.returnReasonValue = 'manual';
     this.discovering = false;
     if (this.task?.candidate.action !== 'ReturnHome') this.task = undefined;
     this.stage = 'return';
   }
+
   private discoveryHeading?: number;
   private frontierPoints: readonly Waypoint[] = [];
   private stage: Phase10Stage = 'perimeter';
@@ -124,10 +200,15 @@ export class Phase10Explore implements Behavior {
 
   constructor(options: Phase10ExploreOptions = {}) {
     this.decide = options.decide;
+    this.geometryHints = options.geometryHints;
     this.budgetMs = options.budgetMs ?? PHASE10_PARAMS.defaultBudgetMs;
     this.onDecision = options.onDecision;
     this.useUnifiedHomePlan = options.useUnifiedHomePlan ?? true;
+    this.useLookahead = options.useLookahead ?? true;
+    this.useEvidencePoints = options.useEvidencePoints ?? true;
     this.missionId = options.missionId ?? 'session';
+    this.loopClosure = new LoopClosureEngine({ mode: options.loopClosureMode ?? 'diagnostic' });
+    this.lastReserveS = this.budgetMs / 1000;
   }
 
   get frontiers(): readonly Waypoint[] {
@@ -159,7 +240,13 @@ export class Phase10Explore implements Behavior {
     return this.maskBuf;
   }
 
+  get lastEvidencePoints(): readonly (EvidencePointMeta | null)[] {
+    return this.lastEvidencePointsValue;
+  }
+
   get status(): Phase10Status {
+    const recoveryLevel = this.recovery.currentLevel;
+    const activeZoneId = this.memory.activeZoneId;
     return {
       stage: this.stage,
       intent: this.currentIntent,
@@ -172,23 +259,46 @@ export class Phase10Explore implements Behavior {
       loopRecoveries: this.memory.loopRecoveries,
       usedPolicy: this.usedPolicyFlag,
       hypotheses: this.hypotheses.counts,
+      topCandidates: this.topCandidatesValue,
+      returnReason: this.returnReasonValue,
+      intentSummary: formatIntentSummary(
+        this.currentIntent,
+        activeZoneId,
+        this.returnReasonValue,
+        recoveryLevel,
+      ),
+      frameEpoch: this.memory.frameEpoch,
+      activeZoneId,
+      recoveryLevel,
     };
   }
 
-  /** Resets session memory and hypotheses cleanly (called on new map or re-anchor). */
+  /** Resets session memory, hypotheses, recovery ladder, and loop closure cleanly (new map or re-anchor). */
   resetSession(nowMs = 0): void {
     this.memory.reset(nowMs);
     this.hypotheses.reset();
+    this.recovery.reset();
+    this.loopClosure.reset();
+    this.geometryHints?.invalidateCache();
+    this.calibration = createConfidenceCalibrationState();
     this.blacklist.clear();
+    this.recentTargets.length = 0;
     this.task = undefined;
     this.returnRequested = false;
     this.manualReturnRequested = false;
     this.batteryLowLatched = false;
     this.discovering = true;
     this.decisionSequence = 0;
-    this.frameEpoch++;
     this.nextPlanIdCounter = 1;
     this.lastReanchors = 0;
+    this.lastPose = undefined;
+    this.lastCommandKind = 'none';
+    this.lastCommandSpeedMps = 0;
+    this.lastReserveS = this.budgetMs / 1000;
+    this.lastRecoveryDirective = undefined;
+    this.lastEvidencePointsValue = [];
+    this.topCandidatesValue = [];
+    this.returnReasonValue = null;
     this.discoveryHeading = undefined;
     this.frontierPoints = [];
     this.stage = 'perimeter';
@@ -214,26 +324,33 @@ export class Phase10Explore implements Behavior {
       return this.wrap({ command: { kind: 'stop' }, status: 'succeeded' }, events);
     }
 
-    // Reset memory & hypotheses if grid instance changed (new map)
+    // Reset memory, hypotheses, recovery ladder, and loop closure if grid instance changed (new map)
     if (this.memory.syncGrid(ctx.grid, ctx.nowMs)) {
       this.hypotheses.reset();
+      this.recovery.reset();
+      this.loopClosure.reset();
+      this.geometryHints?.invalidateCache();
+      this.calibration = createConfidenceCalibrationState();
       this.blacklist.clear();
+      this.recentTargets.length = 0;
       this.task = undefined;
       this.arrivalConfidenceValue = 'none';
-      this.frameEpoch++;
       this.lastReanchors = 0;
+      this.lastPose = undefined;
+      this.lastRecoveryDirective = undefined;
     }
 
-    // Track coordinate-frame re-anchoring so active HomePlans detect frame epoch changes
+    // Track coordinate-frame re-anchoring so ZoneGraph, HomePlan, and GeometryHints invalidate cleanly
     if (ctx.localization && ctx.localization.reanchors > this.lastReanchors) {
       this.lastReanchors = ctx.localization.reanchors;
-      this.frameEpoch++;
+      this.memory.incrementFrameEpoch(ctx.nowMs);
     }
 
     // Battery-low and manual return orders latch permanently and never revert to exploration
     if (ctx.batteryState === BATTERY_LOW) {
       this.batteryLowLatched = true;
       this.returnRequested = true;
+      this.returnReasonValue = 'battery-low';
       this.discovering = false;
       if (this.task && this.task.candidate.action !== 'ReturnHome') {
         this.task = undefined;
@@ -248,6 +365,22 @@ export class Phase10Explore implements Behavior {
 
     const touching = ctx.collision && !ctx.duringAnimation;
 
+    // Update anisotropic calibration from incremental pose motion
+    if (this.lastPose) {
+      const stepDist = distance(this.lastPose, ctx.pose);
+      const turnRad = Math.abs(wrapRad(ctx.pose.theta - this.lastPose.theta));
+      if (stepDist < 0.6) {
+        this.calibration = updateConfidenceCalibration(this.calibration, {
+          distanceM: stepDist,
+          turnRad,
+          motionHeadingRad: ctx.pose.theta,
+          correctorActive: ctx.localization?.active,
+          rawConfidenceIndex: this.memory.localizationConfidence,
+        });
+      }
+    }
+    this.lastPose = { x: ctx.pose.x, y: ctx.pose.y, theta: ctx.pose.theta };
+
     // Update bounded session memory on every tick
     this.memory.step({
       pose: ctx.pose,
@@ -261,10 +394,10 @@ export class Phase10Explore implements Behavior {
       localization: ctx.localization,
     });
 
-    // Record contact in memory
+    // Record contact in memory and update calibration when consistent
     if (touching) {
       const known = ctx.newObstacle === false;
-      this.memory.recordContact({
+      const contactRec = this.memory.recordContact({
         pose: ctx.pose,
         impactDirRad: ctx.impactDirRad,
         nowMs: ctx.nowMs,
@@ -273,7 +406,28 @@ export class Phase10Explore implements Behavior {
         soft: ctx.softContact === true,
         activeRouteInterrupted: this.task?.goTo !== undefined,
       });
+      if (contactRec.consistent && contactRec.known) {
+        this.calibration = updateConfidenceCalibration(this.calibration, {
+          verifiedWallNormalRad: contactRec.impactDirRad,
+          verificationQuality: 0.65,
+          rawConfidenceIndex: this.memory.localizationConfidence,
+        });
+      }
     }
+
+    // Observe pose through ZoneGraph / PassageTracker to detect doorway crossings independent of action name (Section 5.3)
+    const zoneObs = this.memory.observeZonePose(ctx.pose, ctx.nowMs, ctx.costMap);
+    for (const crossing of zoneObs.crossings) {
+      this.hypotheses.markOpeningTraversed(crossing.crossingPoint);
+      const destZone = crossing.toZone !== null ? this.memory.zoneGraph.getZone(crossing.toZone) : undefined;
+      if (destZone && destZone.workDone.visitSamples <= 2) {
+        this.emitCue(events, 'openingDiscovered', ctx.nowMs);
+      }
+      this.recordLoopClosureKeyframe(ctx, 'portal');
+    }
+
+    // Record periodic diagnostic keyframes in LoopClosureEngine (read-only in default 'diagnostic' mode)
+    this.stepLoopClosure(ctx);
 
     // Track meaningful localization confidence drop / recovery transitions
     const conf = this.memory.localizationConfidence;
@@ -284,6 +438,10 @@ export class Phase10Explore implements Behavior {
       this.lastConfidenceLow = false;
       this.emitCue(events, 'localizationRecovered', ctx.nowMs);
     }
+
+    // Step RecoveryLadder (command-conditioned stall classification + return-order preservation)
+    const recoveryDirective = this.stepRecoveryLadder(ctx);
+    this.lastRecoveryDirective = recoveryDirective;
 
     // Initial discovery: on an empty map with no free cells yet, drive straight until first contact or free space
     if (this.discovering && this.discoveryHeading === undefined) {
@@ -304,9 +462,71 @@ export class Phase10Explore implements Behavior {
       }
     }
 
+    // Act on RecoveryLadder directives while strictly preserving any active return order (Section 8.2)
+    if (recoveryDirective.issue === 'staleTelemetry' && recoveryDirective.action === 'haltSafe') {
+      return this.wrap({ command: { kind: 'stop' }, status: 'running' }, events);
+    }
+
     const task = this.task;
+    if (task) {
+      const distToTarget = distance(ctx.pose, task.candidate.target);
+      if (distToTarget < task.bestTargetDistM) task.bestTargetDistM = distToTarget;
+    }
+
     if (!task) {
       return this.chooseAndRun(ctx, events, touching);
+    }
+
+    const returnActive =
+      recoveryDirective.preserveReturnOrder ||
+      this.returnRequested ||
+      this.manualReturnRequested ||
+      this.batteryLowLatched ||
+      task.candidate.action === 'ReturnHome';
+
+    if (!returnActive && recoveryDirective.level >= 2) {
+      const side = task.side ?? 'default';
+      if (recoveryDirective.level === 2 && recoveryDirective.action === 'retreatAndShiftApproach') {
+        this.recovery.recordApproachFailure(task.targetKey, side, ctx.nowMs, false);
+        // Flip side / shift approach on next decision without blacklisting opposite approach
+        this.task = undefined;
+        return this.chooseAndRun(ctx, events, touching);
+      }
+      if (recoveryDirective.level === 3 && recoveryDirective.action === 'cooldownAndSwitch') {
+        this.recovery.recordApproachFailure(task.targetKey, side, ctx.nowMs, true);
+        this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+        this.memory.markLoopRecovery();
+        this.stats.loopRecoveries++;
+        this.emitCue(events, 'loopRecovery', ctx.nowMs);
+        this.task = undefined;
+        return this.chooseAndRun(ctx, events, false);
+      }
+      if (recoveryDirective.level === 4) {
+        if (recoveryDirective.action === 'returnHome') {
+          this.returnRequested = true;
+          this.returnReasonValue = 'recovery-budget';
+          this.task = undefined;
+          return this.chooseAndRun(ctx, events, false);
+        }
+        if (recoveryDirective.action === 'seekReference') {
+          this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+          this.task = undefined;
+          return this.chooseAndRun(ctx, events, false);
+        }
+        if (recoveryDirective.action === 'haltSafe') {
+          return this.wrap({ command: { kind: 'stop' }, status: 'running' }, events);
+        }
+      }
+    } else if (
+      returnActive &&
+      task.candidate.action === 'ReturnHome' &&
+      task.homePlan &&
+      task.goTo &&
+      recoveryDirective.level >= 2
+    ) {
+      // Preserve return order: trigger bounded return-leg rebuild without leaving ReturnHome
+      task.goTo = undefined;
+      this.prepareNextHomeLeg(task, ctx, true);
     }
 
     // A frontier probe just discovered a surface. Decide at the contact while the tangent is
@@ -314,6 +534,7 @@ export class Phase10Explore implements Behavior {
     if (touching && task.goTo && (task.candidate.action === 'ExploreInterior' ||
         task.candidate.action === 'InvestigateOpening' || task.candidate.action === 'ReturnToZone')) {
       this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+      this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, false);
       this.task = undefined;
       return this.chooseAndRun(ctx, events, true);
     }
@@ -323,6 +544,7 @@ export class Phase10Explore implements Behavior {
       this.memory.markLoopRecovery();
       this.stats.loopRecoveries++;
       this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+      this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, true);
       this.emitCue(events, 'loopRecovery', ctx.nowMs);
       this.task = undefined;
       return this.chooseAndRun(ctx, events, false);
@@ -332,6 +554,7 @@ export class Phase10Explore implements Behavior {
     if (task.candidate.action !== 'ReturnHome' && ctx.nowMs - task.startedAtMs >= task.timeoutMs) {
       this.stats.timeouts++;
       this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+      this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, true);
       this.task = undefined;
       return this.chooseAndRun(ctx, events, false);
     }
@@ -345,6 +568,149 @@ export class Phase10Explore implements Behavior {
     return this.advanceTask(task, ctx, events, touching);
   }
 
+  private stepRecoveryLadder(ctx: BehaviorContext): RecoveryDirective {
+    const recentContacts: RecoveryContactSample[] = this.memory.recentContacts.slice(-12).map(c => ({
+      x: c.x,
+      y: c.y,
+      impactDirRad: c.impactDirRad,
+      tMs: c.tMs,
+      inPreviouslyFreeSpace: !c.consistent,
+      onVerifiedFreeLeg: !c.consistent && this.task?.goTo !== undefined,
+      consistent: c.consistent,
+    }));
+
+    const isIntentionalTurn = this.lastCommandKind === 'rotate';
+    const isBraking = this.lastCommandKind === 'stop' || this.lastCommandKind === 'none';
+    const commandedForwardMps =
+      this.lastCommandKind === 'roll'
+        ? (ctx.commandedSpeedMps > 0 ? ctx.commandedSpeedMps : this.lastCommandSpeedMps)
+        : 0;
+
+    return this.recovery.step({
+      time: ctx.nowMs,
+      pose: ctx.pose,
+      commandedSpeedMps: commandedForwardMps,
+      isIntentionalTurn,
+      isPaused: Boolean(ctx.duringAnimation),
+      isInspecting: Boolean(this.task?.touchTarget && !this.task?.goTo),
+      isManualReturn: this.manualReturnRequested,
+      isReturnMode: this.returnRequested || this.batteryLowLatched || this.stage === 'return',
+      isBraking,
+      recentContacts,
+      recentTargets: this.recentTargets,
+      localizationConfidence: this.memory.localizationConfidence,
+      telemetryAgeMs: 0,
+      remainingBudgetReserveS: this.lastReserveS,
+      currentTargetKey: this.task?.targetKey,
+      approachSide: this.task?.side ?? 'default',
+      revisitDensity: this.memory.loopRate,
+      poseReliable: !ctx.lost,
+    });
+  }
+
+  private stepLoopClosure(ctx: BehaviorContext): void {
+    const isOrigin = this.loopClosure.keyframes.length === 0;
+    const kf = this.recordLoopClosureKeyframe(ctx, isOrigin ? 'origin' : 'travel');
+    if (
+      kf &&
+      !isOrigin &&
+      kf.landmarks.length >= 2 &&
+      this.memory.distanceSinceReferenceM >= PHASE10_PARAMS.closeLoopMinTravelM
+    ) {
+      const proposal = this.loopClosure.proposeClosure({
+        fromPoseIndex: kf.index,
+        driftWindow: driftWindowFromCalibration(this.calibration),
+      });
+      if (proposal.accepted && !proposal.diagnosticOnly) {
+        this.memory.incrementFrameEpoch(ctx.nowMs);
+      }
+    }
+  }
+
+  private recordLoopClosureKeyframe(ctx: BehaviorContext, trigger: KeyframeTrigger) {
+    const landmarks = this.buildLocalLandmarks(ctx);
+    return this.loopClosure.addKeyframe({
+      pose: ctx.pose,
+      tMs: ctx.nowMs,
+      cumulativeTravelM: this.memory.traveledDistanceM,
+      trigger,
+      zoneId: this.memory.activeZoneId,
+      landmarks,
+    });
+  }
+
+  private buildLocalLandmarks(ctx: BehaviorContext): LandmarkSignature[] {
+    const epoch = this.memory.frameEpoch;
+    const zoneId = this.memory.activeZoneId;
+    const travel = this.memory.traveledDistanceM;
+    const out: LandmarkSignature[] = [];
+
+    for (const corner of this.hypotheses.cornerHypotheses) {
+      if (!corner.confirmed || distance(ctx.pose, corner) > 1.8) continue;
+      const segA = this.hypotheses.wallSegments.find(w => w.id === corner.segmentA);
+      const segB = this.hypotheses.wallSegments.find(w => w.id === corner.segmentB);
+      if (!segA || !segB) continue;
+      out.push({
+        id: corner.id,
+        kind: 'corner',
+        center: { x: corner.x, y: corner.y },
+        primaryNormalRad: segA.normalRad,
+        primaryTangentRad: wrapRad(segA.normalRad + Math.PI / 2),
+        primaryLengthM: segA.lengthM,
+        secondaryNormalRad: segB.normalRad,
+        secondaryTangentRad: wrapRad(segB.normalRad + Math.PI / 2),
+        secondaryLengthM: segB.lengthM,
+        freeSideNormalRad: corner.bisectorRad,
+        epoch,
+        observedAtMs: ctx.nowMs,
+        independentCount: Math.max(1, corner.touches),
+        zoneId,
+        observerPose: { x: ctx.pose.x, y: ctx.pose.y, theta: ctx.pose.theta },
+        cumulativeTravelM: travel,
+      });
+      if (out.length >= 6) break;
+    }
+
+    for (const wall of this.hypotheses.wallSegments) {
+      if (out.length >= 10) break;
+      const mx = (wall.x0 + wall.x1) * 0.5;
+      const my = (wall.y0 + wall.y1) * 0.5;
+      if (distance(ctx.pose, { x: mx, y: my }) > 1.8) continue;
+      out.push({
+        id: wall.id,
+        kind: 'wall',
+        center: { x: mx, y: my },
+        primaryNormalRad: wall.normalRad,
+        primaryTangentRad: wrapRad(wall.normalRad + Math.PI / 2),
+        primaryLengthM: wall.lengthM,
+        freeSideNormalRad: wrapRad(wall.normalRad + Math.PI),
+        epoch,
+        observedAtMs: ctx.nowMs,
+        independentCount: Math.max(1, wall.supportCount),
+        zoneId,
+        observerPose: { x: ctx.pose.x, y: ctx.pose.y, theta: ctx.pose.theta },
+        cumulativeTravelM: travel,
+      });
+    }
+
+    return out;
+  }
+
+  private buildActiveTargetContext(ctx: BehaviorContext): ActiveTargetContext | undefined {
+    const task = this.task;
+    if (!task || task.candidate.action === 'ReturnHome') return undefined;
+    const initialDist = distance(task.startPose, task.candidate.target);
+    const currentDist = distance(ctx.pose, task.candidate.target);
+    const makingProgress =
+      this.recovery.currentLevel === 0 &&
+      (initialDist - currentDist >= 0.10 || currentDist <= task.bestTargetDistM + 0.08);
+    return {
+      action: task.candidate.action,
+      target: task.candidate.target,
+      makingProgress,
+    };
+  }
+
   private chooseAndRun(ctx: BehaviorContext, events: BrainEvent[], atContact: boolean): BehaviorResult {
     // At most one full candidate decision per tick
     if (this.lastDecisionMs === ctx.nowMs) {
@@ -352,6 +718,7 @@ export class Phase10Explore implements Behavior {
     }
     this.lastDecisionMs = ctx.nowMs;
 
+    const frameEpoch = this.memory.frameEpoch;
     const plan = planPhase10Candidates({
       pose: ctx.pose,
       grid: ctx.grid,
@@ -367,13 +734,19 @@ export class Phase10Explore implements Behavior {
       tracker: this.tracker,
       blacklist: this.blacklist,
       useUnifiedHomePlan: this.useUnifiedHomePlan,
-      frameEpoch: this.frameEpoch,
+      frameEpoch,
       nextPlanId: () => this.nextPlanIdCounter++,
+      useLookahead: this.useLookahead,
+      activeTarget: this.buildActiveTargetContext(ctx),
+      localizationCalibration: this.calibration,
+      isApproachOnCooldown: (targetKey, side) => this.recovery.isApproachOnCooldown(targetKey, side, ctx.nowMs),
     });
 
     this.stage = plan.stage;
     this.frontierPoints = plan.frontiers;
     this.budgetReserveValue = plan.reserveRatio;
+    this.lastReserveS = plan.reserveS;
+    this.lastEvidencePointsValue = plan.evidencePoints;
 
     // Build exact 16 + 12*24 feature vector and 12-slot mask, even when no trained weights are attached
     buildPhase10Features(this.featuresBuf, this.maskBuf, {
@@ -393,7 +766,34 @@ export class Phase10Explore implements Behavior {
       batteryState: ctx.batteryState,
     }, plan.candidates);
 
-    const selection = selectPhase10Candidate(plan.candidates, this.featuresBuf, this.maskBuf, this.decide);
+    // Apply optional GeometryHints using per-slot evidencePoints + frameEpoch (legacy fallback when useEvidencePoints === false)
+    let policyFeatures: Float32Array = this.featuresBuf;
+    if (this.geometryHints) {
+      const hinted = this.useEvidencePoints
+        ? this.geometryHints.applyWithEvidence(
+            this.featuresBuf,
+            this.maskBuf,
+            ctx.grid,
+            ctx.pose,
+            ctx.nowMs,
+            plan.evidencePoints,
+            { frameEpoch },
+          )
+        : this.geometryHints.apply(
+            this.featuresBuf,
+            this.maskBuf,
+            ctx.grid,
+            ctx.pose,
+            ctx.nowMs,
+            { frameEpoch },
+          );
+      if (hinted) {
+        policyFeatures = hinted;
+        this.featuresBuf.set(hinted);
+      }
+    }
+
+    const selection = selectPhase10Candidate(plan.candidates, policyFeatures, this.maskBuf, this.decide);
     this.stats.decisions++;
     if (selection.usedPolicy) this.stats.policyDecisions++;
     if (selection.fallback) this.stats.fallbacks++;
@@ -422,6 +822,23 @@ export class Phase10Explore implements Behavior {
         : !chosen
           ? 'no-candidate'
           : null);
+    this.returnReasonValue = returnReason;
+
+    // Build compact top-candidates summary for HUD / diagnostics
+    const topKept: Phase10TopCandidateSummary[] = plan.candidates.slice(0, 4).map(c => ({
+      action: c.action,
+      score: c.heuristicScore,
+      dropReason: 'kept',
+    }));
+    const firstDropped = plan.candidateTraces.find(t => t.dropReason !== 'kept');
+    if (firstDropped && topKept.length < 5) {
+      topKept.push({
+        action: firstDropped.action,
+        score: firstDropped.heuristicScore,
+        dropReason: firstDropped.dropReason,
+      });
+    }
+    this.topCandidatesValue = topKept;
 
     if (this.onDecision) {
       let mapRevision = 0;
@@ -432,7 +849,7 @@ export class Phase10Explore implements Behavior {
         missionId: this.missionId,
         sequence: ++this.decisionSequence,
         tMs: ctx.nowMs,
-        frameEpoch: this.frameEpoch,
+        frameEpoch,
         mapRevision,
         pose: [ctx.pose.x, ctx.pose.y, ctx.pose.theta],
         confidence: this.memory.localizationConfidence,
@@ -484,6 +901,18 @@ export class Phase10Explore implements Behavior {
     this.currentIntent = chosen.action;
     this.nextTargetPoint = [chosen.target.x, chosen.target.y];
 
+    // Record selected target in bounded history for RecoveryLadder oscillation detection
+    this.recentTargets.push({
+      targetKey: candidateApproachTargetKey(chosen.action, chosen.target, chosen),
+      approachSide: chosen.side ?? 'default',
+      x: chosen.target.x,
+      y: chosen.target.y,
+      tMs: ctx.nowMs,
+    });
+    if (this.recentTargets.length > MAX_RECENT_TARGETS) {
+      this.recentTargets.shift();
+    }
+
     // Keep an already-running ReturnHome task intact instead of restarting its docking state
     if (chosen.action === 'ReturnHome' && this.task?.candidate.action === 'ReturnHome') {
       return this.advanceTask(this.task, ctx, events, atContact);
@@ -506,6 +935,9 @@ export class Phase10Explore implements Behavior {
       candidate,
       startedAtMs: ctx.nowMs,
       timeoutMs: candidate.action === 'TracePerimeter' ? 45_000 : PHASE10_PARAMS.navTaskTimeoutMs,
+      targetKey: candidateApproachTargetKey(candidate.action, candidate.target, candidate),
+      startPose: { x: ctx.pose.x, y: ctx.pose.y },
+      bestTargetDistM: distance(ctx.pose, candidate.target),
       side: candidate.side ?? 'left',
     };
 
@@ -528,8 +960,14 @@ export class Phase10Explore implements Behavior {
           const nx = (opening.throughPoint.x - opening.x) / length;
           const ny = (opening.throughPoint.y - opening.y) / length;
           if ((ctx.pose.x - opening.x) * nx + (ctx.pose.y - opening.y) * ny <= 0) {
-            base.crossing = { from: this.memory.activeZoneId, point: opening, nx, ny,
-              halfWidth: opening.widthM / 2, crossed: false };
+            base.crossing = {
+              from: this.memory.activeZoneId,
+              point: opening,
+              nx,
+              ny,
+              halfWidth: opening.widthM / 2,
+              crossed: false,
+            };
           }
         }
         base.goTo = new GoTo(candidate.target, { initialRoute: candidate.route, arrivalRadiusM, speed: PLANNING_PARAMS.vMapping });
@@ -596,6 +1034,9 @@ export class Phase10Explore implements Behavior {
       candidate,
       startedAtMs: ctx.nowMs,
       timeoutMs: 5 * 60_000,
+      targetKey: 'ReturnHome:origin',
+      startPose: { x: ctx.pose.x, y: ctx.pose.y },
+      bestTargetDistM: distance(ctx.pose, HOME),
     };
 
     if (this.useUnifiedHomePlan && homePlan?.ok && homePlan.legs.length > 0) {
@@ -673,24 +1114,34 @@ export class Phase10Explore implements Behavior {
     }
 
     ctx.costMap.sync(ctx.grid);
-    const epochValid = plan.epoch === this.frameEpoch;
+    const frameEpoch = this.memory.frameEpoch;
+    const epochValid = plan.epoch === frameEpoch;
     const legValid = !forceRebuild && epochValid && isReturnLegValid(ctx.costMap, ctx.pose, leg);
 
     if (!legValid) {
       const rebuilds = task.homePlanRebuilds ?? 0;
       if (rebuilds < MAX_HOME_PLAN_REBUILDS) {
         task.homePlanRebuilds = rebuilds + 1;
-        const passages = this.memory.activeZoneId !== 0 ? this.memory.passagesTo(0) : [];
+        const zoneRoutes = this.memory.activeZoneId !== 0
+          ? this.memory.planZoneRoutesTo(0, ctx.nowMs, ctx.costMap, ctx.pose, 2)
+          : [];
+        const graphPassageRoutes = zoneRoutes
+          .map(r => r.steps.map(s => ({ x: s.center.x, y: s.center.y })))
+          .filter(chain => chain.length > 0);
+        const portalWaypoints = this.memory.passageTracker
+          .getPassages(frameEpoch)
+          .filter(p => p.state !== 'rejected')
+          .map(p => ({ x: p.center.x, y: p.center.y }));
         const rebuilt = buildHomeRoutePlan({
           pose: ctx.pose,
           costMap: ctx.costMap,
           grid: ctx.grid,
           anchor: HOME,
           breadcrumbs: this.memory.trustedBreadcrumbs,
-          portalWaypoints: passages,
-          graphPassageRoutes: passages.length > 0 ? [passages] : undefined,
+          portalWaypoints: portalWaypoints.length > 0 ? portalWaypoints : undefined,
+          graphPassageRoutes: graphPassageRoutes.length > 0 ? graphPassageRoutes : undefined,
           confidence: this.memory.localizationConfidence,
-          frameEpoch: this.frameEpoch,
+          frameEpoch,
           builtAtMs: ctx.nowMs,
           planId: this.nextPlanIdCounter++,
         });
@@ -749,6 +1200,9 @@ export class Phase10Explore implements Behavior {
       if (task.candidate.action === 'InspectObstacle') {
         this.hypotheses.markObstacleInspected(task.candidate.target);
       }
+      if (res.status === 'succeeded') {
+        this.recovery.markTaskCompleted(ctx.nowMs);
+      }
       this.task = undefined;
       return this.chooseAndRun(ctx, events, false);
     }
@@ -787,6 +1241,7 @@ export class Phase10Explore implements Behavior {
       task.goTo = undefined;
       if (!succeeded) {
         this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+        this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, false);
         this.blacklist.recordFailure(task.candidate.target, ctx.nowMs);
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
@@ -798,14 +1253,19 @@ export class Phase10Explore implements Behavior {
         if (crossing?.crossed && (ctx.pose.x - crossing.point.x) * crossing.nx +
             (ctx.pose.y - crossing.point.y) * crossing.ny > .12) {
           this.hypotheses.markOpeningTraversed(crossing.point);
-          if (this.memory.crossOpening(crossing.from, crossing.point, ctx.pose, ctx.nowMs)) {
+          if (this.memory.crossOpening(crossing.from, crossing.point, ctx.pose, ctx.nowMs, ctx.costMap)) {
             this.emitCue(events, 'openingDiscovered', ctx.nowMs);
           }
-        } else this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+          this.recovery.markTaskCompleted(ctx.nowMs);
+        } else {
+          this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+          this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, false);
+        }
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
       if (task.candidate.action === 'ExploreInterior' || task.candidate.action === 'ReturnToZone') {
+        this.recovery.markTaskCompleted(ctx.nowMs);
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
@@ -821,6 +1281,7 @@ export class Phase10Explore implements Behavior {
         task.contactPending = false;
         if (distance(ctx.pose, task.touchTarget) > .18 || ctx.softContact) {
           this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
+          this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, false);
           this.task = undefined;
           return this.chooseAndRun(ctx, events, touching);
         }
@@ -832,11 +1293,14 @@ export class Phase10Explore implements Behavior {
         // Reached target without hitting a wall -> e.g., wall gap turned out to be open space!
         if (task.candidate.action === 'BridgeWallGap') {
           // A timed-out probe is not proof of crossing. Leave a pending zone for verification.
-          if (distance(task.touchOrigin, ctx.pose) >= .3) this.memory.registerZone(ctx.pose, ctx.nowMs, false);
+          if (distance(task.touchOrigin, ctx.pose) >= .3) {
+            this.memory.registerZone(ctx.pose, ctx.nowMs, false, ctx.costMap);
+          }
           this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         } else {
           this.memory.recordFailedAttempt(task.candidate.target, task.candidate.action, ctx.nowMs);
         }
+        this.recovery.recordApproachFailure(task.targetKey, task.side ?? 'default', ctx.nowMs, false);
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
@@ -871,19 +1335,62 @@ export class Phase10Explore implements Behavior {
           confidence: 0.9,
           verifiedNow: true,
         });
+        this.calibration = updateConfidenceCalibration(this.calibration, {
+          verifiedCorner: true,
+          verificationQuality: 0.85,
+          rawConfidenceIndex: this.memory.localizationConfidence,
+        });
+        this.recordLoopClosureKeyframe(ctx, 'corner');
+        this.recovery.markTaskCompleted(ctx.nowMs);
         this.emitCue(events, 'cornerConfirmed', ctx.nowMs);
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
-      case 'CloseLoop': {
-        this.memory.markReferenceVerified(task.candidate.referenceId, ctx.nowMs, 0.25);
-        this.emitCue(events, 'loopClosed', ctx.nowMs);
-        this.task = undefined;
-        return this.chooseAndRun(ctx, events, false);
-      }
+      case 'CloseLoop':
       case 'RecoverLocalization': {
-        this.memory.markReferenceVerified(task.candidate.referenceId, ctx.nowMs, 0.30);
-        this.emitCue(events, 'localizationRecovered', ctx.nowMs);
+        const refId = task.candidate.referenceId;
+        const ref = refId !== undefined
+          ? this.memory.reliableReferences.find(r => r.id === refId)
+          : undefined;
+        const boost = task.candidate.action === 'CloseLoop' ? 0.25 : 0.30;
+
+        // Separate independent corroborating evidence from a single raw physical contact (Section 6.1)
+        const loc = ctx.localization;
+        const corroboratedReanchor = Boolean(
+          loc?.active &&
+          loc.lastReanchorAtMs !== null &&
+          ctx.nowMs - loc.lastReanchorAtMs <= PHASE10_PARAMS.evidenceReanchorFreshMs &&
+          (loc.inlierFraction ?? 0) >= 0.55,
+        );
+        const normalConsistent =
+          ref?.normalRad === undefined ||
+          Math.abs(wrapRad(ctx.impactDirRad - ref.normalRad)) <= PHASE10_PARAMS.wallNormalTolRad * 1.5;
+        const independentPhysical = Boolean(
+          ref &&
+          normalConsistent &&
+          this.memory.distanceSinceReferenceM >= 0.35 &&
+          ctx.nowMs - ref.lastVerifiedAtMs >= 1_500 &&
+          (ref.kind === 'corner' || corroboratedReanchor),
+        );
+
+        const source = corroboratedReanchor || independentPhysical ? 'evidence' : 'contact';
+        const verified = this.memory.markReferenceVerified(refId, ctx.nowMs, boost, source);
+        if (verified && ref) {
+          this.calibration = updateConfidenceCalibration(this.calibration, {
+            verifiedCorner: ref.kind === 'corner',
+            verifiedWallNormalRad: ref.kind === 'wall' ? (ref.normalRad ?? ctx.impactDirRad) : undefined,
+            verificationQuality: source === 'evidence' ? 0.85 : 0.45,
+            rawConfidenceIndex: this.memory.localizationConfidence,
+          });
+          this.recovery.markTaskCompleted(ctx.nowMs);
+          if (source === 'evidence') {
+            this.emitCue(
+              events,
+              task.candidate.action === 'CloseLoop' ? 'loopClosed' : 'localizationRecovered',
+              ctx.nowMs,
+            );
+          }
+        }
         this.task = undefined;
         return this.chooseAndRun(ctx, events, false);
       }
@@ -910,7 +1417,7 @@ export class Phase10Explore implements Behavior {
         task.homeLegIndex = undefined;
         task.returnHome = new ReturnHome();
         this.nextTargetPoint = [0, 0];
-      } else if (task.homePlan.epoch !== this.frameEpoch) {
+      } else if (task.homePlan.epoch !== this.memory.frameEpoch) {
         // Coordinate frame re-anchored mid-return: revalidate/rebuild before continuing
         task.goTo = undefined;
         this.prepareNextHomeLeg(task, ctx);
@@ -978,10 +1485,12 @@ export class Phase10Explore implements Behavior {
     }
 
     if (res.status === 'succeeded') {
-      // Honest arrival confidence: NEVER fake docking!
+      // Honest arrival classification via classifyArrivalHonesty (Section 6.6):
+      // NEVER promotes 'none' to 'estimated' or 'evidence' automatically!
       const arrivalConf = this.evaluateArrivalConfidence(ctx, task.returnHome);
       this.arrivalConfidenceValue = arrivalConf;
       this.finished = true;
+      this.recovery.finalizeMission(ctx.nowMs);
       for (const ev of res.events ?? []) {
         if (ev.kind === 'ReanchorRequested') {
           outEvents.push({ ...ev, arrivalConfidence: arrivalConf });
@@ -989,41 +1498,60 @@ export class Phase10Explore implements Behavior {
           outEvents.push(ev);
         }
       }
-      this.emitCue(outEvents, arrivalConf === 'evidence' ? 'arrivedHomeEvidence' : 'arrivedHomeEstimated', ctx.nowMs);
+      if (arrivalConf === 'evidence') {
+        this.emitCue(outEvents, 'arrivedHomeEvidence', ctx.nowMs);
+      } else if (arrivalConf === 'estimated') {
+        this.emitCue(outEvents, 'arrivedHomeEstimated', ctx.nowMs);
+      }
       return this.wrap({ command: { kind: 'stop' }, status: 'succeeded' }, outEvents);
     }
 
     // ReturnHome failed: never claim arrival
     this.arrivalConfidenceValue = 'none';
+    this.recovery.finalizeMission(ctx.nowMs);
     outEvents.push(...(res.events ?? []));
     return this.wrap({ command: { kind: 'stop' }, status: 'failed' }, outEvents);
   }
 
   /**
-   * Distinguishes evidence-supported arrival from odometry-only estimation.
-   * NEVER fakes docking: `evidence` requires either orthogonal home-wall docking contact OR
-   * corroborating localization evidence (active wall-line corrector with fresh re-anchor / high
-   * confidence + consistent contacts, or high-confidence SLAM).
+   * Classifies arrival honesty strictly via `classifyArrivalHonesty` (Section 6.6).
+   * Never promotes `none` to `estimated` or `evidence` automatically.
    */
   private evaluateArrivalConfidence(ctx: BehaviorContext, returnHome: ReturnHome): ArrivalConfidence {
-    if (distance(ctx.pose, HOME) > PHASE10_PARAMS.homeZoneRadiusM) return 'none';
-    if (returnHome.dockedByWalls) return 'evidence';
-
     const loc = ctx.localization;
-    const recentWallReanchor = loc?.active &&
+    const recentWallReanchor = Boolean(
+      loc?.active &&
       loc.lastReanchorAtMs !== null &&
       ctx.nowMs - loc.lastReanchorAtMs <= PHASE10_PARAMS.evidenceReanchorFreshMs &&
-      (loc.inlierFraction ?? 0) >= 0.55;
-    if (recentWallReanchor && this.memory.contactConsistency >= 0.7) {
-      return 'evidence';
-    }
+      (loc.inlierFraction ?? 0) >= 0.55 &&
+      this.memory.contactConsistency >= 0.7,
+    );
 
-    const strongSlam = ctx.spread !== undefined && !ctx.lost &&
+    const strongSlam = Boolean(
+      ctx.spread !== undefined &&
+      !ctx.lost &&
       ctx.confidence >= PHASE10_PARAMS.evidenceConfidenceThreshold &&
-      ctx.spread <= 0.12;
-    if (strongSlam) return 'evidence';
+      ctx.spread <= 0.12,
+    );
 
-    return 'estimated';
+    const odometryValid =
+      !ctx.lost &&
+      Number.isFinite(ctx.pose.x) &&
+      Number.isFinite(ctx.pose.y) &&
+      this.memory.localizationConfidence >= 0.20;
+
+    const honesty = classifyArrivalHonesty({
+      behaviorSucceeded: true,
+      estimatedDistanceM: distance(ctx.pose, HOME),
+      homeZoneRadiusM: PHASE10_PARAMS.homeZoneRadiusM,
+      dockedByWalls: returnHome.dockedByWalls,
+      independentPhysicalEvidence: recentWallReanchor,
+      strongSlamEvidence: strongSlam,
+      lost: ctx.lost,
+      odometryValid,
+      priorConfidence: this.arrivalConfidenceValue,
+    });
+    return honesty.arrivalConfidence;
   }
 
   private emitCue(events: BrainEvent[], cue: Phase10CueKind, t: number): void {
@@ -1031,6 +1559,9 @@ export class Phase10Explore implements Behavior {
   }
 
   private wrap(result: BehaviorResult, events: BrainEvent[]): BehaviorResult {
+    const cmd = result.command;
+    this.lastCommandKind = cmd.kind;
+    this.lastCommandSpeedMps = cmd.kind === 'roll' ? (cmd.speed / 255) * 0.6 : 0;
     return {
       ...result,
       events,

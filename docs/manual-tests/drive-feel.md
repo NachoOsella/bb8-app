@@ -7,7 +7,7 @@
 ## Before starting
 
 - [ ] **Rebuild the APK**: this branch adds the `expo-sensors` native module. From `app/`, `bunx --bun expo run:android`. `bun run start` alone will crash on Drive.
-- [ ] Charge BB-8, clear a flat 2 m by 2 m area, set **Max speed** to Med (85), and keep the phone away from large metal.
+- [ ] Charge BB-8, clear a flat 2 m by 2 m area, set **Top speed** to Medium, and keep the phone away from large metal.
 - [ ] Open **Diagnostics** once and note the reply latency, for comparison with an older build.
 
 ## Steps
@@ -21,12 +21,12 @@
 | 4b | Tap **Aim** and drag slowly around the dial, then quickly. | BB-8 turns in place with the finger without overshooting or twitching past where the finger stops. | [ ] |
 | 4c | Start **Patrol** for 30 s, then Stop. | Turns look controlled; no wobble or fall. | [ ] |
 | 5 | Aim BB-8 (**Aim**, turn it until the blue light points at you, **Set forward**). Push up. Then turn your body 90° and push up again. | It goes away from where you stood at Aim both times: with **Follow my phone** off (the default, as in Sphero's apps), up is fixed in the room. | [ ] |
-| 5b | Face the way you aimed, open **Setup**, turn **Follow my phone** on, close Setup, push up. | It goes away from you. | [ ] |
+| 5b | Face the way you aimed, open **Menu**, turn **Follow my phone** on, close the Menu, push up. | It goes away from you. | [ ] |
 | 6 | Turn your whole body 90° to the right, holding the phone in front of you as you drive. Wait 1 s, then push up. Repeat facing the opposite way from step 5. | Each time it goes away from you, the way you now face, without aiming again. The dial's frame turns as you turn. | [ ] |
 | 7 | Hold a drag and turn your body while dragging. | BB-8 keeps the direction it had when the drag started; the next drag uses your new facing. | [ ] |
 | 8 | Hold the phone close to upright (screen facing you, like a photo) and repeat step 6. | Note whether up still matches where you face, or wanders. | [ ] |
 | 9 | Drive for 3 minutes, facing one way, then push up. | Still away from you. Note how far off it is, if at all. **Re-aim** fixes it. | [ ] |
-| 10 | Open **Setup**, turn **Follow my phone** off, close Setup, turn 90° and push up. | Up stays where it pointed when you turned the option off (the default, fixed behaviour). | [ ] |
+| 10 | Open **Menu**, turn **Follow my phone** off, close the Menu, turn 90° and push up. | Up stays where it pointed when you turned the option off (the default, fixed behaviour). | [ ] |
 
 ## Record
 

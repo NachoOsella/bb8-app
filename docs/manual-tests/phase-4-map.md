@@ -9,7 +9,7 @@ Skia, Reanimated, and gesture-handler are new native modules, so rebuild the dev
    - Hold the joystick and drag the map with another finger. The drive does not stutter or stop.
    - Drag the map and, without lifting, grab the joystick, then tap **STOP**. Both work.
    - Hold the joystick and open the notification shade. BB-8 stops.
-4. Drag the map: Follow goes off. Pinch to zoom: the spot under your fingers stays there. Tap **Fit**: the whole map is visible. Switch **Grid**, **Path**, and **Bumps** off and on.
-5. Stop and place the robot at the marked start, facing the original direction. Wait for the pose to settle and tap **I'm at home**. The notice "Position set to home" appears and the marker should return to the origin immediately, with the existing occupancy and collision markers intact. Drive a short distance; the robot marker should move from the origin without jumping.
-6. Tap **Clear**, then **Clear map**. Confirm that the old cells and collision markers disappear. Turn BB-8 off with the map open; the map closes. Reconnect; the new connection should have an empty map at home.
+4. Drag the map: Follow goes off. Pinch to zoom: the spot under your fingers stays there. Tap **Fit**: the whole map is visible. In **More** (Map options), switch **Grid**, **Path**, and **Bumps** off and on.
+5. Stop and place the robot at the marked start, facing the original direction. Wait for the pose to settle and tap More → **I'm at home**. The notice "Position set to home" appears and the marker should return to the origin immediately, with the existing occupancy and collision markers intact. Drive a short distance; the robot marker should move from the origin without jumping.
+6. Tap More → **Clear map**, then **Clear map** in the action row. Confirm that the old cells and collision markers disappear. Turn BB-8 off with the map open; the map closes. Reconnect; the new connection should have an empty map at home.
 7. Export the recording. Confirm it has a `reanchor` line with `source: "button"` and a `brain` line with a `Reanchored` event.

@@ -395,3 +395,223 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Consequences** Regenerate training shards and start new checkpoints. Extra simulation
   increases CPU time. Earlier weights remain offline comparators. Application behavior is unchanged.
 - **Affected docs** [Training](24-training.md) and [missions](25-mission-evaluation.md).
+
+## ADR-034 — One home-route plan for budgeting and execution, with a per-action budget gate
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** The Phase 10 planner estimated the return with a straight-line or single-A* formula
+  (`routeDist / 0.20 m/s + 5 s`, × 1.35 + 20 s) and then executed a different route. An inflated
+  estimate forced early returns (`BUDGET_FORCED`) and hid any later planner gain; an optimistic one
+  ran the reserve dry. There was also no per-decision record explaining why an action won or was dropped.
+- **Decision:**
+  - `brain/autonomy/HomeRoutePlan.ts` builds one immutable, versioned `HomePlan` from four route
+    families: `known` (A* through known free cells to a home approach point), `graph` (passage chain
+    from the zone graph, ADR-036), `trail` (pruned trusted breadcrumbs that keep origin, portals and
+    turns over 40°) and `relaxed` (unknown cells allowed, flagged `uncertain-eta`). The ETA is
+    geometric: length / 0.20 m/s + turns / (π/2 rad/s) + 5 s approach, times 1.35 (1.65 relaxed,
+    ≥ 1.55 when confidence < 0.48), plus a 20 s reserve. A plan carries the frame epoch and is
+    rejected as `stale-frame` after a re-anchor.
+  - `ReturnHome` tasks execute the legs of that same plan, rebuilding at most twice.
+  - `CandidatePlanner` drops a non-home candidate when its travel time plus the return upper bound
+    *from its target* exceeds the remaining budget (`budget` drop reason), instead of only checking
+    the return from the current pose.
+  - Every decision emits a `DecisionTrace` (candidates, drop reasons, ETA, reserve, return reason)
+    to an optional `onDecision` observer. The phone does not record it; the offline evaluator does.
+- **Default:** on inside `Phase10Explore` (`useUnifiedHomePlan ?? true`), which itself only runs with
+  **Setup → Phase 10 autonomy (Exp)**, off by default. `heuristic-legacy` in the evaluator turns it off.
+- **Rejected alternatives:**
+  - *Tune the old multipliers:* the estimate would still describe a route the robot does not drive.
+  - *Plan the return only when it is triggered:* the budget gate needs the same estimate on every decision.
+- **Consequences:** More A* work per decision (bounded by 12,000 / 6,000 search nodes per leg and per
+  target). No real-robot ETA residuals exist yet; the 0.20 m/s and π/2 rad/s effective speeds are
+  simulator values to calibrate in Phase 13A. Critical tests cover no shortcut through a wall, no
+  trust in wrapped (> 256) or gapped breadcrumbs, and manual/low-battery overrides.
+- **Affected docs:** 02, 13, 15, 23, 25.
+
+## ADR-035 — Information-gain candidate pool with hysteresis and a depth-2 lookahead
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** The planner generated at most 12 candidates and ranked them directly, so a doorway
+  could be lost before scoring (`PRUNED`) and the robot could switch A→B→A between targets. Area
+  estimates counted cells several times for a robot that only learns by contact.
+- **Decision:** `planPhase10Candidates` now runs four stages:
+  1. Generate up to 32 raw proposals across all action families.
+  2. Drop unsafe, unreachable, cooled-down, must-return and over-budget proposals before scoring (ADR-034).
+  3. Score with versioned weights (`PHASE11_SCORING_WEIGHTS` v1): swept-disk information gain
+     (robot radius + 3 cm, ≤ 2.5 m, each cell once, capped per 0.5 m block), new-zone value,
+     uncertainty reduction, continuity, novelty and task closure, minus time, contact risk,
+     repetition, extra home cost and turns, plus a 0.08 hysteresis bonus for the active target while it progresses.
+  4. Optionally re-score the top 3–4 finalists with `Lookahead.evaluateTwoStepLookahead` (two
+     steps, read-only projection, no map writes), then keep 12 slots: one reserved for `ReturnHome`,
+     the best of each active family, then the rest by score.
+  The 304-float feature contract and the 10-action set are unchanged.
+- **Default:** on inside `Phase10Explore` (`useLookahead ?? true`); same Setup opt-in as ADR-034.
+- **Rejected alternatives:**
+  - *Larger slot count:* changes the trained feature contract and every model.
+  - *Always-on deeper search:* CPU cost on Hermes is unmeasured.
+- **Consequences:** The guide asked for Lookahead-2 only if `NOT_SELECTED` losses remained after the
+  pool; it was implemented and enabled before that measurement. The paired benchmark that would
+  justify the weights and the lookahead has not been run. Phone CPU time per decision is unmeasured.
+- **Affected docs:** 13, 15, 23.
+
+## ADR-036 — Topological zone graph with several passages per zone pair
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** Session memory stored up to 16 zones by merge radius (1.4 m) and one undirected
+  link per pair. Two doors between the same rooms collapsed into one, the ends of a U-shaped
+  corridor could merge, and a crossing was only recorded when the active action was `InvestigateOpening`.
+- **Decision:** `PassageTracker.ts` keeps up to 64 passages, each with a canonical normal, span,
+  approach points, traversal counts and a state (`candidate`, `traversed`, `verified`,
+  `temporarilyBlocked`, `rejected`). It detects a crossing geometrically from the pose crossing
+  the passage plane (≥ 12 cm penetration, 6 cm hysteresis, two samples), whatever the action, and
+  marks it ambiguous on epoch change, time gaps, pose jumps or a crossing outside the span.
+  `ZoneGraph.ts` keeps up to 16 zones with anchors, explicit states (`tentative`, `active`,
+  `pending`, `exhausted`, `uncertain`), geodesic connectivity over the read-only `CostMap`, and
+  Dijkstra routing over passages weighted by length, uncertainty, failures, narrowness and turns.
+  `SessionMemory` delegates zones to it; the home route uses its passage chains (ADR-034).
+- **Default:** always used by `Phase10Explore`; same Setup opt-in.
+- **Rejected alternatives:**
+  - *Keep merge-radius zones:* reproduces the false merges this replaces.
+  - *Persist the graph across sessions:* no frame persistence across sessions exists yet.
+- **Consequences:** Critical tests cover two doors = two edges, the U corridor, oscillating
+  crossings and epoch invalidation. Whether the graph matches real rooms is unverified (Q26).
+- **Affected docs:** 02, 23.
+
+## ADR-037 — Evidence-gated loop closure, diagnostic by default, and strict arrival honesty
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** Long sessions drift. A wrong loop closure in a symmetric room is worse than none, and
+  the HUD could report `estimated` arrival from odometry alone.
+- **Decision:** `LoopClosure.ts` adds a pure `LoopClosureEngine` with at most 96 keyframes and
+  24 landmarks per keyframe (confirmed corners and wall segments). It associates landmarks only on
+  independent evidence (separation, maneuver or travel; bounce guard), uses ratio tests and a
+  condition-number check, and bounds any rigid correction to 0.80 m and 35°. In `diagnostic` mode
+  it never changes state outside itself; in `boundedCorrection` mode an accepted proposal increments
+  the session frame epoch, which invalidates plans, zone routes and geometry caches. It also scores
+  active-localization candidates. `classifyArrivalHonesty` never promotes `none`: outside the 0.18 m
+  home zone, lost, or with invalid odometry, arrival is `none`; `evidence` needs wall docking,
+  independent physical evidence or strong SLAM evidence.
+- **Default:** `diagnostic` (`loopClosureMode ?? 'diagnostic'`). The app has no switch for
+  `boundedCorrection`; only offline code can construct it.
+- **Rejected alternatives:**
+  - *Apply closures to SLAM or the mapper pose:* touching `brain/slam/` needs independent review and
+    real drift data first.
+  - *Accept the best match without a ratio test:* symmetric rooms produce confident false closures.
+- **Consequences:** `boundedCorrection` does not move the robot pose or the map today; it only
+  invalidates caches. A real correction path is pending design and review. Critical tests cover
+  rejection in symmetric rooms, unknown reference IDs and the `none` arrival rule.
+- **Affected docs:** 13, 15, 23.
+
+## ADR-038 — Robust structure fits and separate evidence points for geometry hints
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** Wall segments were fitted from contact clusters without outlier handling, so one
+  bad bump bent a wall and two segments across a doorway could merge. The map-v2 hint adapter
+  reconstructed the query point from the A* route cost, so on a detour it sampled the wrong cell.
+- **Decision:**
+  - `StructureHypotheses` fits walls with weighted orthogonal PCA and robust IRLS (Huber/Tukey on
+    MAD residuals), stores `residualRmsM`, and does not merge collinear segments when observed free
+    or traversed space crosses the gap between them. Hypotheses still never write `ChunkedGrid`,
+    never change `CostMap` and never block A*.
+  - `CandidatePlanner` emits per-slot `EvidencePointMeta` that separates the executable
+    `navigationTarget` from the geometric `evidencePoint` (doorway centre, corner, obstacle surface).
+    `GeometryHints.applyWithEvidence` samples the map-v2 crop at that point (`max` or
+    `distanceWeighted` 5×5 pooling) and reports a per-slot query diagnostic.
+- **Default:** robust fits always on. `useEvidencePoints ?? true` in `Phase10Explore`, but the path only
+  runs when a `GeometryHints` instance is passed to `Phase10Explore`; neither the app runtime nor
+  `mission.ts` passes one today (see Consequences).
+- **Rejected alternatives:**
+  - *Retrain a larger map model first:* a wrong query point would hide any model gain.
+- **Consequences:** The phone (`runtime/phase10Models.ts`) and the simulator mission
+  (`mission.ts`) still call the legacy `GeometryHints.apply` inside the decide callback, which uses
+  the route-cost reconstruction. Wiring the evidence path is pending code work. No geometry model is bundled.
+- **Affected docs:** 13, 15, 23.
+
+## ADR-039 — A recovery ladder that classifies the problem before acting
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** The Phase 10 planner recovered only from a loop-rate trigger and task timeouts, and
+  a recovery could cancel a return home.
+- **Decision:** `RecoveryLadder.ts` classifies each tick as `none`, `slip` (commanded ≥ 0.08 m/s and
+  < 12 cm in 5 s), `oscillation` (A→B→A within 20 s), `orbiting`, `boxedIn`,
+  `uncertainLocalization`, `transientObstacle` or `staleTelemetry`, ignoring intentional turns,
+  braking, pauses and inspections. It escalates every 3 s without 15 cm of progress: level 1
+  `replanLocal`, level 2 `retreatAndShiftApproach`, level 3 `cooldownAndSwitch` (30 s cooldown keyed
+  by target *and* approach side), level 4 `seekReference`, `returnHome` or `haltSafe` (after 6
+  recoveries without a defensible route). It returns directives only, never motor commands, and keeps
+  any active return order: during a return a level ≥ 2 rebuilds the next home leg.
+- **Default:** always used by `Phase10Explore`; same Setup opt-in. Independent safety (STOP, lift,
+  battery, watchdog, motion timeout) stays upstream and unchanged.
+- **Rejected alternatives:**
+  - *Faster or longer escape maneuvers:* they trade a stall for contacts and are not safer.
+- **Consequences:** `Phase10Explore` passes `telemetryAgeMs: 0`, so `staleTelemetry` never fires from
+  the robot path; the 500 ms brain-loop watchdog (ADR-031) remains the only stale-data guard. The
+  ≥ 90% recovery target is unmeasured.
+- **Affected docs:** 15, 23.
+
+## ADR-040 — Spatial policy v2 contract and sequence-preserving DAgger, offline only
+
+- **Status:** Accepted for offline experiments
+- **Date:** 2026-12-12
+- **Context:** The v1 GRU sees one 304-float vector and no map; it plateaued at stage 2 (doc 26).
+  The guide proposed a spatial observation and better imitation before more PPO.
+- **Decision:**
+  - `shared/phase10.ts` defines a separately versioned v2 contract: a 32×32×8 local patch
+    (0.10 m cells; occupied, free, unknown, visit recency, trusted trail, opening support, repeat
+    failures, references), 16 globals, 12 candidates × 32 floats (log-compressed ETA with saturation
+    and uncertainty bits, route length vs radial distance, side failures, evidence support), and
+    4 zone-graph neighbours × 8 + 4 summary floats. The weight budget is 500 KB.
+  - `brain/ml/phase10SpatialPolicy.ts` implements deterministic, allocation-free inference and patch
+    extraction, mirrored by `SpatialPolicyNetV2` and the training-only `PrivilegedCriticV2` in
+    `tools/ml/phase10/models.py`, with `LinearPolicyNet` / `MlpPolicyNet` ablations.
+    `export.py export-spatial-policy-v2` writes a versioned artifact.
+  - `tools/ml/phase10/dagger.py` runs sequence-preserving DAgger on the v1 GRU: expert execution
+    probability 0.5 → 0.25 → 0.1 → 0, student and expert recorded separately, targets masked before
+    normalising, warm-up prefixes instead of zero-memory slices, autonomous-only validation each
+    round, and buffers tagged so they can never enter PPO as on-policy data.
+    `check_training.py --diagnostics-only` checks PPO entropy, reward components and these invariants without PyTorch.
+  - `mission.ts` gains a selective privileged tutor that chooses only legal slots and branches
+    (25 s prefix replay on the top 2–3 candidates) only on ambiguity, first room entry, low
+    confidence or a tight reserve.
+- **Default:** inactive. No v2 artifact is bundled, no app code builds v2 observations, and nothing
+  loads the v2 model at runtime. Rule 9 holds: inference is pure TypeScript and training stays in `tools/ml/`.
+- **Rejected alternatives:**
+  - *Extend the v1 vector in place:* would silently invalidate existing artifacts.
+  - *More PPO iterations on v1:* the previous run plateaued without improving mission outcomes.
+- **Consequences:** v2 has no trained weights and no evaluator variant; DAgger has not been run at
+  scale. A v2 observation builder in `brain/autonomy/` and an evaluator variant are pending.
+- **Affected docs:** 02, 13, 24, 26.
+
+## ADR-041 — Polygon truth layouts, separated seeds and causal mission diagnostics
+
+- **Status:** Accepted for offline experiments
+- **Date:** 2026-12-12
+- **Context:** Simulator zones were judged by crossing an x-axis divider, so connected layouts were
+  always aligned with x, and "visited room 5" could count rooms 2–4 without entering them. Mission
+  reports said *that* a run failed, not *why*.
+- **Decision:**
+  - Every scenario carries a `TruthLayout`: room polygons, oriented portals (optionally with open
+    intervals), a home zone, a family id and a canonical signature. Zone visits are evaluated by
+    point-in-polygon on the true trajectory.
+  - One base seed derives separate geometry, dynamics, fault and policy seeds, so one geometry can
+    be re-run under other noise.
+  - Stages 11–18 select eight new families (`t-house-central`, `two-doors`, `symmetric-rooms`,
+    `hallway-niche`, `table-chairs`, `displaced-obstacle`, `closing-door`, `oblique-wall`) with a
+    random 0/90/180/270° rotation and reflection. Stages 1–10 stay bit-identical.
+  - Each mission reports a doorway funnel per portal (evidence → hypothesis → candidate → top 12 →
+    selected → crossed → recorded), one primary causal failure code with secondary flags, useful
+    zones and home, raw home-ETA statistics and tutor statistics. `summarize.py` aggregates them.
+  - `bun tools/ml/phase10/check_phase12c.ts` verifies family connectivity, transforms, separated seeds
+    and the diagnostics schema.
+- **Default:** evaluation only. The policy curriculum (`curriculum.py`) still stops at stage 10.
+- **Rejected alternatives:**
+  - *Keep the x divider and add rotations:* the divider is the bias.
+- **Consequences:** Reports gain fields; older reports still summarise. `truth_layout.test.ts` lives
+  under `tools/` and is not part of `bun run test`.
+- **Affected docs:** 13, 25.

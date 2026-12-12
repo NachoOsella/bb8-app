@@ -11,6 +11,7 @@
     "check:sim": "bun run --cwd app check:sim",
     "check:replay": "bun run --cwd app check:replay",
     "check:ml-bundle": "bun run --cwd app check:ml-bundle",
-    "ml:bundle": "bun tools/ml/bundle.ts"
+    "ml:bundle": "bun tools/ml/bundle.ts",
+    "ml:home-gate": "bun tools/ml/home/evaluate.ts"
   }
 }

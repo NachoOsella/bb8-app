@@ -40,6 +40,8 @@ export type BehaviorContext = {
   predicted?: PredictedOccupancy;
   /** Position spread (m) when the mapper has one; the baseline mapper has none. */
   spread?: number;
+  /** "Better localization & return home" (doc 21): ReturnHome retries instead of giving up. */
+  persistentReturnHome?: boolean;
 };
 
 export type BehaviorResult = {

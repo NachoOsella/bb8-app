@@ -4,6 +4,7 @@ import { MAP_PARAMS, type MapParams, type Point, type Pose } from './params';
 import { contactPoint, discCells, hasOccupiedWithin, markHitAheadOfTangent, markWallSegment, newDiscCells } from './raster';
 
 const HOME: Readonly<Pose> = { x: 0, y: 0, theta: Math.PI / 2 };
+const SET_POSE_SEGMENT_BREAK_M = 0.1;
 
 export type OdometryDelta = { dx: number; dy: number; dTheta: number };
 export type BaselineCollision = { duringAnimation?: boolean; fromWallFollow?: boolean };
@@ -59,6 +60,18 @@ export class BaselineMapper {
       this.previousContact = collision.fromWallFollow ? point : undefined;
     }
     return events;
+  }
+
+  /**
+   * Moves the pose without painting free space: a localization correction re-estimated where BB-8 has
+   * been (doc 21). A large move also ends the wall-follow segment, so no wall joins the two frames.
+   */
+  setPose(pose: Readonly<Pose>, nowMs = this.nowMs): void {
+    if (![pose.x, pose.y, pose.theta].every(Number.isFinite)) return;
+    if (Math.hypot(pose.x - this.current.x, pose.y - this.current.y) > SET_POSE_SEGMENT_BREAK_M) this.previousContact = undefined;
+    this.current = { x: pose.x, y: pose.y, theta: wrapRad(pose.theta) };
+    this.nowMs = nowMs;
+    this.lastOdometryAt = nowMs;
   }
 
   reanchor(nowMs = this.nowMs): BaselineEvent {

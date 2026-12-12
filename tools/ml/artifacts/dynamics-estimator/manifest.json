@@ -1,0 +1,256 @@
+{
+  "format": "bb8-ml-model",
+  "formatVersion": 1,
+  "modelId": "dynamics-estimator",
+  "modelVersion": "1.0.0",
+  "architecture": "dynamics-estimator-v1",
+  "featureVersion": 1,
+  "weights": {
+    "file": "weights.bin",
+    "byteOrder": "little-endian",
+    "byteLength": 179756,
+    "sha256": "999d06cd987e376fe0d9bb1fb8da62fbdf0d23eafe0d64cee9703a8620d360b2"
+  },
+  "tensors": [
+    {
+      "name": "fc1.weight",
+      "shape": [
+        210,
+        128
+      ],
+      "dtype": "float32",
+      "offsetBytes": 0,
+      "byteLength": 107520
+    },
+    {
+      "name": "fc1.bias",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offsetBytes": 107520,
+      "byteLength": 512
+    },
+    {
+      "name": "fc2.weight",
+      "shape": [
+        128,
+        128
+      ],
+      "dtype": "float32",
+      "offsetBytes": 108032,
+      "byteLength": 65536
+    },
+    {
+      "name": "fc2.bias",
+      "shape": [
+        128
+      ],
+      "dtype": "float32",
+      "offsetBytes": 173568,
+      "byteLength": 512
+    },
+    {
+      "name": "fc3.weight",
+      "shape": [
+        128,
+        11
+      ],
+      "dtype": "float32",
+      "offsetBytes": 174080,
+      "byteLength": 5632
+    },
+    {
+      "name": "fc3.bias",
+      "shape": [
+        11
+      ],
+      "dtype": "float32",
+      "offsetBytes": 179712,
+      "byteLength": 44
+    }
+  ],
+  "metadata": {
+    "gates": {
+      "sim": "failed",
+      "nominalSim": "failed"
+    },
+    "outputs": [
+      "actuationLatency",
+      "observationLatency",
+      "speedGain",
+      "accel",
+      "brake",
+      "lateralDecay",
+      "turnRateMax",
+      "headingWn",
+      "headingZeta",
+      "speedWn",
+      "speedZeta"
+    ],
+    "training": {
+      "hidden": [
+        128,
+        128
+      ],
+      "parameters": 44939,
+      "epochs": 60,
+      "bestEpoch": 53,
+      "lr": 0.001,
+      "batch": 512,
+      "optimizer": "Adam + cosine",
+      "seed": 0,
+      "threads": 3,
+      "trainSamples": 1170000,
+      "valSamples": 46800,
+      "valMse": 0.19297,
+      "valR2": {
+        "actuationLatency": 0.723,
+        "observationLatency": 0.048,
+        "speedGain": 0.925,
+        "accel": 0.213,
+        "brake": 0.561,
+        "lateralDecay": 0.683,
+        "turnRateMax": 0.361,
+        "headingWn": 0.224,
+        "headingZeta": 0.213,
+        "speedWn": 0.256,
+        "speedZeta": 0.292
+      },
+      "wallSeconds": 614,
+      "data": {
+        "train": [
+          {
+            "layouts": [
+              0,
+              240
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 600,
+            "samples": 140400
+          },
+          {
+            "layouts": [
+              0,
+              240
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 600,
+            "samples": 140400
+          },
+          {
+            "layouts": [
+              240,
+              1000
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 1900,
+            "samples": 444600
+          },
+          {
+            "layouts": [
+              240,
+              1000
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 1900,
+            "samples": 444600
+          }
+        ],
+        "val": [
+          {
+            "layouts": [
+              0,
+              40
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 100,
+            "samples": 23400
+          },
+          {
+            "layouts": [
+              0,
+              40
+            ],
+            "robots": 5,
+            "minutes": 2,
+            "episodes": 100,
+            "samples": 23400
+          }
+        ]
+      }
+    },
+    "simEvaluation": {
+      "split": "test",
+      "layouts": [
+        0,
+        60
+      ],
+      "robots": 6,
+      "minutes": 1,
+      "map": "premapped",
+      "gate": {
+        "map": "premapped",
+        "liveMap": "live",
+        "liveBumpRatioMax": 1.1,
+        "nominalBumpRatioMax": 0.6,
+        "nominalBumpRatioCiHighMax": 0.8,
+        "learnedBumpRatioMax": 0.9,
+        "learnedBumpRatioCiHighMax": 1,
+        "goalsRatioMin": 0.95,
+        "minEpisodesPerCondition": 300
+      },
+      "checks": {
+        "nominalBumps": {
+          "value": 0.8754,
+          "pass": false
+        },
+        "nominalBumpsCiHigh": {
+          "value": 1.0447,
+          "pass": false
+        },
+        "nominalGoals": {
+          "value": 0.9959,
+          "pass": true
+        },
+        "nominalLiveNoHarm": {
+          "value": 0.9934,
+          "pass": true
+        },
+        "learnedLiveNoHarm": {
+          "value": 0.9934,
+          "pass": true
+        },
+        "learnedVsNominalBumps": {
+          "value": 0.9963,
+          "pass": false
+        },
+        "learnedVsNominalCiHigh": {
+          "value": 1.1658,
+          "pass": false
+        },
+        "learnedGoals": {
+          "value": 1.0028,
+          "pass": true
+        },
+        "neverFaster": {
+          "value": 0,
+          "pass": true
+        },
+        "neverMovesReleased": {
+          "value": 0,
+          "pass": true
+        },
+        "episodes": {
+          "value": 360,
+          "pass": true
+        }
+      }
+    }
+  }
+}

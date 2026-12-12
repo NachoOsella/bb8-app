@@ -1,3 +1,4 @@
+import { CorrectedOdometry, type CorrectorState } from '../brain/localization';
 import { BaselineMapper } from '../brain/map/BaselineMapper';
 import type { ChunkedGrid, ChunkKey, MapSnapshot } from '../brain/map/ChunkedGrid';
 import type { Pose } from '../brain/map/params';
@@ -22,7 +23,17 @@ export type MapSpread = SlamOutput['spread'];
 export type LocalizationEvent = Readonly<{ kind: 'Lost' | 'Relocalized'; atMs: number }>;
 export type CellInspection = Readonly<{ state: 'free' | 'occupied' | 'unknown'; logOdds: number; probability: number }>;
 
-type MapCollisionOptions = SlamCollisionInput & { softCollision?: boolean };
+type MapCollisionOptions = SlamCollisionInput & {
+  softCollision?: boolean;
+  /** The firmware's impact direction relative to BB-8's heading (rad), for the localization corrector. */
+  relImpactRad?: number;
+};
+
+/** A recording line for the doc 21 corrector (recorder schema 'loc'). */
+export type LocalizationLogEvent = {
+  event: 'engaged' | 'fallback' | 'bias' | 'wallReanchor';
+  bias: number; inlierFraction: number | null; sigmaDeg: number; contacts: number; correctionM?: number;
+};
 
 export class LiveMap {
   private mapper: BaselineMapper | ParticleFilter;
@@ -45,6 +56,11 @@ export class LiveMap {
   private cachedPath: readonly (readonly [number, number])[] = [HOME_POINT];
   private cachedCollisions: readonly MapCollision[] = [];
   private particleCloud?: { output: SlamOutput; data: Float32Array };
+  /** Doc 21: wanted from the next start at home; baseline mapper only. */
+  private correctionWanted = false;
+  private correction?: CorrectedOdometry;
+  private correctionActive = false;
+  private readonly localizationEvents: LocalizationLogEvent[] = [];
 
   constructor(readonly kind: LiveMapperKind = 'baseline', seed = 0) {
     this.mapper = kind === 'slam' ? new ParticleFilter(seed) : new BaselineMapper();
@@ -65,6 +81,25 @@ export class LiveMap {
     const logOdds = grid.get(Math.floor(x / grid.res), Math.floor(y / grid.res));
     const state = logOdds > tauOcc ? 'occupied' : logOdds < -PLANNING_PARAMS.unknownMaxAbsL ? 'free' : 'unknown';
     return { state, logOdds, probability: 1 / (1 + Math.exp(-logOdds)) };
+  }
+
+  /**
+   * "Better localization & return home" (doc 21). Turning it on takes effect the next time the map starts
+   * at home (connect, Re-anchor, Reset map, a loaded room), because the corrector's frame starts there;
+   * turning it off goes back to raw odometry at once. The SLAM mapper keeps its own odometry.
+   */
+  setCorrection(on: boolean): void {
+    this.correctionWanted = on;
+    if (!on) this.correction = undefined;
+  }
+
+  get localizationState(): CorrectorState | null {
+    return this.correction?.corrector.state ?? null;
+  }
+
+  /** Corrector lines to record since the last call. */
+  takeLocalizationEvents(): LocalizationLogEvent[] {
+    return this.localizationEvents.splice(0);
   }
 
   setPaused(paused: boolean): void {
@@ -148,10 +183,19 @@ export class LiveMap {
       events = mapper.step({ nowMs, odometry, commandedSpeedMps: this.getCommandedSpeedMps(nowMs) }).events;
     } else {
       const previous = this.lastBaselineOdometry ?? odometry;
-      events = mapper.step({ nowMs, odometry: odometry && previous ? {
-        dx: odometry.x - previous.x, dy: odometry.y - previous.y,
-        dTheta: wrapRad(odometry.theta - previous.theta),
-      } : undefined });
+      if (this.correction && odometry) {
+        const input = this.correction.next(nowMs, odometry);
+        if (input.kind === 'set') {
+          mapper.setPose(input.pose, nowMs);
+          events = [];
+        } else events = mapper.step({ nowMs, odometry: input.odometry });
+        this.noteCorrection(input.kind === 'set', input.reanchorM);
+      } else {
+        events = mapper.step({ nowMs, odometry: odometry && previous ? {
+          dx: odometry.x - previous.x, dy: odometry.y - previous.y,
+          dTheta: wrapRad(odometry.theta - previous.theta),
+        } : undefined });
+      }
       if (odometry) this.lastBaselineOdometry = odometry;
     }
     const pose = this.pose;
@@ -166,7 +210,10 @@ export class LiveMap {
 
   onCollision(nowMs: number, options: MapCollisionOptions = {}): readonly SlamEvent[] {
     if (this.paused) return [];
-    const input = { nowMs, collisions: [{ duringAnimation: false, fromWallFollow: false, ...options }] };
+    const { relImpactRad, ...collision } = options;
+    // Only real impacts away from gestures carry a direction worth fitting (doc 21 §3).
+    if (relImpactRad !== undefined && !options.softCollision && !options.duringAnimation) this.correction?.contact(relImpactRad);
+    const input = { nowMs, collisions: [{ duringAnimation: false, fromWallFollow: false, ...collision }] };
     const mapper = this.mapper;
     const events = mapper instanceof ParticleFilter
       ? mapper.step({ ...input, commandedSpeedMps: this.getCommandedSpeedMps(nowMs) }).events
@@ -190,6 +237,8 @@ export class LiveMap {
     this.paused = false;
     const mapper = this.mapper;
     const events = mapper instanceof ParticleFilter ? mapper.reanchor(nowMs).events : [mapper.reanchor(nowMs)];
+    // After a lift the next locator sample is a new baseline for the corrector too.
+    this.restartCorrection(this.lastBaselineOdometry === undefined);
     this.appendPath(HOME_POINT);
     this.trackLocalization(events);
     return events;
@@ -214,6 +263,7 @@ export class LiveMap {
     this.collisions.length = 0;
     this.cachedCollisions = [];
     this.particleCloud = undefined;
+    this.restartCorrection(true);
     this.lastSentSourceId = null;
     this.lastSentRevisions.clear();
     this.pendingFullRefresh = true;
@@ -230,6 +280,7 @@ export class LiveMap {
     this.initialYawDeg = undefined;
     this.lastYawDeg = 0;
     this.lastBaselineOdometry = undefined;
+    this.correction?.restartOdometry();
     this.setCommandedSpeed(0);
     this.pendingFullRefresh = true;
   }
@@ -254,6 +305,30 @@ export class LiveMap {
     return mapper instanceof ParticleFilter
       ? mapper.exportMapSnapshot(cache, fullRefresh)
       : mapper.grid.exportSnapshot(cache?.revisions, fullRefresh);
+  }
+
+  /** The map starts at home: a new corrector when wanted (kept odometry continuity unless the map restarts). */
+  private restartCorrection(newOdometry: boolean): void {
+    this.correctionActive = false;
+    if (!this.correctionWanted || this.kind !== 'baseline') {
+      this.correction = undefined;
+      return;
+    }
+    if (!this.correction || newOdometry) this.correction = new CorrectedOdometry();
+    else this.correction.reanchor();
+  }
+
+  private noteCorrection(jumped: boolean, reanchorM: number | null): void {
+    const state = this.correction?.corrector.state;
+    if (!state) return;
+    const line = { bias: state.bias, inlierFraction: state.inlierFraction, sigmaDeg: state.sigmaDeg, contacts: state.contacts };
+    if (state.active !== this.correctionActive) {
+      this.correctionActive = state.active;
+      this.localizationEvents.push({ event: state.active ? 'engaged' : 'fallback', ...line });
+    } else if (jumped) this.localizationEvents.push({ event: 'bias', ...line });
+    if (reanchorM !== null) this.localizationEvents.push({ event: 'wallReanchor', ...line, correctionM: reanchorM });
+    // A UI that never drains the queue must not grow it without bound.
+    if (this.localizationEvents.length > MAX_COLLISIONS) this.localizationEvents.splice(0, this.localizationEvents.length - MAX_COLLISIONS);
   }
 
   private trackLocalization(events: readonly SlamEvent[]): boolean {

@@ -44,4 +44,11 @@ export const EXPLORE_POLICY = {
   architecture: 'explore-policy-v1', featureVersion: 1, inputSize: 685, actions: 7,
 } as const;
 
-export const SUPPORTED_ARCHITECTURES: readonly string[] = [MAP_COMPLETER.architecture, EXPLORE_POLICY.architecture];
+/** Learned drive-dynamics estimator for assisted driving (doc 20 §4); hidden widths come from the tensors. */
+export const DYNAMICS_ESTIMATOR = {
+  architecture: 'dynamics-estimator-v1', featureVersion: 1, inputSize: 210, outputs: 11,
+} as const;
+
+export const SUPPORTED_ARCHITECTURES: readonly string[] = [
+  MAP_COMPLETER.architecture, EXPLORE_POLICY.architecture, DYNAMICS_ESTIMATOR.architecture,
+];

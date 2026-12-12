@@ -41,8 +41,15 @@ export type SessionEvent =
   | { k: 'reanchor'; source: 'button' | 'returnHome' }
   | { k: 'behavior'; name: string }
   /** Phase 9: a model loaded (once per session), or one RL explore decision with the chosen action. */
+  /** Doc 21 corrector: engaged / fell back to raw odometry, re-estimated the bias, or a wall re-anchored. */
+  | { k: 'loc'; event: 'engaged' | 'fallback' | 'bias' | 'wallReanchor'; bias: number; inlierFraction: number | null;
+    sigmaDeg: number; contacts: number; correctionM?: number }
   | { k: 'ml'; event: 'loaded' | 'decision'; modelId: string; modelVersion: string; weightsSha256: string;
-    featureVersion: string; actionSetVersion: string | null; policy: 'classic' | 'rl' | null; action: string | null };
+    featureVersion: string; actionSetVersion: string | null; policy: 'classic' | 'rl' | null; action: string | null }
+  /** Assisted driving (doc 20 §6): the model loaded or the assist became unavailable, or what it did to the stick. */
+  | { k: 'assist'; event: 'loaded' | 'unavailable'; mode: 'learned' | 'nominal' | null; reason: string | null;
+    modelId?: string; modelVersion?: string; weightsSha256?: string }
+  | { k: 'assist'; event: 'intervention'; kind: string; speed: number; stickSpeed: number; bendDeg: number };
 
 export type SessionStats = Readonly<{
   durationMs: number;

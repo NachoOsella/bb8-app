@@ -11,5 +11,5 @@
     "noEmit": true
   },
   "include": ["./**/*.ts"],
-  "exclude": ["./viewer"]
+  "exclude": ["./viewer", "./ml/runs"]
 }

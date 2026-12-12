@@ -3,6 +3,7 @@ import {
   type CollisionConfig, type CollisionData, type SensorSample, type StreamingConfig,
 } from '../protocol';
 import { headingToThetaRad, norm360, wrapRad, YAW_SIGN } from '../shared/angles';
+import { stepDrive, type DriveDynamics, type DriveState } from '../shared/dynamics';
 import { createRng, type Rng } from '../shared/rng';
 import { MPS_PER_SPEED_UNIT } from '../shared/speed';
 import { RoomGeometry, roomInMapFrame } from './geometry';
@@ -18,6 +19,12 @@ const BOUNCE_MS = 65;
 const BOUNCE_SPEED = 0.06; // m/s
 const COLLISION_DEAD_UNIT_MS = 10; // doc 04 §8.2
 const HOME: Readonly<SimPose> = { x: 0, y: 0, theta: Math.PI / 2 };
+/** Realistic dynamics only: inward speed below this is sliding contact, not an impact (doc 20 §2). */
+const DYN_IMPACT_SPEED = 0.02; // m/s
+const DYN_RESTITUTION = 0.2;
+
+type PendingCommand = { at: number; theta: number; speed: number; go: boolean };
+type ObservedState = { t: number; yaw: number; locatorX: number; locatorY: number; vx: number; vy: number };
 
 export type SimEvent = { t: number; rx?: Uint8Array } & (
   | { kind: 'sample'; sample: SensorSample }
@@ -53,12 +60,25 @@ export class Simulator {
   private samplesLeft = 0;
   private fields = fieldsForMasks(DEFAULT_STREAMING.mask, DEFAULT_STREAMING.mask2);
   private collisionConfig: CollisionConfig = DEFAULT_COLLISION;
+  private impacts = 0;
+  // Realistic dynamics (opt-in, doc 20 §2). Absent: the original ideal kinematics, bit for bit.
+  private readonly dynamics?: Readonly<DriveDynamics>;
+  private readonly drive: DriveState = { theta: HOME.theta, omega: 0, vx: 0, vy: 0, speedRate: 0 };
+  private readonly pending: PendingCommand[] = [];
+  private active: Omit<PendingCommand, 'at'> = { theta: HOME.theta, speed: 0, go: false };
+  private readonly observed: ObservedState[] = [];
 
-  constructor(room: Room, readonly seed: number, noise: Partial<SimNoiseParams> = {}) {
+  /**
+   * `dynamics` turns on the realistic plant (shared/dynamics.ts, e.g. from randomDynamics(rng)): commands
+   * land after actuationLatency, sensor samples describe the state observationLatency ago, speed and heading
+   * follow second-order loops with accel/brake limits, and sideways momentum carries through turns.
+   */
+  constructor(room: Room, readonly seed: number, noise: Partial<SimNoiseParams> = {}, dynamics?: Readonly<DriveDynamics>) {
     this.room = roomInMapFrame(room);
     this.geometry = new RoomGeometry(this.room);
     this.rng = createRng(seed);
     this.noise = { ...DEFAULT_SIM_NOISE, ...noise };
+    if (dynamics) this.dynamics = { ...dynamics };
     this.configureStreaming();
   }
 
@@ -71,7 +91,32 @@ export class Simulator {
     return { x: this.x, y: this.y, theta: this.theta };
   }
 
+  /** True ground speed in m/s (evaluation only). */
+  get trueSpeed(): number {
+    return this.dynamics ? Math.hypot(this.drive.vx, this.drive.vy) : Math.abs(this.now < this.bounceUntil ? BOUNCE_SPEED : this.velocity);
+  }
+
+  /** Physical impacts so far (inward contact outside a bounce), whether or not the firmware reported them. */
+  get impactCount(): number {
+    return this.impacts;
+  }
+
+  /** True clearance between the robot surface and the nearest surface, capped at `max` (evaluation only). */
+  clearance(max = 0.3): number {
+    const hit = this.geometry.surface(this.x, this.y, RADIUS_M + max);
+    return hit ? max - hit.depth : max;
+  }
+
   roll(speed: number, headingDeg: number, go = true): void {
+    if (this.dynamics) {
+      this.pending.push({
+        at: this.now + this.dynamics.actuationLatency * 1000,
+        theta: wrapRad(headingToThetaRad(headingDeg) + this.headingOffset),
+        speed: Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)),
+        go,
+      });
+      return;
+    }
     this.target = go ? wrapRad(headingToThetaRad(headingDeg) + this.headingOffset) : this.theta;
     this.targetVelocity = go ? Math.max(-BYTE_MASK, Math.min(BYTE_MASK, speed)) * MPS_PER_SPEED_UNIT : 0;
   }
@@ -100,13 +145,14 @@ export class Simulator {
   }
 
   sample(): SensorSample {
+    const state = this.dynamics ? this.delayedState() : this.currentState();
     // IMU yaw convention: doc 07 §2.1.
-    const measuredYaw = norm360(Math.round((this.theta + this.yawBias - HOME.theta) * 180 / Math.PI / YAW_SIGN));
+    const measuredYaw = norm360(Math.round((state.yaw - HOME.theta) * 180 / Math.PI / YAW_SIGN));
     return {
       yaw: measuredYaw > 180 ? measuredYaw - 360 : measuredYaw,
       ax: 0, ay: 0, az: 0,
-      locatorX: signed16(this.locatorX * 100), locatorY: signed16(this.locatorY * 100),
-      vx: signed16(this.vx * 1000), vy: signed16(this.vy * 1000),
+      locatorX: signed16(state.locatorX * 100), locatorY: signed16(state.locatorY * 100),
+      vx: signed16(state.vx * 1000), vy: signed16(state.vy * 1000),
     };
   }
 
@@ -143,15 +189,25 @@ export class Simulator {
   }
 
   private advance(dt: number): CollisionData | undefined {
-    const turn = limit(wrapRad(this.target - this.theta), TURN_RATE * dt);
-    this.theta = wrapRad(this.theta + turn);
-    this.yawBias += turn * this.noise.turnBias;
-    this.velocity += limit(this.targetVelocity - this.velocity, MAX_ACCEL * dt);
+    const dynamics = this.dynamics;
+    const drive = this.drive;
+    if (dynamics) {
+      this.applyDueCommands();
+      const before = drive.theta;
+      stepDrive(drive, dynamics, this.active.theta, this.active.speed, this.active.go, dt);
+      this.theta = drive.theta;
+      this.yawBias += wrapRad(drive.theta - before) * this.noise.turnBias;
+    } else {
+      const turn = limit(wrapRad(this.target - this.theta), TURN_RATE * dt);
+      this.theta = wrapRad(this.theta + turn);
+      this.yawBias += turn * this.noise.turnBias;
+      this.velocity += limit(this.targetVelocity - this.velocity, MAX_ACCEL * dt);
+    }
     const c = Math.cos(this.theta);
     const s = Math.sin(this.theta);
     const bouncing = this.now < this.bounceUntil;
-    const motionX = (bouncing ? this.bounceX : this.velocity * c) * dt;
-    const motionY = (bouncing ? this.bounceY : this.velocity * s) * dt;
+    const motionX = (dynamics ? drive.vx : bouncing ? this.bounceX : this.velocity * c) * dt;
+    const motionY = (dynamics ? drive.vy : bouncing ? this.bounceY : this.velocity * s) * dt;
     let x = this.x + motionX;
     let y = this.y + motionY;
     let collision: CollisionData | undefined;
@@ -167,13 +223,27 @@ export class Simulator {
         surface = next;
       }
       const inwardSpeed = -(motionX * hit.nx + motionY * hit.ny) / dt;
-      if (!bouncing && inwardSpeed > 0) {
+      const speedBefore = dynamics ? Math.hypot(drive.vx, drive.vy) : Math.abs(this.velocity);
+      if (dynamics) {
+        // The contact removes the inward velocity (small rebound); the tangential part keeps sliding.
+        const vn = drive.vx * hit.nx + drive.vy * hit.ny;
+        if (vn < 0) {
+          drive.vx -= hit.nx * vn * (1 + DYN_RESTITUTION);
+          drive.vy -= hit.ny * vn * (1 + DYN_RESTITUTION);
+        }
+      }
+      if (!bouncing && inwardSpeed > (dynamics ? DYN_IMPACT_SPEED : 0)) {
+        this.impacts++;
         const strength = Math.max(0.06, inwardSpeed * 2);
-        collision = this.impact(hit.nx, hit.ny, strength, Math.abs(this.velocity));
+        collision = this.impact(hit.nx, hit.ny, strength, speedBefore);
         this.bounceUntil = this.now + BOUNCE_MS;
-        this.bounceX = hit.nx * BOUNCE_SPEED;
-        this.bounceY = hit.ny * BOUNCE_SPEED;
-        this.velocity = 0;
+        if (dynamics) {
+          drive.speedRate = 0;
+        } else {
+          this.bounceX = hit.nx * BOUNCE_SPEED;
+          this.bounceY = hit.ny * BOUNCE_SPEED;
+          this.velocity = 0;
+        }
       }
     } else if (this.noise.headCollisionRate > 0 && this.rng() < -Math.expm1(-this.noise.headCollisionRate * dt)) {
       collision = this.impact(-c, -s, 0.08, Math.abs(this.velocity));
@@ -194,13 +264,48 @@ export class Simulator {
     const angle = 2 * Math.PI * this.rng();
     this.locatorX += this.vx * dt + r * Math.cos(angle);
     this.locatorY += this.vy * dt + r * Math.sin(angle);
+    if (dynamics) this.recordObservation(dynamics.observationLatency * 1000);
     return collision;
+  }
+
+  private applyDueCommands(): void {
+    while (this.pending.length > 0 && this.pending[0]!.at <= this.now + 1e-9) {
+      const { theta, speed, go } = this.pending.shift()!;
+      this.active = { theta: go ? theta : this.active.theta, speed, go };
+    }
+  }
+
+  private currentState(): Omit<ObservedState, 't'> {
+    return { yaw: this.theta + this.yawBias, locatorX: this.locatorX, locatorY: this.locatorY, vx: this.vx, vy: this.vy };
+  }
+
+  private recordObservation(latencyMs: number): void {
+    this.observed.push({ t: this.now, ...this.currentState() });
+    // Keep one entry at or before now − latency.
+    while (this.observed.length > 1 && this.observed[1]!.t <= this.now - latencyMs + 1e-9) this.observed.shift();
+  }
+
+  /** Newest recorded state at or before now − observationLatency (the oldest one early on). */
+  private delayedState(): Omit<ObservedState, 't'> {
+    const cutoff = this.now - this.dynamics!.observationLatency * 1000 + 1e-9;
+    let found: ObservedState | undefined;
+    for (const entry of this.observed) {
+      if (entry.t > cutoff) break;
+      found = entry;
+    }
+    return found ?? this.observed[0] ?? this.currentState();
   }
 
   private impact(nx: number, ny: number, strength: number, impactSpeed: number): CollisionData | undefined {
     const { meth, xt, xspd, yt, yspd, dead } = this.collisionConfig;
     if (meth === 0 || this.now < this.nextCollisionAt) return;
     const speed = Math.min(BYTE_MASK, Math.round(impactSpeed / MPS_PER_SPEED_UNIT));
+    const noiseDeg = this.noise.impactDirectionNoiseDeg ?? 0;
+    if (noiseDeg > 0) {
+      // Impact-direction error of the firmware's report (doc 21); drawn only when enabled.
+      const e = noiseDeg * Math.PI / 180 * Math.sqrt(-2 * Math.log(1 - this.rng())) * Math.cos(2 * Math.PI * this.rng());
+      [nx, ny] = [nx * Math.cos(e) - ny * Math.sin(e), nx * Math.sin(e) + ny * Math.cos(e)];
+    }
     const ax = signed16(strength * (nx * Math.sin(this.theta) - ny * Math.cos(this.theta)) * ACCEL_SCALE);
     const ay = signed16(strength * (nx * Math.cos(this.theta) + ny * Math.sin(this.theta)) * ACCEL_SCALE);
     const magX = signed16(Math.abs(ax));

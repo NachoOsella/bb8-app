@@ -1,6 +1,7 @@
 import {
   AutonomyController, BATTERY_LOW, PatrolBehavior, PATROL_MAX_DURATION_MS, type AutonomyMode, type BehaviorCommand,
 } from '../brain/behaviors';
+import { relativeImpactRad, type CorrectorState } from '../brain/localization';
 import { MAP_PARAMS, type Pose } from '../brain/map/params';
 import { hasOccupiedWithin } from '../brain/map/raster';
 import { decodeRoomMap, encodeRoomMap } from '../brain/map/roomMap';
@@ -14,13 +15,15 @@ import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } fr
 import { norm360, wrapDeg } from '../shared/angles';
 import type { BleTransport, DeviceInfo } from '../transport/BleTransport';
 import { mmPerSecToMPerSec } from './adapters';
-import { BrainLoop } from './brainLoop';
+import { BrainLoop, type BrainLoopEndReason } from './brainLoop';
 import { Reconnector } from './reconnect';
 import { LiveMap, type CellInspection, type LiveMapDelta, type LiveMapperKind, type LocalizationEvent, type MapCollision, type MapSpread } from './liveMap';
 import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSettings } from './personality';
 import type { RoomStorage, RoomSummary } from './roomStorage';
 import type { ExplorePolicy, ModelSource } from './ml';
+import type { BundledModel } from './mlModels.generated';
 import { INITIAL_ML, PredictedCostMap, RuntimeMl, type MlState } from './runtimeMl';
+import { INITIAL_ASSIST, RuntimeAssist, type AssistState } from './runtimeAssist';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
 import type { SessionStorage } from './sessionStorage';
 import { Telemetry, type DiagnosticsSnapshot } from './telemetry';
@@ -47,6 +50,8 @@ export type RuntimeOptions = {
   scheduler?: Scheduler;
   /** Phase 9 models; the bundled artifacts when omitted. */
   models?: ModelSource;
+  /** The assisted-driving dynamics model (doc 20); the bundled artifact when omitted, none with null. */
+  assistModel?: BundledModel | null;
 };
 const BLUETOOTH_OFF: ControllerError = { kind: 'transport', cause: { kind: 'bluetooth-off' } };
 
@@ -59,6 +64,12 @@ type NavigationOverlay = {
 
 const NO_ROUTE: Readonly<NavigationOverlay> = { plannedRoute: [], frontiers: [], goToTarget: null };
 const NOT_LIFTED = { lifted: false, autonomyNotice: null } as const;
+/** Why the brain loop ended autonomy (ADR-031). */
+const BRAIN_STOP_TEXT: Record<BrainLoopEndReason, string> = {
+  'sensor-timeout': 'Stopped: BB-8 stopped sending sensor data',
+  'brain-timeout': 'Stopped: the phone fell behind',
+  'brain-error': 'Stopped: autonomy hit an error',
+};
 
 type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: number; safeRoute: boolean }
   | { kind: 'returnHome' };
@@ -85,6 +96,8 @@ type LiveMapState = {
   mapParticles: Float32Array | null;
   slamLost: boolean;
   lastLocalizationEvent: LocalizationEvent | null;
+  /** Doc 21 corrector state (Diagnostics); null when off or with the SLAM mapper. */
+  localization: CorrectorState | null;
   lifted: boolean;
   autonomyNotice: Readonly<{ text: string; atMs: number }> | null;
 } & NavigationOverlay;
@@ -92,7 +105,7 @@ type LiveMapState = {
 const NO_MAP: Readonly<LiveMapState> = {
   pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
-  ...NO_ROUTE, ...NOT_LIFTED,
+  localization: null, ...NO_ROUTE, ...NOT_LIFTED,
 };
 
 export type RuntimeMode = 'manual' | 'patrol' | Exclude<AutonomyMode, 'idle'>;
@@ -122,6 +135,8 @@ export type RuntimeSnapshot = Readonly<{
   /** Aiming, on this connection, showed which way is away from the driver. */
   aligned: boolean;
   tailLight: boolean;
+  /** "Better localization & return home" (doc 21): off by default, not persisted. */
+  betterLocalization: boolean;
   /** In 'room' steering, after aiming: up follows the way the phone points as the driver turns (ADR-025). */
   followPhone: boolean;
   aiming: boolean;
@@ -147,7 +162,7 @@ export type RuntimeSnapshot = Readonly<{
   collisionCount: number;
   liveStats: SessionStats | null;
   diagnostics: DiagnosticsSnapshot;
-} & RecordingSnapshot & LiveMapState & MlState>;
+} & RecordingSnapshot & LiveMapState & MlState & AssistState>;
 
 export class Runtime {
   private readonly controller: Bb8Controller;
@@ -185,6 +200,7 @@ export class Runtime {
   private moodPublishedAtMs = -Infinity;
   private batteryLowSaid = false;
   private readonly ml: RuntimeMl;
+  private readonly assist: RuntimeAssist;
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -200,6 +216,7 @@ export class Runtime {
     frameDeg: 0,
     aligned: false,
     tailLight: true,
+    betterLocalization: false,
     followPhone: false,
     aiming: false,
     aimHeadingDeg: 0,
@@ -226,6 +243,7 @@ export class Runtime {
     diagnostics: this.telemetry.diagnostics(),
     ...NO_MAP,
     ...INITIAL_ML,
+    ...INITIAL_ASSIST,
   };
 
   constructor(
@@ -245,21 +263,40 @@ export class Runtime {
       publish: state => this.update(state),
       rlLost: reason => this.fallBackToClassicExplore(reason),
     }, options.models);
+    this.assist = new RuntimeAssist({
+      log: event => this.log(event),
+      publish: state => this.update(state),
+      clock: () => performance.now(),
+    }, options.assistModel);
     this.reconnector = new Reconnector(this.scheduler, deviceId => void this.tryConnect(deviceId),
       reconnecting => this.update({ reconnecting }));
     this.controller = new Bb8Controller(transport, this.scheduler);
     this.personality = this.createPersonality(options.audio ?? null);
     this.snapshot = { ...this.snapshot, audioAvailable: this.personality.audioAvailable };
-    this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, (reason, cause) => {
-      if (this.cancelBrain(reason)) void this.sendStop('brain');
-      if (reason === 'brain-error') {
-        this.log({ k: 'diag', what: reason, detail: cause instanceof Error ? cause.message : String(cause) });
-      }
+    this.brainLoop = new BrainLoop(this.scheduler, this.stepBrain, {
+      onStop: (reason, cause) => {
+        const nowMs = this.scheduler.now();
+        if (reason === 'brain-error') {
+          this.log({ k: 'diag', what: reason, detail: cause instanceof Error ? cause.message : String(cause) }, nowMs);
+        } else this.log({ k: 'diag', what: reason, detail: null }, nowMs);
+        if (!this.cancelBrain(reason)) return;
+        void this.sendStop('brain');
+        // Never silent (ADR-031): the Map says why BB-8 stopped.
+        this.update({ autonomyNotice: { text: BRAIN_STOP_TEXT[reason], atMs: nowMs } });
+      },
+      onLate: (kind, lateMs) => {
+        this.log({ k: 'diag', what: 'brain-late', detail: { kind, lateMs } });
+        const nav = this.autonomy;
+        if (nav) nav.lastMotion = undefined; // the next command goes out again, even when it is the same
+        // A dropped step would leave BB-8 on an old command: stop until the next step drives again.
+        if (kind === 'slow-step' && (nav || this.patrol)) void this.sendStop('brain');
+      },
     });
     this.controller.onStateChange(connection => {
       if (connection.kind === 'ready') {
         const id = connection.deviceId;
         const nowMs = this.scheduler.now();
+        this.assist.onConnected();
         this.reconnector.cancel();
         // A kept map is shown again, but the pose is unknown until BB-8 is back at home.
         const keptMap = this.keptMapDeviceId === id;
@@ -350,6 +387,7 @@ export class Runtime {
       }, receivedAtMs);
       if (this.snapshot.connection.kind === 'ready') {
         const { events, logBrain } = this.liveMap.onSample(sample, receivedAtMs);
+        for (const line of this.liveMap.takeLocalizationEvents()) this.log({ k: 'loc', ...line }, receivedAtMs);
         if (logBrain) this.logBrain(events, receivedAtMs);
         // Predictions never run under a driving finger or while aiming, so they cannot stall either.
         if (!this.snapshot.lifted && this.driveFrame === null && !this.aimBusy && !this.snapshot.aiming) {
@@ -372,7 +410,9 @@ export class Runtime {
         const autonomy = this.autonomy;
         const side = autonomy?.controller.wallFollowSide;
         const duringAnimation = this.personality.animating;
-        const events = this.liveMap.onCollision(receivedAtMs, { fromWallFollow: side !== undefined, side, duringAnimation });
+        const events = this.liveMap.onCollision(receivedAtMs, {
+          fromWallFollow: side !== undefined, side, duringAnimation, relImpactRad: relativeImpactRad(data.ax, data.ay),
+        });
         if (!duringAnimation) {
           this.personality.react({ kind: 'collision', strength: Math.min(1, Math.max(0.2, Math.max(data.magX, data.magY) / HARD_HIT)) });
         }
@@ -658,7 +698,11 @@ export class Runtime {
     if (this.cancelBrain('joystick')) void this.sendStop('brain');
     // One frame per touch: re-reading BB-8's heading while it turns to obey would spin it forever.
     this.driveFrame ??= this.frameDeg();
-    const command = this.controller.driveJoystick(x, y, this.snapshot.maxSpeed, this.driveFrame);
+    // Assisted driving (doc 20 §6) may only slow or bend the stick; the controller's caps still apply after it.
+    const [ax, ay] = this.assist.adjust(nowMs, x, y, this.driveFrame, this.snapshot.maxSpeed, this.snapshot.pose,
+      this.telemetry.latestSample, this.liveMap.grid);
+    const command = this.controller.driveJoystick(ax, ay, this.snapshot.maxSpeed, this.driveFrame);
+    this.assist.noteSent(nowMs, command);
     if (command) {
       this.liveMap.setCommandedSpeed(command.speed, nowMs);
       if (command.kind === 'roll') {
@@ -676,6 +720,7 @@ export class Runtime {
     if (this.disposed || this.controller.state.kind !== 'ready') return;
     this.log({ k: 'intent', kind: 'stop' });
     this.driveFrame = null;
+    this.assist.reset();
     this.publishHeading();
     this.cancelBrain('stop');
     await this.sendStop('joystick');
@@ -986,7 +1031,25 @@ export class Runtime {
     this.startAutonomy({ kind: 'startExplore' });
   }
 
+  /** Assisted driving (doc 20 §6): the joystick may be slowed or bent away from known obstacles. Off by default. */
+  setAssistedDriving(on: boolean): void {
+    if (this.disposed) return;
+    this.log({ k: 'intent', kind: 'setAssistedDriving', on });
+    this.assist.setEnabled(on);
+  }
+
   /** The predicted-wall research overlay (doc 18 §3). Loads the map completer the first time. */
+  /**
+   * "Better localization & return home" (doc 21): heading-drift correction and wall re-anchoring of the
+   * baseline map's odometry (from the next start at home), and a ReturnHome that retries instead of giving up.
+   */
+  setBetterLocalization(on: boolean): void {
+    if (this.disposed) return;
+    this.log({ k: 'intent', kind: 'setBetterLocalization', on });
+    this.liveMap.setCorrection(on);
+    this.update({ betterLocalization: on, localization: this.liveMap.localizationState });
+  }
+
   setPredictedWalls(on: boolean): void {
     if (this.disposed) return;
     this.log({ k: 'intent', kind: 'setPredictedWalls', on });
@@ -1103,6 +1166,7 @@ export class Runtime {
       measuredSpeedMps: mmPerSecToMPerSec(Math.hypot(vx ?? 0, vy ?? 0)),
       commandedSpeedMps: this.liveMap.getCommandedSpeedMps(nowMs),
       accel: ax !== undefined && ay !== undefined && az !== undefined ? { ax, ay, az } : undefined,
+      ...(this.snapshot.betterLocalization && { persistentReturnHome: true }),
     });
     if (!acceptOutput()) return;
     const rlFailure = nav.rl ? this.ml.takeRlFailure() : null;
@@ -1254,6 +1318,7 @@ export class Runtime {
           collision: DEFAULT_COLLISION,
           brainParams: {
             patrolMaxDurationMs: PATROL_MAX_DURATION_MS, mapper: this.liveMap.kind,
+            betterLocalization: this.snapshot.betterLocalization,
             ...(N !== undefined && { slam: { N } }),
           },
         },
@@ -1385,6 +1450,7 @@ export class Runtime {
       mapParticles: this.liveMap.copyParticles(),
       slamLost: this.liveMap.lost,
       lastLocalizationEvent: this.liveMap.lastLocalizationEvent,
+      localization: this.liveMap.localizationState,
     };
   }
 

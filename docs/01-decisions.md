@@ -304,3 +304,48 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Load weights from files or assets at run time:* needs a native file or asset path and a second copy to keep in sync; a generated module ships with the JS bundle and is checked in CI.
 - **Consequences:** No native code changes: a JS update carries the models, about 340 KB of generated TypeScript. The trained map completer v1.0.0 passed its simulator gate and is available as an overlay; the policy v1.0.0 failed its simulator gate, so the RL switch stays hidden (results in [doc 19](19-ml-training-record.md)). Metrics are not comparable with a model scored exactly on cells. The 9A real-room gate and the 9B paired real sessions remain open ([manual test](manual-tests/phase-9-ml.md)).
 - **Affected docs:** 01, 02, 08, 09, 11, 12, 13, 18, `AGENTS.md`, `tools/ml/README.md`, `docs/manual-tests/phase-9-ml.md`, `.agent/skills/ml-map-exploration/`.
+
+## ADR-029 — Assisted driving: a predictive joystick assist with a learned dynamics estimator, shipped inactive
+
+- **Status:** Proposed (2026-12-11). Details, gate and results in [doc 20](20-assisted-driving.md); the short experiments behind it in [doc 20a](20a-research-c-driving-experiments.md).
+- **Context:** The owner asked for machine learning that changes the experience several times over, tested first in short simulator experiments, then trained once. A short Python study (research C) cut bumps per minute 13× with a predictive assist and a learned dynamics estimator, but with a perfect map and true pose. The shipped simulator cannot rank a driving aid: it has no command latency and brakes about 5× harder than the robot.
+- **Decision:**
+  - Add an opt-in realistic drive model to the simulator (`shared/dynamics.ts`, the Simulator's fourth argument). With it omitted the simulator is unchanged, so `check:sim`, `--autonomy` and `--rooms` give the same results.
+  - Add a predictive, map-aware joystick assist (`brain/assist/`) that may only slow the stick or bend it by up to 75°, and only for cells the mapper marked occupied. An MLP (210 → 128 → 128 → 11, 44,939 parameters, 175.5 KB) estimates the robot's dynamics from the last 3 s of commands and samples; the assist predicts with it.
+  - Offer the assist behind one Setup switch, off by default, only when the manifest records `gates.sim === 'passed'` for the learned assist; the nominal assist has its own gate (`gates.nominalSim`). With both failed, nothing is offered.
+- **Rejected alternatives:**
+  - *Judge the assist on the ideal simulator:* it has no momentum to manage, so every assist looks equal.
+  - *A reinforcement-learning Tap-to-Go driver:* only 1.5× in the short experiments, below the several-times target.
+  - *Ship the assist on the Python result:* that result used the true map and pose, which the app does not have.
+- **Consequences:** Trained once (1.17M windows, 60 epochs, 614 s on 4 CPU cores). With the app's own maps and pose the gain does not hold (0.87× raw bumps on the saved-room run), so both gates failed, the switch is hidden and the model ships inactive. The estimator costs 0.04 ms per call in Bun. Further work needs better map knowledge and pose first. The simulator dynamics are available to every tool; most of their ranges are guesses until measured on the robot.
+- **Affected docs:** 13, 20, 20a, `tools/ml/README.md`.
+
+## ADR-030 — Heading-drift correction from wall hits and a return home that does not give up, behind one switch
+
+- **Status:** Proposed (2026-12-11). Details, gate and results in [doc 21](21-localization-return-home.md); the short experiments in [doc 21a](21a-research-a-localization-experiments.md).
+- **Context:** The Phase 9 RL policy failed its gate mostly on return home, and every failure was ReturnHome giving up (no route home, a failed approach or a dock timeout), not a dead battery. Research A found that heading drift, not wheel slip, causes most map error, and that a learned estimator has no headroom in the simulator: the open question is how the real robot drifts, which needs real data.
+- **Decision:**
+  - Estimate the gyro's turn bias online from the firmware's collision directions, assuming square walls (a robust fit modulo 90°, gated by inliers, falling back to raw odometry). Re-integrate the pose history with the fitted bias and re-anchor to wall lines (`brain/localization/`).
+  - Make ReturnHome keep trying (approach around obstacles with back-off and sidestep, relaxed replanning) until critical battery, STOP, a lift or 5 minutes.
+  - Both behind one Setup switch, **Better localization & return home**, off by default.
+- **Rejected alternatives:**
+  - *A learned drift estimator:* no headroom in the simulator; it needs real drift data first.
+  - *SLAM by default:* ADR-021 keeps it opt-in.
+- **Consequences:** On 120 held-out simulated episodes: return home 63.3% → 96.7%, actually at home 35.0% → 88.3%, pose error (ATE RMS) 0.465 → 0.191 m, wall coverage ×1.14, contacts ×0.87. The map's pose can jump when the history is re-integrated, without painting. Recordings gain `loc` lines. The feature depends on the firmware impact direction, whose axis convention and accuracy are unmeasured on the BB-8, and at 15° of impact-direction noise the corrector mostly stays off. Rooms without square walls get raw odometry. A persistent return home can spend the battery down to critical instead of stopping early.
+- **Affected docs:** 07, 08, 13, 21, 21a, `docs/manual-tests/localization-return-home.md`.
+
+## ADR-031 — The brain loop survives a frozen phone and never stops autonomy silently
+
+- **Status:** Proposed (2026-12-11). Amends the loop watchdog of doc 02.
+- **Context:** On v0.5.0 the owner saw Explore, Tap-to-Go and Return home stay still on the robot with no message on the Map, while the same modes move in the simulator. The 500 ms watchdog measured only wall time since the last sample and the last output. When the whole JS thread is busy for 500 ms (a render, garbage collection, a model load on a mid-range phone), the next tick or the watchdog runs before the samples queued behind it, so the loop ended as `sensor-timeout` or `brain-timeout`, sent STOP and returned to manual without a word. With the JIT off on the PC (closer to Hermes), one brain step reaches 230 ms; a phone is slower.
+- **Decision:**
+  - When the loop itself could not run for 500 ms (no tick, watchdog or sample), treat it as a stall of the phone, not of the brain or the robot: restart both deadlines from now, give queued samples 500 ms to arrive, and step on the next tick.
+  - When one brain step alone runs past 500 ms, drop its output and send STOP; the next step drives again.
+  - Three late events in a row, with no accepted output between them, still end the loop as `brain-timeout`. Silent sensors still stop it at 500 ms.
+  - After a late event the next command is always sent, even when it equals the last one.
+  - Every end of the loop shows a Map notice (`Stopped: BB-8 stopped sending sensor data`, `Stopped: the phone fell behind`, `Stopped: autonomy hit an error`) and every late event is logged (`diag brain-late`).
+- **Rejected alternatives:**
+  - *A longer timeout:* it would also let a silent robot roll longer.
+  - *Keep the silent stop:* the user cannot tell a stop from a hang.
+- **Consequences:** The firmware motion timeout (1.5 s) stays the safety net during a freeze, as before. The root cause on the robot is not confirmed: the next recording on the phone shows `brain-late` and the stop reason. A lifted false alarm was ruled out for this report, because it shows a notice and the owner saw none.
+- **Affected docs:** 02, 13.

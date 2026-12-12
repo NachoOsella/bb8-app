@@ -36,6 +36,8 @@ export function DiagnosticsBody() {
       <Link />
       <View style={styles.rail}><Rail /></View>
       <Models />
+      <Assist />
+      <Localization />
       <Packets />
     </ScrollView>
   );
@@ -115,6 +117,56 @@ function Models() {
       <View accessible style={styles.block}>
         <Text style={styles.ink}>Models</Text>
         <Text style={[styles.muted, styles.warning]}>{notice}</Text>
+      </View>
+      <View style={styles.rail}><Rail /></View>
+    </>
+  );
+}
+
+/** Assisted driving (doc 20 §6): which parameters it predicts with, what it last did, or why it is off. */
+function Assist() {
+  const on = useRuntimeSnapshot(snapshot => snapshot.assistedDriving);
+  const model = useRuntimeSnapshot(snapshot => snapshot.assistModel);
+  const intervention = useRuntimeSnapshot(snapshot => snapshot.assistIntervention);
+  const notice = useRuntimeSnapshot(snapshot => snapshot.assistNotice);
+  if (!on && !notice) return null;
+  const state = on ? `On, ${model === 'learned' ? 'learned dynamics' : 'typical dynamics'}; last: ${intervention ?? '–'}` : 'Off';
+  return (
+    <>
+      <View accessible style={styles.block}>
+        <Text style={styles.ink}>Assisted driving</Text>
+        <Text style={styles.muted}>{state}</Text>
+        {notice && <Text style={[styles.muted, styles.warning]}>{notice}</Text>}
+      </View>
+      <View style={styles.rail}><Rail /></View>
+    </>
+  );
+}
+
+/** Doc 21 corrector: whether it corrects or uses raw odometry, its bias estimate and the last wall re-anchor. */
+function Localization() {
+  const on = useRuntimeSnapshot(snapshot => snapshot.betterLocalization);
+  const state = useRuntimeSnapshot(snapshot => snapshot.localization);
+  if (!on) return null;
+  const status = !state ? 'Starts the next time BB-8 is at home (baseline map only)'
+    : state.active ? 'Correcting' : `Raw odometry (${state.contacts < 6 ? 'too few bumps yet' : 'bumps do not agree on square walls'})`;
+  const inliers = state?.inlierFraction == null ? '–' : `${Math.round(100 * state.inlierFraction)} %`;
+  return (
+    <>
+      <View accessible style={styles.block}>
+        <Text style={styles.ink}>Localization</Text>
+        <Text style={styles.muted}>{status}</Text>
+        {state && (
+          <>
+            <Reading name="Turn bias" values={[measure(100 * state.bias, 2)]} unit="%" />
+            <Reading name="Heading fix" values={[measure(state.headingCorrectionRad * 180 / Math.PI, 1)]} unit="°" />
+            <Reading name="Bumps / agree" values={[String(state.contacts), inliers]} unit="" />
+            <Reading name="Bump direction error" values={[measure(state.sigmaDeg, 1)]} unit="°" />
+            <Reading name="Walls / fixed" values={[String(state.walls), String(state.establishedWalls)]} unit="" />
+            <Reading name="Wall re-anchors" values={[String(state.reanchors)]} unit="" />
+            <Reading name="Last re-anchor" values={[state.lastReanchorM === null ? '–' : measure(100 * state.lastReanchorM, 1)]} unit="cm" />
+          </>
+        )}
       </View>
       <View style={styles.rail}><Rail /></View>
     </>

@@ -33,6 +33,9 @@ An Android app that gives a Sphero BB-8 a second life after its official app bec
 | 17 | [Glossary](docs/17-glossary.md) | Terms used in the documentation |
 | 18 | [ML for map completion and exploration](docs/18-ml-map-exploration.md) | Offline supervised map completion, Active SLAM policy, model format, and evaluation gates |
 | 19 | [ML training record](docs/19-ml-training-record.md) | How the Phase 9 models were trained: data, commands, hyperparameters, seeds, hardware, times, results, open items |
+| 20 | [Assisted driving](docs/20-assisted-driving.md) | Realistic simulator dynamics, the predictive joystick assist and its learned estimator; gate failed, shipped inactive ([20a](docs/20a-research-c-driving-experiments.md): short experiments) |
+| 21 | [Localization and return home](docs/21-localization-return-home.md) | Heading-drift correction from wall hits and a persistent return home behind one Setup switch; gate passed ([21a](docs/21a-research-a-localization-experiments.md): short experiments) |
+| 22 | [Several-times better experience](docs/22-rl-experience.md) | The whole process: three research tracks, the pick, one training run, results against classic, the autonomy stop fix ([22a](docs/22a-research-b-exploration-experiments.md): exploration experiments) |
 
 ## Stack (summary)
 

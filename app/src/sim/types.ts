@@ -23,6 +23,11 @@ export type SimNoiseParams = {
   wallSlip: number;
   /** Mild false collision rate, events per second. */
   headCollisionRate: number;
+  /**
+   * Std (deg) of Gaussian noise on the impact direction reported in collision packets (doc 21; agent H).
+   * Absent or 0: exact direction, and no random draw, so seeded runs are unchanged.
+   */
+  impactDirectionNoiseDeg?: number;
 };
 
 // Provisional; calibrate from the Phase 2 measurements (doc 11 §3).

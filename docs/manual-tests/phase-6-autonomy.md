@@ -36,6 +36,10 @@
 | Chair-leg / obstacle wall-follow behavior (exited cleanly without circling?) | |
 | Map canvas usability on phone height with two key rows | |
 
+## Autonomy stops (ADR-031)
+
+- [ ] Start Explore, Tap-to-Go and Return home once each. If BB-8 stops by itself, the Map shows why (`Stopped: BB-8 stopped sending sensor data`, `Stopped: the phone fell behind` or `Stopped: autonomy hit an error`). Write down the text and keep the recording: its `diag brain-late` lines show how long the phone froze.
+
 ## What to do if something fails
 
 - Record the step, what happened, and the approximate time.

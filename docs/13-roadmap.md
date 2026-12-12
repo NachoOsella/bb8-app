@@ -6,6 +6,10 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-12 — Gamepad driving in code.** A Bluetooth gamepad (PS4 DualShock 4) drives BB-8 from
+the Drive screen through the local `bb8-gamepad` Expo module (ADR-047, [doc 09](09-map-ui.md#gamepad)).
+Needs an APK rebuild; the [phone test](manual-tests/gamepad.md) is open.
+
 **2026-12-12 — Phases 11–12 in code, Phase 13A protocol written.** The Phase 11 planner modules
 (ADR-034–ADR-039) run inside the Phase 10 opt-in, which stays off by default; the Phase 12 spatial
 policy v2, DAgger and Phase 12C scenarios are offline tooling (ADR-040, ADR-041). Typecheck, lint,

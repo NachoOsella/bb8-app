@@ -168,6 +168,21 @@ BB-8 seen from above, in the middle of the dial: put a finger anywhere on the di
 
 Everything that moves is a Reanimated shared value; driving renders no React.
 
+
+## Gamepad
+
+A Bluetooth gamepad paired with the phone, such as a PS4 DualShock 4, drives BB-8 from the Drive screen (ADR-047). Pair it in Android's Bluetooth settings (hold **Share** and **PS** until the light bar flashes); Drive then shows **Gamepad · name** under the readout. Buttons use Android's standard positions, which a DualShock 4 matches on Android 10+.
+
+| Control | Action |
+|---|---|
+| Left stick | Drive, like the dial: tilt sets the speed up to the Speed stop. Release to stop. Touching it during Patrol or autonomy takes over, as the dial does. |
+| Circle (red) | STOP, and cancels Patrol or autonomy. While aiming: Cancel. |
+| Cross | Aim. While aiming: Set forward. The left stick turns BB-8 while aiming. |
+| Triangle | Return home. |
+| Square | Patrol on or off. |
+| D-pad up / down | Next or previous Speed stop (Slow, Med, Fast). |
+
+After Circle, Cross, Triangle or starting Patrol, let the stick come back to center before driving again, so a pushed stick cannot undo a STOP or take over the moment autonomy starts. BB-8 also stops when the pad disconnects, the app leaves the foreground, the Drive screen closes, or a pushed stick sends nothing for 5 s. The native side is the local module `app/modules/bb8-gamepad`; `runtime/gamepad.ts` holds the mapping and `ui/hooks/useGamepad.ts` connects them. An APK built without the module has no gamepad and nothing else changes.
 ## Visual direction: HUD
 
 The app is a cockpit console out of Star Wars: thin lines pinned by small white squares, hexagons, and bright readouts on near-black. The user chose it on 2026-12-10, from a reference image, over the earlier light Ceramic look (ADR-022). Apply it to every new screen. No Star Wars/Lucasfilm logos, fonts (Aurebesh included), or media (`AGENTS.md` rule 8). Tokens: `app/src/ui/theme.ts`.

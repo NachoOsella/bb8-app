@@ -1,7 +1,7 @@
 # 25 — Phase 10 simulator and evaluation
 
 See [robot behavior](23-autonomy.md), [training](24-training.md), [manual acceptance](manual-tests/phase-10.md)
-and ADR-032. See the [training record](26-phase10-training-record.md) for measurements;
+and ADR-032. Phase 12C scenarios and the mission diagnostics are in §6 (ADR-041). See the [training record](26-phase10-training-record.md) for measurements;
 there is no Phase 10 hardware acceptance evidence.
 
 ## 1. Reproducible checks
@@ -32,7 +32,7 @@ bun run ml:phase10-eval --test --episodes 120 --policy "$POLICY" --noise 0 --out
 bun run ml:phase10-eval --test --episodes 120 --policy "$POLICY" --noise 15 --out /tmp/noisy.json
 ```
 
-Use `--variants classic-raw,classic,heuristic,v1,gru` to select available variants (the learned
+Use `--variants classic-raw,classic,heuristic-legacy,heuristic,v1,gru` to select available variants (the learned
 variants require their corresponding flags), and `--seed-start INDEX` to split large runs without
 repeating seeds. Per-mission wall coverage is sampled at 30, 60, 90, 120 and 180 s; a finished
 mission carries its final coverage forward, without counting additional progress.
@@ -66,6 +66,7 @@ indices per family. Stages 7–10 construct connected layouts directly. See
 | 8 | Three zones, two doorways | 40% |
 | 9 | Concave furniture, drive dynamics, accurate return | 35% |
 | 10 | Changed floor plan, lost events and noisy contacts | 30% |
+| 11–18 | Phase 12C families, evaluation only (§6.1) | — |
 
 Every stage also requires at least 65% wall precision and entry into all connected zones. Stages 9–10
 require declared arrival within 15 cm of physical home. These are progression thresholds, not release
@@ -141,3 +142,96 @@ These sample means do not estimate generalization or establish a gate.
 The deterministic planner returned earlier, so the lower raw count of impacts does not demonstrate
 better contact efficiency. Inspect premature returns and incomplete connected layouts before promotion.
 Run multiple paired seeds, fixed-time coverage curves and the hardware checklist before any release decision.
+
+## 6. Phase 11/12C evaluation additions (ADR-041)
+
+### 6.1 Polygon truth, separated seeds and new families
+
+Every scenario returns a `truthLayout`: room polygons, oriented portals (optionally with open
+intervals in ms), the home zone, a `familyId` and a `canonicalSignature`. Zone visits are judged by
+point-in-polygon on the true trajectory, so reaching room 5 does not count rooms 2–4. A room counts
+as *useful* when the robot covered at least 2 of its 4 quadrant sectors and 12% of its interior.
+
+`deriveScenarioSeeds` splits one base seed into geometry, dynamics, fault and policy seeds. A
+`Scenario` may override `dynamicsSeed`, `faultSeed` or `policySeed` to rerun one geometry under other
+noise. Stages 1–10 keep their previous draws bit for bit.
+
+Stages 11–18 (or an explicit `family`) build one family each, with a random 0/90/180/270° rotation
+and optional reflection applied coherently to the room and its truth:
+
+| Stage | Family | Exercises |
+|---:|---|---|
+| 11 | `t-house-central` | T-shaped layout around a central stem, several portals |
+| 12 | `two-doors` | Two passages between the same pair of rooms |
+| 13 | `symmetric-rooms` | Two look-alike rooms joined by a corridor (false loop closures) |
+| 14 | `hallway-niche` | Corridor with a dead-end niche |
+| 15 | `table-chairs` | Table and chair legs, no portal |
+| 16 | `displaced-obstacle` | Two rooms whose boxes are shifted by the fault seed |
+| 17 | `closing-door` | A portal that closes 40–65 s into the mission |
+| 18 | `oblique-wall` | A non-axis-aligned wall |
+
+The training curriculum still ends at stage 10 (`curriculum.py`); stages 11–18 are for evaluation.
+
+### 6.2 Variants
+
+| Variant | Planner |
+|---|---|
+| `classic-raw` | Classic `Explore`, raw odometry, no persistent return |
+| `classic` | Classic `Explore` with corrected localization |
+| `heuristic-legacy` | `Phase10Explore` with `useUnifiedHomePlan: false` (legacy reserve formula); every other Phase 11 module stays on |
+| `heuristic` | `Phase10Explore` with all Phase 11 defaults |
+
+`heuristic-legacy` is not the pre-Phase-11 planner: the candidate pool, lookahead, zone graph and
+recovery ladder are active in both. A comparison against the pre-Phase-11 planner needs a run on
+commit `ee3f506`.
+
+### 6.3 Doorway funnel and causal failure taxonomy
+
+For each truth portal the mission records whether it reached each step of the funnel:
+
+`hadEvidence` → `hadHypothesis` → `hadCandidate` → `survivedTop12` → `selected` → `crossed` → `recordedInMemory`
+
+Each mission gets one `primaryFailureCode` and a list of `secondaryFailureFlags`:
+
+| Code | Meaning |
+|---|---|
+| `NONE` | Success, all zones visited, no false arrival |
+| `MISS_STRUCTURE` | A frontier portal never produced an opening hypothesis |
+| `MISS_CANDIDATE` | Hypothesis existed but no candidate targeted it |
+| `PRUNED` | Candidate existed but did not survive the 12-slot cut |
+| `BUDGET_FORCED` | Not selected while the reserve or battery forced a return |
+| `NO_ALTERNATIVE` | Not selected because only `ReturnHome` was legal with reserve left |
+| `NOT_SELECTED` | Selected another candidate with no budget pressure |
+| `EXEC_FAILED` | Selected but not physically crossed |
+| `CROSS_UNRECORDED` | Crossed in truth but not recorded in session memory |
+| `WRONG_ZONE` | Memory registered the robot in the wrong zone |
+| `FALSE_HOME` | Declared home without being there in truth |
+
+Portal failures take priority from the earliest funnel step. Rows also carry `usefulZonesAndHome`
+(all rooms useful, true home reached after departing), `rawHomeEtaS` (count, min, max, first return,
+how often the raw ETA exceeded 60 s, minimum reserve) and tutor statistics (decisions, branched
+decisions, best target outside the mask, mean margin). Pass `includeDecisionTraces` to
+`mission()` to keep the full `DecisionTrace` list. `summarize.py` aggregates the taxonomy, the
+funnel (overall and for stages 7–10), the raw ETA and `usefulZonesAndHomeRatio`.
+
+### 6.4 Checks
+
+```sh
+bun tools/ml/phase10/check_phase12c.ts
+bun test tools/ml/phase10/truth_layout.test.ts
+```
+
+The first script checks, in about a second: (a) moving from room 1 straight into room 5 marks only
+{1, 5}, and a 10 cm poke is not useful work; (b) all eight families, rotated and reflected, are
+physically connected at 5 cm resolution with home in its home zone and an unchanged canonical
+signature; (c) object-level doorway matching is one-to-one (`evaluateDoorObjects`, duplicates
+count as false positives); (d) one connected mission per variant (`heuristic-legacy`, `heuristic`)
+produces a failure code, a decision trace and a funnel. It is a schema and invariant check, not a
+benchmark. The second is a fast polygon-truth test outside `bun run test`.
+
+### 6.5 Pending benchmark
+
+No paired benchmark of the Phase 11 planner has been run. The planned comparison is Classic vs
+`heuristic-legacy` (H0) vs `heuristic` (H1) on validation seeds of stages 1–18, reporting the
+funnel, the failure taxonomy and paired seed-cluster intervals, with `--test` kept closed until a
+candidate is frozen.

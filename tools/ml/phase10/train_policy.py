@@ -1,4 +1,9 @@
-"""CPU PyTorch trainer for the Phase 10 recurrent GRU exploration policy.
+"""CPU PyTorch trainer for the Phase 10 recurrent exploration policies (v1 GRU and Spatial Policy v2).
+
+`--policy-version 1` (default) trains the 304-feature GRU (`phase10-policy-gru-v1`).
+`--policy-version 2` trains SpatialPolicyNetV2 on packed v2 bridge observations (32x32x8 patch,
+12x32 candidates, zone-graph neighbors) with the separate PrivilegedCriticV2, and can run
+sequence-preserving DAgger (`--dagger-rounds`) between BC and PPO, warm-started from BC.
 
 Pipeline:
   1. Behavior cloning (BC) warm start from the bridge's privileged teacher across curriculum stages
@@ -23,7 +28,9 @@ Example commands (from repository root; see docs/24-training.md):
 from __future__ import annotations
 
 import argparse
+import copy
 import os
+import random
 import hashlib
 import json
 import math
@@ -49,14 +56,12 @@ if str(PHASE10_DIR) not in sys.path:
 from bridge_client import BridgeFrame, BridgePool, BridgeWorker  # noqa: E402
 from checkpoints import save_checkpoint  # noqa: E402
 from curriculum import CurriculumManager, EpisodeSpec, NUM_STAGES  # noqa: E402
-from export import export_phase10_model, write_phase10_reference  # noqa: E402
+from export import export_phase10_model, export_spatial_policy_v2, write_phase10_reference  # noqa: E402
 from models import (  # noqa: E402
     ACTION_COUNT,
     ACTIONS,
-    CANDIDATE_DIM,
     CANDIDATE_SLOTS,
     FEATURE_DIM,
-    GLOBAL_DIM,
     MASKED_LOGIT,
     POLICY_ACTION_SET_VERSION,
     POLICY_FEATURE_VERSION,
@@ -65,6 +70,13 @@ from models import (  # noqa: E402
     PRIVILEGED_DIM,
     Phase10AsymmetricCritic,
     Phase10PolicyGRU,
+    PrivilegedCriticV2Packed,
+    SPATIAL_POLICY_V2_ACTION_SET_VERSION,
+    SPATIAL_POLICY_V2_FEATURE_VERSION,
+    SPATIAL_POLICY_V2_MODEL_ID,
+    SpatialPolicyV2Packed,
+    candidate_action_onehots,
+    spatial_v2_preprocessing_hash,
 )
 
 
@@ -75,7 +87,7 @@ from models import (  # noqa: E402
 @dataclass
 class EpisodeTrajectory:
     spec: EpisodeSpec
-    features: np.ndarray       # float32 [T, 304]
+    features: np.ndarray       # float32 [T, 304] (v1) or [T, 8644] packed v2 observations
     mask: np.ndarray           # uint8 [T, 12]
     privileged: np.ndarray     # float32 [T, 8]
     teacher: np.ndarray        # int64 [T]
@@ -87,6 +99,7 @@ class EpisodeTrajectory:
     initial_reward: float
     success: bool
     metrics: dict[str, Any]
+    student_actions: np.ndarray | None = None  # int64 [T], 'mix' rollouts only (DAgger)
 
     @property
     def guided_steps(self) -> int:
@@ -171,18 +184,26 @@ def collect_episodes(
     specs: list[EpisodeSpec],
     actor: Phase10PolicyGRU,
     *,
-    mode: str,  # 'sample' | 'argmax' | 'teacher'
+    mode: str,  # 'sample' | 'argmax' | 'teacher' | 'mix'
     gen: torch.Generator,
     teacher_lookahead: bool = False,
+    mix_prob: float = 0.0,
+    mix_rng: random.Random | None = None,
 ) -> list[EpisodeTrajectory]:
     """Run all `specs` concurrently across the persistent Bun bridge pool.
+
+    'mix' (DAgger) records the student's argmax and executes the tutor's action instead with
+    probability `mix_prob` (drawn from `mix_rng`); the tutor label is always recorded.
 
     Preserves exact transition alignment with bridge.ts:
       reset -> frame_0 (features_0, mask_0, privileged_0, teacher_0)
       step(a_0) -> frame_1 (reward_0, dt_0, done_0, features_1, ...)
     """
-    if mode not in ('sample', 'argmax', 'teacher'):
+    if mode not in ('sample', 'argmax', 'teacher', 'mix'):
         raise ValueError(f'unsupported rollout mode {mode!r}')
+    if mode == 'mix' and (mix_rng is None or not 0.0 <= mix_prob <= 1.0):
+        raise ValueError('mix rollouts need mix_rng and mix_prob in [0, 1]')
+    obs_dim = int(getattr(actor, 'obs_dim', FEATURE_DIM))
     if not specs:
         return []
 
@@ -207,6 +228,7 @@ def collect_episodes(
         rewards: list[float]
         dts: list[float]
         dones: list[bool]
+        students: list[int]
 
     def _finish_slot(slot: _ActiveSlot, terminal: BridgeFrame) -> None:
         t_len = len(slot.actions)
@@ -225,11 +247,12 @@ def collect_episodes(
                 initial_reward=slot.initial_reward,
                 success=terminal.success,
                 metrics=dict(terminal.metrics),
+                student_actions=np.asarray(slot.students, dtype=np.int64) if mode == 'mix' else None,
             )
         else:
             traj = EpisodeTrajectory(
                 spec=slot.spec,
-                features=np.zeros((0, FEATURE_DIM), dtype=np.float32),
+                features=np.zeros((0, obs_dim), dtype=np.float32),
                 mask=np.zeros((0, CANDIDATE_SLOTS), dtype=np.uint8),
                 privileged=np.zeros((0, PRIVILEGED_DIM), dtype=np.float32),
                 teacher=np.zeros((0,), dtype=np.int64),
@@ -278,6 +301,7 @@ def collect_episodes(
                 rewards=[],
                 dts=[],
                 dones=[],
+                students=[],
             )
             if frame0.done:
                 _finish_slot(slot, frame0)
@@ -291,7 +315,7 @@ def collect_episodes(
             if not active:
                 _assign_idle()
                 continue
-            feat_batch = torch.from_numpy(np.stack([s.frame.features for s in active], axis=0))
+            feat_batch = torch.from_numpy(np.stack([s.frame.obs for s in active], axis=0))
             mask_batch = torch.from_numpy(np.stack([s.frame.mask for s in active], axis=0).astype(np.float32))
             h_batch = torch.cat([s.hidden for s in active], dim=0)
             logits, next_h = actor.step(feat_batch, mask_batch, h_batch)
@@ -304,7 +328,7 @@ def collect_episodes(
                         raise RuntimeError(f'illegal teacher action {act} on {s.spec}')
                 act_t = torch.tensor(chosen_actions, dtype=torch.long)
                 chosen_lps = log_probs.gather(-1, act_t.unsqueeze(-1)).squeeze(-1).tolist()
-            elif mode == 'argmax':
+            elif mode in ('argmax', 'mix'):
                 act_t, lp_t = argmax_masked_action(logits, mask_batch)
                 chosen_actions = act_t.tolist()
                 chosen_lps = lp_t.tolist()
@@ -322,9 +346,17 @@ def collect_episodes(
                         chosen_actions[i] = slot.frame.teacher
                         chosen_lps[i] = 0.0
 
+            student_actions = list(chosen_actions)
+            if mode == 'mix':
+                assert mix_rng is not None
+                for i, slot in enumerate(active):
+                    if mix_rng.random() < mix_prob:
+                        chosen_actions[i] = slot.frame.teacher
+
             # Dispatch all step commands before waiting on stdout so workers simulate in parallel.
             for idx_s, (slot, act, lp) in enumerate(zip(active, chosen_actions, chosen_lps)):
-                slot.features.append(slot.frame.features)
+                slot.students.append(int(student_actions[idx_s]))
+                slot.features.append(slot.frame.obs)
                 slot.masks.append(slot.frame.mask)
                 slot.privileged.append(slot.frame.privileged)
                 slot.teachers.append(slot.frame.teacher)
@@ -422,7 +454,7 @@ def build_ppo_chunks(
             for start in range(ep.guided_steps, T, seq_len):
                 end = min(start + seq_len, T)
                 n = end - start
-                f_buf = np.zeros((seq_len, FEATURE_DIM), dtype=np.float32)
+                f_buf = np.zeros((seq_len, ep.features.shape[1]), dtype=np.float32)
                 m_buf = np.zeros((seq_len, CANDIDATE_SLOTS), dtype=np.uint8)
                 p_buf = np.zeros((seq_len, PRIVILEGED_DIM), dtype=np.float32)
                 a_buf = np.zeros((seq_len,), dtype=np.int64)
@@ -531,7 +563,7 @@ def run_behavior_cloning(
             sel = order[start:start + ep_batch]
             b = len(sel)
             max_t = max(non_empty[i].length for i in sel)
-            f_buf = np.zeros((b, max_t, FEATURE_DIM), dtype=np.float32)
+            f_buf = np.zeros((b, max_t, non_empty[0].features.shape[1]), dtype=np.float32)
             m_buf = np.zeros((b, max_t, CANDIDATE_SLOTS), dtype=np.float32)
             p_buf = np.zeros((b, max_t, PRIVILEGED_DIM), dtype=np.float32)
             a_buf = np.zeros((b, max_t), dtype=np.int64)
@@ -603,8 +635,7 @@ def run_behavior_cloning(
             for t_idx, slot in enumerate(ep.actions.tolist()):
                 if not choices[t_idx]:
                     continue
-                base = GLOBAL_DIM + slot * CANDIDATE_DIM
-                one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
+                one_hot = candidate_action_onehots(ep.features[t_idx])[slot]
                 if one_hot.max() > 0.5:
                     action_type_hist[int(np.argmax(one_hot))] += 1
 
@@ -746,10 +777,9 @@ def summarize_episodes(episodes: list[EpisodeTrajectory]) -> dict[str, Any]:
         for t_idx, slot in enumerate(ep.actions.tolist()):
             if t_idx < guided or ep.mask[t_idx].sum() < 2:
                 continue
-            candidates = ep.features[t_idx, GLOBAL_DIM:].reshape(CANDIDATE_SLOTS, CANDIDATE_DIM)
-            available_hist += np.any(candidates[ep.mask[t_idx] > 0, :ACTION_COUNT] > 0.5, axis=0)
-            base = GLOBAL_DIM + slot * CANDIDATE_DIM
-            one_hot = ep.features[t_idx, base:base + ACTION_COUNT]
+            onehots = candidate_action_onehots(ep.features[t_idx])
+            available_hist += np.any(onehots[ep.mask[t_idx] > 0] > 0.5, axis=0)
+            one_hot = onehots[slot]
             if one_hot.max() > 0.5:
                 action_type_hist[int(np.argmax(one_hot))] += 1
 
@@ -805,9 +835,16 @@ def git_revision() -> str | None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--run-name', required=True)
-    p.add_argument('--runs-dir', default=str(REPO_ROOT / 'tools/ml/runs/phase10/policy'))
-    p.add_argument('--export-dir', default=str(REPO_ROOT / 'tools/ml/artifacts/phase10-policy'))
+    p.add_argument('--policy-version', type=int, choices=(1, 2), default=1,
+                   help='1 = 304-feature GRU; 2 = Spatial Policy v2 on packed bridge observations')
+    p.add_argument('--runs-dir', default=None,
+                   help='default tools/ml/runs/phase10/policy (v1) or tools/ml/runs/phase10-v2/policy (v2)')
+    p.add_argument('--export-dir', default=None,
+                   help='default tools/ml/artifacts/phase10-policy (v1) or tools/ml/artifacts/phase10-spatial-policy-v2 (v2)')
     p.add_argument('--model-version', default='2.0.0')
+    p.add_argument('--no-graph', action='store_true', help='v2 only: S1 ablation that zeroes zone-graph inputs')
+    p.add_argument('--patch-orientation', choices=('robot', 'world'), default='robot',
+                   help='v2 only: local patch frame built by the bridge')
     p.add_argument('--no-export', action='store_true')
     p.add_argument('--resume', action='store_true')
 
@@ -826,6 +863,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--no-bc-lookahead', dest='bc_lookahead', action='store_false',
                    help='use fast heuristic teacher instead of counterfactual lookahead during BC')
     p.add_argument('--bc-kl-coef', type=float, default=0.01, help='KL penalty toward BC actor during PPO (0 disables)')
+
+    # Sequence-preserving DAgger between BC and PPO (warm-started from the BC actor)
+    p.add_argument('--dagger-rounds', type=int, default=0, help='DAgger rounds after BC (0 disables)')
+    p.add_argument('--dagger-schedule', default='0.5,0.25,0.1,0.0', help='tutor execution probability per round')
+    p.add_argument('--dagger-episodes-per-round', type=int, default=24)
+    p.add_argument('--dagger-epochs', type=int, default=6, help='imitation epochs per DAgger round')
+    p.add_argument('--dagger-lr', type=float, default=5e-4)
+    p.add_argument('--dagger-val-episodes-per-stage', type=int, default=2,
+                   help='autonomous-only validation episodes per stage after each round')
 
     # Recurrent PPO + time-based GAE
     p.add_argument('--iterations', type=int, default=200)
@@ -853,7 +899,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help='stop after this many held-out checks with no new best or stage advance (0 disables)')
     p.add_argument('--stage-val-episodes', type=int, default=12, help='held-out val episodes for stage advancement')
     p.add_argument('--full-val-episodes-per-stage', type=int, default=4, help='held-out val episodes per stage for best.pt')
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    v2 = args.policy_version == 2
+    if args.runs_dir is None:
+        args.runs_dir = str(REPO_ROOT / ('tools/ml/runs/phase10-v2/policy' if v2 else 'tools/ml/runs/phase10/policy'))
+    if args.export_dir is None:
+        args.export_dir = str(REPO_ROOT / ('tools/ml/artifacts/phase10-spatial-policy-v2' if v2 else 'tools/ml/artifacts/phase10-policy'))
+    if not v2 and (args.no_graph or args.patch_orientation != 'robot'):
+        raise SystemExit('--no-graph and --patch-orientation apply to --policy-version 2 only')
+    if args.dagger_rounds < 0:
+        raise SystemExit('--dagger-rounds must be >= 0')
+    return args
+
+
+def build_models(args: argparse.Namespace) -> tuple[nn.Module, nn.Module]:
+    """Fresh (actor, critic) for the selected policy version; both expose the v1 trainer interface."""
+    if args.policy_version == 2:
+        return SpatialPolicyV2Packed(use_graph=not args.no_graph), PrivilegedCriticV2Packed()
+    return Phase10PolicyGRU(), Phase10AsymmetricCritic()
 
 
 def train(args: argparse.Namespace) -> None:
@@ -865,8 +928,16 @@ def train(args: argparse.Namespace) -> None:
         map_hash = hashlib.sha256((folder / 'weights.bin').read_bytes()).hexdigest()
         if json.loads((folder / 'manifest.json').read_text())['weights']['sha256'] != map_hash:
             raise ValueError('Map v2 weights do not match the manifest')
-    contract = {'mapV2Sha256': map_hash, 'rewardVersion': 3, 'bridgeVersion': 1, 'trainerVersion': 3,
-                'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
+    v2 = args.policy_version == 2
+    if v2:
+        contract = {'mapV2Sha256': map_hash, 'rewardVersion': 3, 'bridgeVersion': 2, 'trainerVersion': 4,
+                    'policyVersion': 2, 'featureVersion': SPATIAL_POLICY_V2_FEATURE_VERSION,
+                    'actionSetVersion': SPATIAL_POLICY_V2_ACTION_SET_VERSION,
+                    'preprocessingHash': spatial_v2_preprocessing_hash(),
+                    'patchOrientation': args.patch_orientation, 'useGraph': not args.no_graph}
+    else:
+        contract = {'mapV2Sha256': map_hash, 'rewardVersion': 3, 'bridgeVersion': 1, 'trainerVersion': 3,
+                    'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
     if args.val_every > 0 and min(args.stage_val_episodes, args.full_val_episodes_per_stage) < 1:
         raise ValueError('Validation requires at least one episode per stage')
     if args.val_patience < 0 or (args.val_patience and args.val_every <= 0):
@@ -881,9 +952,8 @@ def train(args: argparse.Namespace) -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / 'log.jsonl'
 
-    actor = Phase10PolicyGRU()
-    critic = Phase10AsymmetricCritic()
-    bc_anchor: Phase10PolicyGRU | None = None
+    actor, critic = build_models(args)
+    bc_anchor: nn.Module | None = None
     actor_opt = torch.optim.AdamW(actor.parameters(), lr=args.lr, weight_decay=1e-4)
     critic_opt = torch.optim.AdamW(critic.parameters(), lr=args.critic_lr, weight_decay=1e-4)
 
@@ -904,11 +974,25 @@ def train(args: argparse.Namespace) -> None:
     wall_before = 0.0
 
     last_ckpt = run_dir / 'last.pt'
+    # Resume order: PPO last.pt, else the finished DAgger phase, else the finished BC phase.
+    phase_ckpt: Path | None = None
     if args.resume and not last_ckpt.exists():
-        raise FileNotFoundError(f'No checkpoint to resume: {last_ckpt}')
-    if not args.resume and last_ckpt.exists():
-        raise FileExistsError(f'Use --resume or a new run name: {last_ckpt}')
-    if args.resume:
+        phase_ckpt = next((run_dir / n for n in ('dagger.pt', 'bc.pt') if (run_dir / n).exists()), None)
+        if phase_ckpt is None:
+            raise FileNotFoundError(f'No checkpoint to resume: {last_ckpt}')
+    if not args.resume and (last_ckpt.exists() or (run_dir / 'bc.pt').exists()):
+        raise FileExistsError(f'Use --resume or a new run name: {run_dir}')
+    dagger_summary: dict[str, Any] | None = None
+    if phase_ckpt is not None:
+        state = torch.load(phase_ckpt, map_location='cpu', weights_only=False)
+        if state.get('contract') != contract:
+            raise ValueError('Resume requires the original geometry weights and rollout contract')
+        actor.load_state_dict(state['actor'])
+        critic.load_state_dict(state['critic'])
+        bc_summary = state.get('bc')
+        dagger_summary = state.get('dagger')
+        print(f'resumed {args.run_name} after {phase_ckpt.name}', flush=True)
+    elif args.resume:
         state = torch.load(last_ckpt, map_location='cpu', weights_only=False)
         if state.get('contract') != contract:
             raise ValueError('Resume requires the original geometry weights and rollout contract')
@@ -923,18 +1007,20 @@ def train(args: argparse.Namespace) -> None:
         bc_summary = state.get('bc')
         stale_checks = int(state.get('staleChecks', 0))
         wall_before = float(state.get('wallSeconds', 0.0))
-        if (run_dir / 'bc.pt').exists() and args.bc_kl_coef > 0.0:
-            bc_anchor = Phase10PolicyGRU()
-            bc_anchor.load_state_dict(torch.load(run_dir / 'bc.pt', map_location='cpu', weights_only=False)['actor'])
+        dagger_summary = state.get('dagger')
+        anchor_file = next((run_dir / n for n in ('dagger.pt', 'bc.pt') if (run_dir / n).exists()), None)
+        if anchor_file is not None and args.bc_kl_coef > 0.0:
+            bc_anchor, _ = build_models(args)
+            bc_anchor.load_state_dict(torch.load(anchor_file, map_location='cpu', weights_only=False)['actor'])
             bc_anchor.eval()
         print(f'resumed {args.run_name} at iteration {start_iter} (stage {curriculum.stage})', flush=True)
     else:
         config_info = {
             'args': vars(args), 'contract': contract,
             'gitRevision': git_revision(),
-            'policyArchitecture': Phase10PolicyGRU.architecture,
-            'featureVersion': POLICY_FEATURE_VERSION,
-            'actionSetVersion': POLICY_ACTION_SET_VERSION,
+            'policyArchitecture': actor.architecture,
+            'featureVersion': contract['featureVersion'],
+            'actionSetVersion': contract['actionSetVersion'],
             'actorParameters': sum(p.numel() for p in actor.parameters()),
             'criticParameters': sum(p.numel() for p in critic.parameters()),
             'torchVersion': torch.__version__,
@@ -943,9 +1029,11 @@ def train(args: argparse.Namespace) -> None:
         (run_dir / 'config.json').write_text(json.dumps(config_info, indent=2) + '\n')
 
     iteration = start_iter - 1
-    with BridgePool(args.workers, bun_bin=args.bun, repo_root=REPO_ROOT, timeout_sec=args.bridge_timeout) as pool:
+    with BridgePool(args.workers, bun_bin=args.bun, repo_root=REPO_ROOT, timeout_sec=args.bridge_timeout,
+                    obs_version=args.policy_version,
+                    orientation=args.patch_orientation if v2 else None) as pool:
         # Phase 1: Behavior Cloning warm start
-        if start_iter == 1 and args.bc_episodes > 0:
+        if start_iter == 1 and phase_ckpt is None and args.bc_episodes > 0:
             t_bc = time.perf_counter()
             bc_specs: list[EpisodeSpec] = []
             max_bc_stage = max(1, min(args.bc_max_stage, args.max_stage))
@@ -956,12 +1044,40 @@ def train(args: argparse.Namespace) -> None:
             bc_fit = run_behavior_cloning(args, actor, critic, actor_opt, critic_opt, bc_eps, gen)
             bc_summary = {**bc_fit, 'rollout': summarize_episodes(bc_eps), 'wallSeconds': round(time.perf_counter() - t_bc, 2)}
             save_checkpoint({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary, 'contract': contract}, run_dir / 'bc.pt')
-            if args.bc_kl_coef > 0.0:
-                bc_anchor = Phase10PolicyGRU()
-                bc_anchor.load_state_dict(actor.state_dict())
-                bc_anchor.eval()
             print(f'BC done: acc={bc_fit["accuracy"]:.3f} ce={bc_fit["crossEntropy"]:.3f} '
                   f'steps={bc_fit["steps"]} ({bc_summary["wallSeconds"]}s)', flush=True)
+
+        # Phase 1b: sequence-preserving DAgger, warm-started from the BC actor (off-policy, never PPO data)
+        if start_iter == 1 and args.dagger_rounds > 0 and (phase_ckpt is None or phase_ckpt.name == 'bc.pt'):
+            from dagger import DaggerConfig, run_dagger_rounds  # noqa: PLC0415
+
+            t_dg = time.perf_counter()
+            schedule = tuple(float(x) for x in args.dagger_schedule.split(',') if x.strip())
+            dagger_cfg = DaggerConfig(
+                rounds=args.dagger_rounds,
+                intervention_schedule=schedule,
+                episodes_per_round=args.dagger_episodes_per_round,
+                val_episodes_per_stage=args.dagger_val_episodes_per_stage,
+                epochs_per_round=args.dagger_epochs,
+                minibatch_episodes=args.minibatch_chunks,
+                lr=args.dagger_lr,
+                seed=args.seed,
+            )
+            dagger_curriculum = CurriculumManager(start_stage=1, max_stage=max(1, min(args.bc_max_stage, args.max_stage)),
+                                                  seed=args.seed + 17)
+            dagger_report = run_dagger_rounds(dagger_cfg, pool, actor, dagger_curriculum, run_dir=run_dir,
+                                              log_path=log_path)
+            dagger_summary = {k: v for k, v in dagger_report.items() if k != 'history'}
+            dagger_summary['wallSeconds'] = round(time.perf_counter() - t_dg, 2)
+            save_checkpoint({'actor': actor.state_dict(), 'critic': critic.state_dict(), 'bc': bc_summary,
+                             'dagger': dagger_summary, 'contract': contract}, run_dir / 'dagger.pt')
+            print(f'DAgger done: best round {dagger_report["bestRound"]} '
+                  f'score={dagger_report["bestMissionScore"]} ({dagger_summary["wallSeconds"]}s)', flush=True)
+
+        # The frozen imitation actor (BC, or DAgger when it ran) anchors PPO's KL penalty.
+        if start_iter == 1 and args.bc_kl_coef > 0.0 and (bc_summary is not None or dagger_summary is not None):
+            bc_anchor = copy.deepcopy(actor)
+            bc_anchor.eval()
 
         # Phase 2: Recurrent PPO with 10-stage curriculum
         for iteration in range(start_iter, args.iterations + 1):
@@ -1058,6 +1174,7 @@ def train(args: argparse.Namespace) -> None:
                 'iteration': iteration,
                 'best': best,
                 'bc': bc_summary,
+                'dagger': dagger_summary,
                 'staleChecks': stale_checks,
                 'wallSeconds': wall_before + time.perf_counter() - started,
             }, last_ckpt)
@@ -1090,6 +1207,8 @@ def train(args: argparse.Namespace) -> None:
         'advancementLog': curriculum.advancement_log,
         'best': best,
         'behaviorCloning': bc_summary,
+        'dagger': dagger_summary,
+        'policyVersion': args.policy_version,
     }
     (run_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
 
@@ -1102,6 +1221,19 @@ def train(args: argparse.Namespace) -> None:
     actor.load_state_dict(loaded['actor'])
     actor.eval()
     export_dir = Path(args.export_dir)
+    if v2:
+        manifest = export_spatial_policy_v2(
+            actor,
+            export_dir,
+            model_version=args.model_version,
+            metadata={**loaded['contract'], 'training': loaded.get('training', summary)},
+        )
+        print(
+            f'exported {SPATIAL_POLICY_V2_MODEL_ID} {args.model_version} sha256={manifest["weights"]["sha256"]} '
+            f'({manifest["weights"]["byteLength"]} bytes) -> {export_dir}',
+            flush=True,
+        )
+        return
     manifest = export_phase10_model(
         actor,
         export_dir,

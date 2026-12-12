@@ -11,6 +11,9 @@ Key invariants enforced by design:
   5. Duplicate control via deterministic trajectory fingerprints, guaranteed easy-baseline
      retention alongside capped hard-recovery oversampling, autonomous-only validation after each
      round, and strict provenance guards so DAgger buffers NEVER enter PPO as on-policy rollouts.
+  6. Warm start: `train_policy.py --dagger-rounds N` runs DAgger on the BC actor before PPO, and the
+     standalone CLI takes `--init-checkpoint <run>/bc.pt`. Collection runs on every bridge worker in
+     parallel and works for the v1 GRU and the packed Spatial Policy v2 (`--policy-version 2`).
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ import math
 from pathlib import Path
 import random
 import sys
+import time
 from typing import Any, Callable, Sequence
 
 PHASE10_DIR = Path(__file__).resolve().parent
@@ -465,93 +469,65 @@ def collect_dagger_round(
     rng: random.Random,
     teacher_lookahead: bool = False,
 ) -> list[DaggerEpisodeSequence]:
-    """Run one DAgger collection round over persistent Bun bridge workers.
+    """Run one DAgger collection round in parallel over every Bun bridge worker in `pool`.
 
     Student and expert decisions are logged independently: at each decision step, the student's
-    proposal is recorded, the tutor is consulted for the target distribution, and with probability
-    `intervention_prob` the tutor's action is executed instead of the student's action.
+    argmax proposal is recorded, the tutor is consulted for the target distribution, and with
+    probability `intervention_prob` the tutor's action is executed instead of the student's action.
+    Works for any actor with the trainer interface (v1 GRU or packed Spatial Policy v2).
     """
     _require_torch()
-    from train_policy import argmax_masked_action  # noqa: PLC0415
+    from train_policy import collect_episodes  # noqa: PLC0415
 
     if not (0.0 <= intervention_prob <= 1.0):
         raise ValueError(f'intervention_prob must be in [0, 1], got {intervention_prob}')
     if not specs:
         return []
 
-    actor.eval()
+    episodes = collect_episodes(
+        pool,
+        specs,
+        actor,
+        mode='mix',
+        gen=torch.Generator().manual_seed(config.seed + round_idx),
+        teacher_lookahead=teacher_lookahead,
+        mix_prob=intervention_prob,
+        mix_rng=rng,
+    )
     sequences: list[DaggerEpisodeSequence] = []
-    worker = pool.workers[0]
-    with torch.no_grad():
-        for spec in specs:
-            frame = worker.reset(
-                seed=spec.seed,
-                stage=spec.stage,
-                split=spec.split,
-                teacher=teacher_lookahead,
+    for ep in episodes:
+        if ep.length == 0:
+            continue
+        masks = [[int(v) for v in row] for row in ep.mask.tolist()]
+        teachers = [int(a) for a in ep.teacher.tolist()]
+        students = [int(a) for a in ep.student_actions.tolist()]
+        targets = [
+            normalize_masked_target_distribution(
+                t, m, temperature=config.target_temperature, tie_tolerance=config.tie_tolerance,
             )
-            hidden = actor.init_hidden(1)
-            feats: list[Any] = []
-            masks: list[list[int]] = []
-            student_acts: list[int] = []
-            executed_acts: list[int] = []
-            consulted: list[bool] = []
-            hard_teachers: list[int] = []
-            soft_targets: list[list[float]] = []
-            total_return = float(frame.reward)
-
-            while not frame.done:
-                f_t = torch.from_numpy(frame.features).unsqueeze(0)
-                m_t = torch.from_numpy(frame.mask.astype(np.float32)).unsqueeze(0)
-                logits, hidden = actor.step(f_t, m_t, hidden)
-                student_t, _ = argmax_masked_action(logits, m_t)
-                student_action = int(student_t.item())
-                teacher_action = int(frame.teacher)
-                mask_list = [int(v) for v in frame.mask.tolist()]
-                target_dist = normalize_masked_target_distribution(
-                    teacher_action,
-                    mask_list,
-                    temperature=config.target_temperature,
-                    tie_tolerance=config.tie_tolerance,
-                )
-                use_expert = rng.random() < intervention_prob
-                exec_action = teacher_action if use_expert else student_action
-
-                feats.append(frame.features.copy())
-                masks.append(mask_list)
-                student_acts.append(student_action)
-                executed_acts.append(exec_action)
-                consulted.append(True)
-                hard_teachers.append(teacher_action)
-                soft_targets.append(target_dist)
-
-                frame = worker.step(exec_action)
-                total_return += float(frame.reward)
-
-            if feats:
-                disagreements = sum(1 for sa, ta in zip(student_acts, hard_teachers) if sa != ta)
-                is_easy = spec.stage <= config.easy_stage_cutoff and frame.success
-                is_hard = (not frame.success) or (disagreements >= max(2, len(feats) // 3))
-                sequences.append(
-                    DaggerEpisodeSequence(
-                        stage=spec.stage,
-                        seed=spec.seed,
-                        split=spec.split,
-                        round_idx=round_idx,
-                        features=np.stack(feats, axis=0).astype(np.float32),
-                        mask=masks,
-                        student_actions=student_acts,
-                        executed_actions=executed_acts,
-                        expert_consulted=consulted,
-                        expert_hard_actions=hard_teachers,
-                        expert_targets=soft_targets,
-                        is_easy_baseline=is_easy,
-                        is_hard_recovery=is_hard,
-                        success=bool(frame.success),
-                        total_return=total_return,
-                        metrics=dict(frame.metrics),
-                    )
-                )
+            for t, m in zip(teachers, masks)
+        ]
+        disagreements = sum(1 for sa, ta in zip(students, teachers) if sa != ta)
+        sequences.append(
+            DaggerEpisodeSequence(
+                stage=ep.spec.stage,
+                seed=ep.spec.seed,
+                split=ep.spec.split,
+                round_idx=round_idx,
+                features=ep.features,
+                mask=masks,
+                student_actions=students,
+                executed_actions=[int(a) for a in ep.actions.tolist()],
+                expert_consulted=[True] * ep.length,
+                expert_hard_actions=teachers,
+                expert_targets=targets,
+                is_easy_baseline=ep.spec.stage <= config.easy_stage_cutoff and ep.success,
+                is_hard_recovery=(not ep.success) or disagreements >= max(2, ep.length // 3),
+                success=bool(ep.success),
+                total_return=ep.total_return,
+                metrics=dict(ep.metrics),
+            )
+        )
     return sequences
 
 
@@ -654,6 +630,129 @@ def train_dagger_imitation(
     }
 
 
+def run_dagger_rounds(
+    config: DaggerConfig,
+    pool: Any,
+    actor: Any,
+    curriculum: Any,
+    *,
+    run_dir: Path,
+    validate_fn: Callable[[Any], dict[str, Any]] | None = None,
+    log_path: Path | None = None,
+) -> dict[str, Any]:
+    """Multi-round DAgger on an existing (warm-started) actor; leaves the selected round's weights in `actor`.
+
+    Selection: the best mission score among rounds that pass the safety filter; if none passes,
+    the best score overall (recorded as `bestPassesSafety: false`). Checkpoints and buffer
+    metadata stay isolated from on-policy PPO rollouts.
+    """
+    _require_torch()
+    from checkpoints import save_checkpoint  # noqa: PLC0415
+    from train_policy import collect_episodes, summarize_episodes  # noqa: PLC0415
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rng = random.Random(config.seed)
+    optimizer = torch.optim.Adam(actor.parameters(), lr=config.lr)
+    buffer = DaggerSequenceBuffer(config)
+    val_specs = curriculum.full_val_specs(config.val_episodes_per_stage)
+
+    best: tuple[bool, float] | None = None
+    best_round = -1
+    best_state: dict[str, Any] | None = None
+    history: list[dict[str, Any]] = []
+
+    for round_idx in range(config.rounds):
+        t_round = time.perf_counter()
+        beta = config.intervention_prob_for_round(round_idx)
+        train_specs = curriculum.sample_train_batch(config.episodes_per_round)
+        round_seqs = collect_dagger_round(
+            pool,
+            train_specs,
+            actor,
+            intervention_prob=beta,
+            round_idx=round_idx,
+            config=config,
+            rng=rng,
+        )
+        added = sum(1 for seq in round_seqs if buffer.add_sequence(seq))
+        collect_s = time.perf_counter() - t_round
+        train_stats = train_dagger_imitation(actor, optimizer, buffer, config, rng)
+
+        # Autonomous-only validation (intervention_prob = 0.0, deterministic argmax).
+        if validate_fn is not None:
+            val_summary = validate_fn(actor)
+        else:
+            val_eps = collect_episodes(
+                pool,
+                val_specs,
+                actor,
+                mode='argmax',
+                gen=torch.Generator().manual_seed(config.seed + round_idx),
+            )
+            val_summary = summarize_episodes(val_eps)
+
+        passes_safety, mission_score = score_validation_checkpoint(val_summary)
+        improved = best is None or (passes_safety, mission_score) > best
+        if improved:
+            best = (passes_safety, mission_score)
+            best_round = round_idx
+            best_state = {k: v.detach().clone() for k, v in actor.state_dict().items()}
+            save_checkpoint(
+                {
+                    'actor': best_state,
+                    'daggerRound': round_idx,
+                    'interventionProb': beta,
+                    'valSummary': val_summary,
+                    'missionScore': mission_score,
+                    'passesSafety': passes_safety,
+                    'provenance': DAGGER_BUFFER_PROVENANCE,
+                    'ppoOnPolicyEligible': False,
+                },
+                run_dir / 'best_dagger.pt',
+            )
+
+        round_record = {
+            'phase': 'dagger',
+            'round': round_idx,
+            'interventionProb': beta,
+            'collectedEpisodes': len(round_seqs),
+            'addedEpisodes': added,
+            'buffer': buffer.stats(),
+            'train': train_stats,
+            'valAutonomous': val_summary,
+            'passesSafety': passes_safety,
+            'missionScore': mission_score,
+            'selectedAsBest': improved,
+            'collectSeconds': round(collect_s, 2),
+            'roundSeconds': round(time.perf_counter() - t_round, 2),
+        }
+        history.append(round_record)
+        if log_path is not None:
+            with log_path.open('a') as f:
+                f.write(json.dumps(round_record) + '\n')
+        print(
+            f"dagger {round_idx + 1}/{config.rounds} beta={beta:.2f} added={added} "
+            f"loss={train_stats['loss']:.3f} val succ={val_summary.get('successRate', 0):.2f} "
+            f"score={mission_score:.3f}{' *' if improved else ''} ({round_record['roundSeconds']}s)",
+            flush=True,
+        )
+
+    if best_state is not None:
+        actor.load_state_dict(best_state)
+    report = {
+        'provenance': DAGGER_BUFFER_PROVENANCE,
+        'ppoOnPolicyEligible': False,
+        'rounds': config.rounds,
+        'interventionSchedule': list(config.intervention_schedule),
+        'bestRound': best_round,
+        'bestMissionScore': best[1] if best is not None else None,
+        'bestPassesSafety': best[0] if best is not None else None,
+        'history': history,
+    }
+    (run_dir / 'dagger_report.json').write_text(json.dumps(report, indent=2) + '\n')
+    return report
+
+
 def run_dagger_pilot(
     config: DaggerConfig,
     *,
@@ -662,102 +761,29 @@ def run_dagger_pilot(
     start_stage: int = 1,
     max_stage: int = 10,
     validate_fn: Callable[[Any], dict[str, Any]] | None = None,
+    init_checkpoint: Path | None = None,
+    policy_version: int = 1,
+    use_graph: bool = True,
+    orientation: str = 'robot',
 ) -> dict[str, Any]:
-    """Execute full multi-round sequence-preserving DAgger with autonomous-only validation.
+    """Standalone DAgger: warm-start the actor from `init_checkpoint` (BC `bc.pt`) when given.
 
-    Finishes the DAgger phase completely before any PPO run; checkpoints and buffer metadata are
-    strictly isolated from on-policy PPO rollouts.
+    Finishes the DAgger phase completely before any PPO run.
     """
     _require_torch()
     from bridge_client import BridgePool  # noqa: PLC0415
-    from checkpoints import save_checkpoint  # noqa: PLC0415
     from curriculum import CurriculumManager  # noqa: PLC0415
-    from models import Phase10PolicyGRU  # noqa: PLC0415
-    from train_policy import collect_episodes, summarize_episodes  # noqa: PLC0415
+    from models import Phase10PolicyGRU, SpatialPolicyV2Packed  # noqa: PLC0415
 
-    run_dir.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(config.seed)
     torch.manual_seed(config.seed)
-    actor = Phase10PolicyGRU()
-    optimizer = torch.optim.Adam(actor.parameters(), lr=config.lr)
-    buffer = DaggerSequenceBuffer(config)
+    actor = SpatialPolicyV2Packed(use_graph=use_graph) if policy_version == 2 else Phase10PolicyGRU()
+    if init_checkpoint is not None:
+        state = torch.load(init_checkpoint, map_location='cpu', weights_only=False)
+        actor.load_state_dict(state['actor'] if 'actor' in state else state)
     curriculum = CurriculumManager(start_stage=start_stage, max_stage=max_stage, seed=config.seed)
-    val_specs = curriculum.full_val_specs(config.val_episodes_per_stage)
-
-    best_score = -float('inf')
-    best_round = -1
-    history: list[dict[str, Any]] = []
-
-    with BridgePool(workers) as pool:
-        for round_idx in range(config.rounds):
-            beta = config.intervention_prob_for_round(round_idx)
-            train_specs = curriculum.sample_train_batch(config.episodes_per_round)
-            round_seqs = collect_dagger_round(
-                pool,
-                train_specs,
-                actor,
-                intervention_prob=beta,
-                round_idx=round_idx,
-                config=config,
-                rng=rng,
-            )
-            added = sum(1 for seq in round_seqs if buffer.add_sequence(seq))
-            train_stats = train_dagger_imitation(actor, optimizer, buffer, config, rng)
-
-            # Autonomous-only validation (intervention_prob = 0.0, deterministic argmax).
-            if validate_fn is not None:
-                val_summary = validate_fn(actor)
-            else:
-                val_eps = collect_episodes(
-                    pool,
-                    val_specs,
-                    actor,
-                    mode='argmax',
-                    gen=torch.Generator().manual_seed(config.seed + round_idx),
-                )
-                val_summary = summarize_episodes(val_eps)
-
-            passes_safety, mission_score = score_validation_checkpoint(val_summary)
-            improved = passes_safety and mission_score > best_score
-            if improved:
-                best_score = mission_score
-                best_round = round_idx
-                save_checkpoint(
-                    {
-                        'actor': actor.state_dict(),
-                        'daggerRound': round_idx,
-                        'interventionProb': beta,
-                        'valSummary': val_summary,
-                        'missionScore': mission_score,
-                        'provenance': DAGGER_BUFFER_PROVENANCE,
-                        'ppoOnPolicyEligible': False,
-                    },
-                    run_dir / 'best_dagger.pt',
-                )
-
-            round_record = {
-                'round': round_idx,
-                'interventionProb': beta,
-                'collectedEpisodes': len(round_seqs),
-                'addedEpisodes': added,
-                'buffer': buffer.stats(),
-                'train': train_stats,
-                'valAutonomous': val_summary,
-                'passesSafety': passes_safety,
-                'missionScore': mission_score,
-                'selectedAsBest': improved,
-            }
-            history.append(round_record)
-
-    report = {
-        'provenance': DAGGER_BUFFER_PROVENANCE,
-        'ppoOnPolicyEligible': False,
-        'rounds': config.rounds,
-        'interventionSchedule': list(config.intervention_schedule),
-        'bestRound': best_round,
-        'bestMissionScore': best_score if best_round >= 0 else None,
-        'history': history,
-    }
+    with BridgePool(workers, obs_version=policy_version, orientation=orientation if policy_version == 2 else None) as pool:
+        report = run_dagger_rounds(config, pool, actor, curriculum, run_dir=run_dir, validate_fn=validate_fn)
+    report['initCheckpoint'] = str(init_checkpoint) if init_checkpoint is not None else None
     (run_dir / 'dagger_report.json').write_text(json.dumps(report, indent=2) + '\n')
     return report
 
@@ -771,6 +797,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument('--epochs-per-round', type=int, default=6)
     parser.add_argument('--workers', type=int, default=2)
     parser.add_argument('--seed', type=int, default=12)
+    parser.add_argument('--init-checkpoint', type=Path, help='warm start, e.g. <run>/bc.pt from train_policy.py')
+    parser.add_argument('--policy-version', type=int, choices=(1, 2), default=1)
+    parser.add_argument('--no-graph', action='store_true')
+    parser.add_argument('--patch-orientation', choices=('robot', 'world'), default='robot')
+    parser.add_argument('--max-stage', type=int, default=10)
     args = parser.parse_args(argv)
 
     schedule = tuple(float(x.strip()) for x in args.schedule.split(',') if x.strip())
@@ -781,7 +812,16 @@ def main(argv: list[str] | None = None) -> None:
         epochs_per_round=args.epochs_per_round,
         seed=args.seed,
     )
-    report = run_dagger_pilot(cfg, run_dir=args.run_dir, workers=args.workers)
+    report = run_dagger_pilot(
+        cfg,
+        run_dir=args.run_dir,
+        workers=args.workers,
+        max_stage=args.max_stage,
+        init_checkpoint=args.init_checkpoint,
+        policy_version=args.policy_version,
+        use_graph=not args.no_graph,
+        orientation=args.patch_orientation,
+    )
     print(json.dumps({
         'bestRound': report['bestRound'],
         'bestMissionScore': report['bestMissionScore'],

@@ -492,11 +492,11 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   condition-number check, and rejects any rigid fit beyond 0.80 m and 35°. In `diagnostic` mode
   it never changes state outside itself. In `boundedCorrection` mode `boundedPoseCorrection` turns an
   accepted proposal into a translation of at most 0.15 m, and refuses it when the held-out residual
-  does not drop by 2 cm, when the fit's heading residual exceeds 6°, or when any of the
-  current or eight preceding calls saw an ambiguous target. `Phase10Explore` emits it as a
+  does not drop by 2 cm, when the fit's heading residual exceeds 6°, or when the current call or any of the
+  eight preceding calls saw an ambiguous target. `Phase10Explore` emits it as a
   `PoseCorrection` brain event; the runtime and simulator apply it through the wall-line localization
   path (`CorrectedOdometry.shift`, then the baseline mapper's `setPose`, as wall re-anchors do), and
-  only next-tick acknowledgement records it. The pose epoch invalidates active routes while
+  only next-tick acknowledgement records it. The pose epoch invalidates active routes and cached plans while
   preserving the zone graph. Subtract prior shifts from each fit and cap cumulative path length
   since re-anchor at the smaller of the fit magnitude and 0.80 m. Wall touches share the offset. Heading is never applied: the wall-line corrector owns it. It also scores
   active-localization candidates. `classifyArrivalHonesty` never promotes `none`: outside the 0.18 m

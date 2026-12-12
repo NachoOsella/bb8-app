@@ -452,6 +452,8 @@ export class Phase10Explore implements Behavior {
     }
     if (this.routePoseEpoch !== this.memory.poseEpoch) {
       this.task = undefined;
+      this.lastPlanValue = undefined;
+      this.homeSummaryValue = null;
       this.routePoseEpoch = this.memory.poseEpoch;
     }
 

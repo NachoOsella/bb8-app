@@ -19,12 +19,19 @@ const { values } = parseArgs({
 if (!values.out) throw new Error('Pass --out <file.ndjson>');
 const stage = Number(values.stage);
 const seed = Number(values.seed);
-const { success, diagnostics } = mission({ stage, seed, split: 'val' }, {
+const { success, diagnostics, metrics } = mission({ stage, seed, split: 'val' }, {
   useUnifiedHomePlan: !values.legacy,
   includeDecisionTraces: true,
 });
 const traces = diagnostics?.decisionTraces ?? [];
+// One trace per planner decision, so a short file can be a short mission: a long TracePerimeter
+// task is never re-decided, and a decision whose only legal slot is ReturnHome ends exploring.
+if (traces.length !== metrics.decisions) throw new Error(`Traced ${traces.length} of ${metrics.decisions} decisions`);
 const header = { k: 'decisions', version: 1, stage, seed, variant: values.legacy ? 'heuristic-legacy' : 'heuristic', success };
 const lines = [header, ...traces.map(trace => ({ k: 'decision', ...trace }))].map(line => JSON.stringify(line));
 writeFileSync(resolve(values.out), lines.join('\n') + '\n');
-console.log(`Wrote ${traces.length} decisions (stage ${stage}, seed ${seed}, ${success ? 'success' : 'failure'}) to ${values.out}`);
+const last = traces[traces.length - 1];
+const ending = last ? `; last ${last.selectedAction} at ${(last.tMs / 1000).toFixed(1)} s, ${last.legalCount} legal` +
+  `${last.returnReason ? `, ${last.returnReason}` : ''}` : '';
+console.log(`Wrote ${traces.length} decisions (stage ${stage}, seed ${seed}, ${success ? 'success' : 'failure'}, ` +
+  `${metrics.elapsed!.toFixed(1)} s${ending}) to ${values.out}`);

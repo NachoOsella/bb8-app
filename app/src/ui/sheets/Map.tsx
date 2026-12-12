@@ -9,7 +9,7 @@ import { MapNotice, type MapReply } from '../components/MapNotice';
 import { MapOptions } from '../components/MapOptions';
 import { Notice } from '../components/Notice';
 import { StageActions } from '../components/StageActions';
-import { isCritical, measure } from '../format';
+import { isCritical, measure, MODES, type DrivingMode } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, maxFontSize, space, type } from '../theme';
 
@@ -207,12 +207,12 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
 
 /**
  * What BB-8 can do by itself. Idle: Explore (the primary), Patrol, Go home. While one runs, its key
- * reads what pressing it does and is lit (cream), and Go home stays beside it, one tap away.
+ * reads what pressing it does and is lit (cream), as on Drive's task card, and Go home stays beside
+ * it, one tap away.
  */
 function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => void }) {
   const runtime = useRuntime();
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
-  const end = () => void runtime.stopAutonomy();
   const goHome = (
     <Button
       label="Go home"
@@ -222,21 +222,21 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
       style={styles.key}
     />
   );
-  const running = (label: string, onPress: () => void) => (
-    <Button label={label} variant="primary" selected onPress={onPress} style={styles.key} />
+  // Lit while it runs, named as on Drive's task card.
+  const running = (driving: DrivingMode) => (
+    <Button
+      label={MODES[driving].stop}
+      accessibilityLabel={MODES[driving].stopAccessibility}
+      variant="primary"
+      selected
+      onPress={() => void (driving === 'patrol' ? runtime.stopPatrol() : runtime.stopAutonomy())}
+      style={styles.key}
+    />
   );
 
   switch (mode) {
-    case 'explore':
-    case 'wallFollow':
-    case 'relocalize':
-      return <>{running('Stop exploring', end)}{goHome}</>;
-    case 'patrol':
-      return <>{running('Stop patrol', () => void runtime.stopPatrol())}{goHome}</>;
-    case 'goTo':
-      return <>{running('Cancel go-to', end)}{goHome}</>;
     case 'returnHome':
-      return running('Stop going home', end);
+      return running(mode);
     case 'manual':
       return (
         <>
@@ -257,6 +257,8 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
           {goHome}
         </>
       );
+    default:
+      return <>{running(mode)}{goHome}</>;
   }
 }
 

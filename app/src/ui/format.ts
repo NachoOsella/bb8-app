@@ -1,4 +1,4 @@
-import type { ConnectionState, ControllerError, PowerState, RuntimeMode } from '../runtime';
+import type { ConnectionState, ControllerError, Phase10Action, Phase10Status, PowerState, RuntimeMode } from '../runtime';
 import { colors } from './theme';
 
 type TransportError = Extract<ControllerError, { kind: 'transport' }>['cause'];
@@ -60,15 +60,61 @@ export function errorMessage(error: ControllerError): string {
   }
 }
 
-/** What BB-8 is doing by itself: in full, and short enough for the trace's tab. */
-export const MODES: Record<Exclude<RuntimeMode, 'manual'>, { label: string; tab: string }> = {
-  patrol: { label: 'Patrolling', tab: 'Patrol' },
-  explore: { label: 'Exploring', tab: 'Explore' },
-  wallFollow: { label: 'Following wall', tab: 'Wall' },
-  goTo: { label: 'Going to target', tab: 'Go to' },
-  returnHome: { label: 'Returning home', tab: 'Home' },
-  relocalize: { label: 'Relocalizing', tab: 'Locate' },
+/** A mode in which BB-8 drives itself. */
+export type DrivingMode = Exclude<RuntimeMode, 'manual'>;
+
+type ModeWords = Readonly<{
+  /** What BB-8 is doing, as a label: Drive's task card, the Map's HUD card, Diagnostics' trace. */
+  label: string;
+  /** A plain line on what it does, when Phase 10 has nothing better to say. */
+  line: string;
+  /** The one key that ends it, named by what pressing it does: the same on Drive and on the Map. */
+  stop: string;
+  /** The stop key's spoken name, when `stop` alone is too short to say what it stops. */
+  stopAccessibility?: string;
+}>;
+
+/** Every mode in which BB-8 drives itself, in the driver's words (ia.md §5.5). The one table for all screens. */
+export const MODES: Readonly<Record<DrivingMode, ModeWords>> = {
+  patrol: { label: 'Patrolling', line: 'Wandering and turning away from bumps.', stop: 'Stop patrol' },
+  explore: { label: 'Exploring', line: 'Mapping the room by itself.', stop: 'Stop exploring' },
+  wallFollow: { label: 'Exploring', line: 'Following a wall.', stop: 'Stop exploring' },
+  relocalize: { label: 'Finding its place', line: 'Looking for a known wall.', stop: 'Stop', stopAccessibility: 'Stop finding its place' },
+  goTo: { label: 'Going to a spot', line: 'Heading to the spot you tapped.', stop: 'Stop going there' },
+  returnHome: { label: 'Returning home', line: 'Heading home.', stop: 'Stop going home' },
 };
+
+/** A recorded mode name ("manual", "explore") in words, for Stats. Unknown names stay as they are. */
+export function modeWord(mode: string): string {
+  if (mode === 'manual') return 'Manual';
+  return mode in MODES ? MODES[mode as DrivingMode].label : mode;
+}
+
+/** Phase 10's intents in words, for when it gives no summary of its own (13B intent line). */
+const PHASE10_INTENTS: Readonly<Record<Phase10Action, string>> = {
+  TracePerimeter: 'Tracing the walls.',
+  InvestigateOpening: 'Looking at a possible doorway.',
+  ConfirmCorner: 'Confirming a corner.',
+  BridgeWallGap: 'Checking a gap in a wall.',
+  ExploreInterior: 'Exploring the middle of the room.',
+  InspectObstacle: 'Probing an obstacle.',
+  CloseLoop: 'Closing its loop around the room.',
+  RecoverLocalization: 'Looking for a reference.',
+  ReturnToZone: 'Going back to a zone.',
+  ReturnHome: 'Heading home.',
+};
+
+/** Why BB-8 does what it does now, by Phase 10, or null without it. */
+export function intentLine(phase10: Phase10Status | null): string | null {
+  return phase10 ? phase10.intentSummary ?? PHASE10_INTENTS[phase10.intent] : null;
+}
+
+/** Top speed in words, and the raw speed cap behind each (doc 06): Drive shows the words, Diagnostics both. */
+export const TOP_SPEEDS: readonly Readonly<{ value: number; label: string }>[] = [
+  { value: 50, label: 'Slow' },
+  { value: 85, label: 'Medium' },
+  { value: 140, label: 'Fast' },
+];
 
 /** Critical battery, doc 04 §4.1: the runtime refuses to drive by itself. */
 export const isCritical = (power: PowerState | null) => power?.state === 4;

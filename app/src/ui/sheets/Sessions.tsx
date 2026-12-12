@@ -7,7 +7,7 @@ import { ListRow } from '../components/ListRow';
 import { SectionHeading } from '../components/SectionHeading';
 import { Segmented } from '../components/Segmented';
 import { Body, Caption, Heading, Label, Reading, Small } from '../components/Type';
-import { distance, duration, fileSize, moment, plural, powerStatus } from '../format';
+import { distance, duration, fileSize, modeWord, moment, plural, powerStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, control, EDGE, maxFontSize, space, stroke, type } from '../theme';
 import { useProvideInnerBack } from './innerBack';
@@ -233,7 +233,7 @@ function SessionDetail({ session, onDeleted }: { session: SessionSummary; onDele
             <Fact name="Average speed" value={speed(stats.avgSpeedMps)} />
             <Fact name="Bumps" value={String(stats.collisions)} />
             <Fact name="Marks" value={String(stats.marks)} detail={marks || undefined} />
-            {stats.modes.length > 0 && <Fact name="Modes" value={stats.modes.join(', ')} />}
+            {stats.modes.length > 0 && <Fact name="Modes" value={[...new Set(stats.modes.map(modeWord))].join(', ')} />}
             {stats.batteryStartV !== null && <Fact name="Battery at the start" value={`${stats.batteryStartV.toFixed(2)} V`} />}
             {endPower && <Fact name="Battery at the end" value={endPower} />}
           </View>

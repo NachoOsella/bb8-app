@@ -1,6 +1,7 @@
 import { norm360 } from '../../shared/angles';
 import {
   Phase10Explore,
+  type GeometryHints,
   type Phase10Decide,
   type Phase10Stats,
   type Phase10Status,
@@ -123,11 +124,14 @@ export class AutonomyController {
     decide?: ExploreDecider;
     phase10?: boolean;
     phase10Decide?: Phase10Decide;
+    /** Map-completer hints, applied by Phase10Explore at each candidate's evidence point (ADR-038). */
+    phase10GeometryHints?: GeometryHints;
     phase10BudgetMs?: number;
   }): void {
     if (options?.phase10) {
       this.phase10Explore = new Phase10Explore({
         decide: options.phase10Decide,
+        geometryHints: options.phase10GeometryHints,
         budgetMs: options.phase10BudgetMs,
       });
       this.start(this.phase10Explore);

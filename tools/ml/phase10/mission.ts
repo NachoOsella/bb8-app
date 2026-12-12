@@ -1272,8 +1272,8 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     config.start = (controller, getView) => {
       const decide: Phase10Decide = (state, mask) => {
         const view = getView();
-        const features = hints ? hints.apply(state, mask, view.mapper.grid, view.mapper.pose, view.simulator.nowMs) : state;
-        if (!features) throw new Error('Phase 10 geometry inference failed');
+        // Phase10Explore already applied the hints at each candidate's evidence point (ADR-038).
+        const features = state;
         const step = frame(view, false);
         step.features = Array.from(features);
         step.mask = Array.from(mask);
@@ -1332,6 +1332,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
       // without modifying app/src/brain/behaviors/AutonomyController.ts.
       const explore = new Phase10Explore({
         decide,
+        geometryHints: hints,
         onDecision: observeDecisionTrace,
         useUnifiedHomePlan: options.useUnifiedHomePlan ?? true,
         missionId: `${spec.split}-s${spec.stage}-seed${spec.seed}`,
@@ -1347,6 +1348,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   }
 
   const { metrics } = runEpisode(config);
+  if (exploreRef?.geometryHintsFailed) throw new Error('Phase 10 geometry inference failed');
   const final = frame(latest, true, metrics.returnedHome);
   if (options.coverageSnapshots) {
     for (const seconds of milestonesS) {

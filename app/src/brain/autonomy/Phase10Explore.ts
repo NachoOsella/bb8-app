@@ -161,7 +161,7 @@ export type Phase10DecisionContext = Readonly<{
  * - Phase 11B bounded raw pool (~32) -> safety/budget filter -> swept-disk IG + normalized scoring + Lookahead-2 -> 12 diverse slots
  * - RecoveryLadder with command-conditioned stall classification, (target, approachSide) cooldowns, and return-order preservation
  * - LoopClosureEngine in diagnostic (read-only default) or boundedCorrection mode with anisotropic calibration
- * - GeometryHints.applyWithEvidence wired with per-slot evidencePoints & frameEpoch
+ * - GeometryHints.applyWithEvidence wired with per-slot evidencePoints & frameEpoch (the one hint path for phone and simulator)
  * - Honest arrival classification via classifyArrivalHonesty (never promotes 'none')
  * - Exposes exact Float32Array(304) & Uint8Array(12) to optional `phase10Decide` callback with heuristic fallback
  */
@@ -235,6 +235,7 @@ export class Phase10Explore implements Behavior {
   private lastDecisionMs = -Infinity;
   private lastConfidenceLow = false;
   private finished = false;
+  private geometryHintsFailedValue = false;
   // 13B visibility state (read-only views; never feeds back into decisions)
   private lastNowMs = 0;
   private homeSummaryValue: Phase10HomeSummary | null = null;
@@ -289,6 +290,11 @@ export class Phase10Explore implements Behavior {
 
   get lastMask(): Readonly<Uint8Array> {
     return this.maskBuf;
+  }
+
+  /** True once geometry inference failed; the policy is then skipped for the rest of the session. */
+  get geometryHintsFailed(): boolean {
+    return this.geometryHintsFailedValue;
   }
 
   get lastEvidencePoints(): readonly (EvidencePointMeta | null)[] {
@@ -377,6 +383,7 @@ export class Phase10Explore implements Behavior {
     this.lastDecisionMs = -Infinity;
     this.lastConfidenceLow = false;
     this.finished = false;
+    this.geometryHintsFailedValue = false;
     this.lastNowMs = nowMs;
     this.homeSummaryValue = null;
     this.homeSummaryAtMs = nowMs;
@@ -843,9 +850,11 @@ export class Phase10Explore implements Behavior {
       batteryState: ctx.batteryState,
     }, plan.candidates);
 
-    // Apply optional GeometryHints using per-slot evidencePoints + frameEpoch (legacy fallback when useEvidencePoints === false)
+    // Apply optional GeometryHints using per-slot evidencePoints + frameEpoch (legacy fallback when useEvidencePoints === false).
+    // This is the only place hints are applied, on the phone and in the simulator (ADR-038). Hints only
+    // rescore a copy of the candidate features: never occupancy, reachability, or A*.
     let policyFeatures: Float32Array = this.featuresBuf;
-    if (this.geometryHints) {
+    if (this.geometryHints && !this.geometryHintsFailedValue) {
       const hinted = this.useEvidencePoints
         ? this.geometryHints.applyWithEvidence(
             this.featuresBuf,
@@ -867,10 +876,15 @@ export class Phase10Explore implements Behavior {
       if (hinted) {
         policyFeatures = hinted;
         this.featuresBuf.set(hinted);
+      } else {
+        // A policy trained with hints must not see unhinted features: deterministic ranking from here on.
+        this.geometryHintsFailedValue = true;
       }
     }
 
-    const selection = selectPhase10Candidate(plan.candidates, policyFeatures, this.maskBuf, this.decide);
+    const decide = this.geometryHints && this.geometryHintsFailedValue ? undefined : this.decide;
+    const selection = selectPhase10Candidate(plan.candidates, policyFeatures, this.maskBuf, decide);
+    if (!decide && this.decide) this.stats.fallbacks++;
     this.stats.decisions++;
     if (selection.usedPolicy) this.stats.policyDecisions++;
     if (selection.fallback) this.stats.fallbacks++;

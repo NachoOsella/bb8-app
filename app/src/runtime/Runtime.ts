@@ -1152,10 +1152,10 @@ export class Runtime {
           phase10 = true;
           this.lastPhase10Status = null;
           this.cueGate.reset();
-          const decide = this.snapshot.betterLocalization && this.liveMap.localizationState
-            ? phase10Models(this.liveMap, () => this.scheduler.now(), mlNotice => this.update({ mlNotice }))
+          const loaded = this.snapshot.betterLocalization && this.liveMap.localizationState
+            ? phase10Models(() => this.scheduler.now(), mlNotice => this.update({ mlNotice }))
             : undefined;
-          controller.startExplore({ phase10: true, phase10Decide: decide });
+          controller.startExplore({ phase10: true, phase10Decide: loaded?.decide, phase10GeometryHints: loaded?.geometryHints });
         } else {
           const decide = this.ml.startRlExplore(this.liveMap.grid, this.liveMap.pose, this.scheduler.now());
           rl = decide !== undefined;

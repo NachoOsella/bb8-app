@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
+import { createRng } from '../../../app/src/shared/rng';
 import { argmax } from '../../../app/src/brain/ml';
 import { loadCompleter } from '../rl/env';
 import { loadPolicy } from '../rl/worker';
@@ -21,7 +22,7 @@ const split = values.test ? 'test' : 'val';
 const impactNoiseDeg = values.noise === undefined ? undefined : Number(values.noise);
 const maxDurationMs = values.seconds === undefined ? undefined : 1000 * Number(values.seconds);
 if (!Number.isInteger(episodes) || episodes < 1 || !Number.isInteger(seedStart) || seedStart < 0 || seedStart + episodes > 166666 ||
-    stages.some(s => !Number.isInteger(s) || s < 1 || s > 10) ||
+    new Set(stages).size !== stages.length || stages.some(s => !Number.isInteger(s) || s < 1 || s > 10) ||
     (impactNoiseDeg !== undefined && !(impactNoiseDeg >= 0 && impactNoiseDeg <= 360)) ||
     (maxDurationMs !== undefined && !(maxDurationMs > 0 && maxDurationMs <= 960000))) throw new Error('Invalid evaluation options');
 
@@ -86,5 +87,31 @@ for (const stage of stages) {
       reached80: times.length / episodes, medianTime80Sec: median(times), worstSeed: worst.seed });
   }
 }
-if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, summaries, rows }, null, 2));
+// Resample each seed with all its stages: stages 1-3 reuse empty-room geometry.
+const pairKeys = ['coverage', 'coverage90', 'precision', 'actualHome', 'contacts', 'zoneFraction', 'home'];
+const byKey = new Map(rows.map(row => [`${row.variant}:${row.stage}:${row.seed}`, row.metrics]));
+const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includes('heuristic')).map(variant => {
+  const groupDeltas = Array.from({ length: episodes }, (_, index) => {
+    const seed = seedStart + index;
+    return pairKeys.map(key => stages.reduce((sum, stage) => sum
+      + byKey.get(`${variant}:${stage}:${seed}`)![key]!
+      - byKey.get(`heuristic:${stage}:${seed}`)![key]!, 0) / stages.length);
+  });
+  const random = createRng(917_380);
+  const draws = pairKeys.map(() => [] as number[]);
+  for (let b = 0; b < 1000 && episodes >= 2; b++) {
+    const total = pairKeys.map(() => 0);
+    for (let i = 0; i < episodes; i++) {
+      const delta = groupDeltas[Math.floor(random() * episodes)]!;
+      delta.forEach((d, j) => { total[j]! += d; });
+    }
+    total.forEach((v, j) => draws[j]!.push(v / episodes));
+  }
+  return { variant, reference: 'heuristic', seedClusters: episodes, differences: Object.fromEntries(pairKeys.map((key, j) => {
+    const sorted = draws[j]!.sort((a, b) => a - b);
+    return [key, { mean: groupDeltas.reduce((sum, delta) => sum + delta[j]!, 0) / episodes,
+      interval95: sorted.length ? [sorted[25], sorted[974]] : null }];
+  })) };
+});
+if (values.out) writeFileSync(values.out, JSON.stringify({ split, seedStart, policyHash: model?.manifest.weights.sha256, mapHash: map?.manifest.weights.sha256, impactNoiseDeg, maxDurationMs, summaries, paired, rows }, null, 2));
 console.table(summaries);

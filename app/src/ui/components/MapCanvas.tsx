@@ -96,7 +96,8 @@ function Scene({ layers, asking, transform, meter, robot }: SceneProps) {
   const frontiers = useRuntimeSnapshot(snapshot => snapshot.frontiers);
   const route = useRuntimeSnapshot(snapshot => snapshot.plannedRoute);
   const goingTo = useRuntimeSnapshot(snapshot => snapshot.goToTarget);
-  const target = asking ?? goingTo;
+  const phase10Target = useRuntimeSnapshot(snapshot => (snapshot.mode !== 'manual' ? snapshot.phase10?.nextTarget ?? null : null));
+  const target = asking ?? goingTo ?? phase10Target;
   const lost = useRuntimeSnapshot(snapshot => snapshot.slamLost);
   const predicted = useRuntimeSnapshot(snapshot => snapshot.predicted);
 

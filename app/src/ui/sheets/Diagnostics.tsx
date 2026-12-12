@@ -38,6 +38,7 @@ export function DiagnosticsBody() {
       <Models />
       <Assist />
       <Localization />
+      <Phase10 />
       <Packets />
     </ScrollView>
   );
@@ -165,6 +166,36 @@ function Localization() {
             <Reading name="Walls / fixed" values={[String(state.walls), String(state.establishedWalls)]} unit="" />
             <Reading name="Wall re-anchors" values={[String(state.reanchors)]} unit="" />
             <Reading name="Last re-anchor" values={[state.lastReanchorM === null ? '–' : measure(100 * state.lastReanchorM, 1)]} unit="cm" />
+          </>
+        )}
+      </View>
+      <View style={styles.rail}><Rail /></View>
+    </>
+  );
+}
+
+/** Phase 10 autonomy diagnostics (doc 23): stage, intent, confidence, arrival support, and hypotheses. */
+function Phase10() {
+  const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
+  const state = useRuntimeSnapshot(snapshot => snapshot.phase10);
+  if (!on && !state) return null;
+  return (
+    <>
+      <View accessible style={styles.block}>
+        <Text style={styles.ink}>Phase 10 autonomy</Text>
+        <Text style={styles.muted}>{on ? (state ? `${state.stage} · ${state.intent}` : 'Ready (starts on Explore)') : 'Off'}</Text>
+        {state && (
+          <>
+            <Reading name="Confidence" values={[measure(state.confidence * 100)]} unit="%" />
+            <Reading name="Budget reserve" values={[measure(state.budgetReserve * 100)]} unit="%" />
+            <Reading name="Pending zones" values={[String(state.pendingZones)]} unit="" />
+            <Reading name="Arrival" values={[state.arrivalConfidence]} unit="" />
+            <Reading name="Loop recoveries" values={[String(state.loopRecoveries)]} unit="" />
+            <Reading
+              name="Hypotheses W/C/O"
+              values={[String(state.hypotheses.walls), String(state.hypotheses.corners), String(state.hypotheses.openings)]}
+              unit=""
+            />
           </>
         )}
       </View>

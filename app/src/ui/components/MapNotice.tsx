@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { autonomyNoticeKind } from '../notices';
-import { colors, fonts } from '../theme';
+import type { Severity } from '../theme';
+import { Notice } from './Notice';
 
 const SHOWN_MS = 2000;
 const JUMP_M = 0.1;
 
 type Shown = { text: string; shownMs: number };
 
+/** An answer to what the person just did on the map: a tap, a long press, a start that did not take. */
+export type MapReply = { text: string; severity?: Severity };
+
 /**
- * Why BB-8's marker just moved without BB-8 moving, or that it arrived home, over the map for a
- * moment. `reply` is the answer to what the user just did. Why BB-8 stopped, a lift and a lost
- * position are global banners in the notice slot (`ui/notices.ts`), not here.
+ * A map toast (one compact line over the canvas's bottom, for a moment): why BB-8's marker just
+ * moved without BB-8 moving, or that it arrived home. `reply`, the answer to what the person just
+ * did, wins. Why BB-8 stopped, a lift and a lost position are global banners in the notice slot
+ * (`ui/notices.ts`), not here.
  */
-export function MapNotice({ reply }: { reply: string | null }) {
+export function MapNotice({ reply }: { reply: MapReply | null }) {
   const runtime = useRuntime();
   const pose = useRuntimeSnapshot(snapshot => snapshot.pose);
   const reanchoredAtMs = useRuntimeSnapshot(snapshot => snapshot.lastReanchorAtMs);
@@ -57,24 +61,6 @@ export function MapNotice({ reply }: { reply: string | null }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  if (reply !== null) return <Notice text={reply} />;
-  return notice ? <Notice text={notice.text} /> : null;
+  if (reply) return <Notice compact severity={reply.severity ?? 'info'} text={reply.text} />;
+  return notice ? <Notice compact severity="info" text={notice.text} /> : null;
 }
-
-/** A line of text over the bottom of the map. */
-export function Notice({ text, urgent }: { text: string; urgent?: boolean }) {
-  return (
-    <View pointerEvents="none" style={styles.notice}>
-      <Text accessibilityLiveRegion="polite" maxFontSizeMultiplier={1.3} style={[styles.text, urgent && styles.urgent]}>{text}</Text>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  notice: { position: 'absolute', left: 0, right: 0, bottom: 12, alignItems: 'center' },
-  text: {
-    maxWidth: '90%', paddingHorizontal: 14, paddingVertical: 6, borderWidth: 1.5, borderColor: colors.cream,
-    backgroundColor: colors.panel, color: colors.white, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, textAlign: 'center',
-  },
-  urgent: { borderColor: colors.danger },
-});

@@ -1,5 +1,6 @@
 // One synchronous process per training worker. A callback suspends the live episode while Python decides.
-// Observation v2 (Spatial Policy v2): set BB8_PHASE10_OBS=v2 or send {"obs":"v2"} on reset. Decision
+// Observation v2 (Spatial Policy v2): set BB8_PHASE10_OBS=v2 or send {"obs":"v2"} on reset (optional
+// "orientation": "robot" (default) or "world" selects the patch frame). Decision
 // frames then carry `obsV2`, the packed observation as base64 little-endian float32
 // (SPATIAL_V2_PACKED_LAYOUT in app/src/brain/autonomy/spatialObservationV2.ts), built by the same
 // pure TypeScript builder the app uses.
@@ -33,7 +34,11 @@ for (;;) {
   const req = read();
   if (req.cmd !== 'reset' || !isSplit(req.split)) throw new Error('Expected reset with train, val or test split');
   if (req.obs !== undefined && req.obs !== 'v1' && req.obs !== 'v2') throw new Error('Expected obs v1 or v2');
-  const observationV2 = req.obs === 'v2' || (req.obs === undefined && obsV2Default);
+  if (req.orientation !== undefined && req.orientation !== 'robot' && req.orientation !== 'world') {
+    throw new Error('Expected orientation robot or world');
+  }
+  const v2 = req.obs === 'v2' || (req.obs === undefined && obsV2Default);
+  const observationV2 = v2 && req.orientation ? (req.orientation as 'robot' | 'world') : v2;
   reply(mission(req, { map, observationV2, lookahead: req.teacher === true || process.env.BB8_TEACHER === '1', choose: frame => {
     reply(frame);
     const step = read();

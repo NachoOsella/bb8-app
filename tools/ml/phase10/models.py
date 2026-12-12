@@ -134,6 +134,7 @@ class Phase10PolicyGRU(nn.Module):
     feature_version = POLICY_FEATURE_VERSION
     action_set_version = POLICY_ACTION_SET_VERSION
     hidden_size = POLICY_GRU_HIDDEN
+    obs_dim = FEATURE_DIM
 
     def __init__(self) -> None:
         super().__init__()
@@ -922,3 +923,118 @@ class PrivilegedCriticV2(nn.Module):
                 h = next_h
             values.append(val_t)
         return torch.stack(values, dim=1), h
+
+
+# ---------------------------------------------------------------------------------------------
+# Packed v2 observations for training (SPATIAL_V2_PACKED_LAYOUT in
+# app/src/brain/autonomy/spatialObservationV2.ts). The bridge sends one flat float32 vector per
+# decision; these adapters give the v2 actor and critic the v1 trainer interface
+# (`step(obs, mask, h)`, `forward_sequence(obs, mask, h0, step_mask)`) so BC, DAgger and PPO share
+# one code path. They only add methods: state_dict keys are identical to the exported classes.
+
+SPATIAL_V2_PACKED_OFFSETS: dict[str, tuple[int, int]] = {}
+_cursor = 0
+for _name, _size in (
+    ('spatial', SPATIAL_PATCH_LEN),
+    ('global', GLOBAL_DIM),
+    ('candidates', CANDIDATE_SLOTS * CANDIDATE_V2_DIM),
+    ('candidateMask', CANDIDATE_SLOTS),
+    ('graph', GRAPH_NEIGHBORS * GRAPH_NEIGHBOR_DIM),
+    ('graphMask', GRAPH_NEIGHBORS),
+    ('graphSummary', GRAPH_SUMMARY_DIM),
+):
+    SPATIAL_V2_PACKED_OFFSETS[_name] = (_cursor, _cursor + _size)
+    _cursor += _size
+SPATIAL_V2_PACKED_LEN = _cursor  # 8644
+del _cursor, _name, _size
+
+
+def unpack_spatial_v2(obs: torch.Tensor) -> dict[str, torch.Tensor]:
+    """Split packed [B, 8644] observations into SpatialPolicyNetV2 inputs (NHWC patch)."""
+    if obs.shape[-1] != SPATIAL_V2_PACKED_LEN:
+        raise ValueError(f'packed v2 observation must have {SPATIAL_V2_PACKED_LEN} values, got {obs.shape[-1]}')
+    batch = obs.shape[0]
+
+    def part(name: str) -> torch.Tensor:
+        lo, hi = SPATIAL_V2_PACKED_OFFSETS[name]
+        return obs[:, lo:hi]
+
+    return {
+        'spatial': part('spatial').reshape(batch, SPATIAL_GRID_SIZE, SPATIAL_GRID_SIZE, SPATIAL_CHANNELS),
+        'global': part('global'),
+        'candidates': part('candidates').reshape(batch, CANDIDATE_SLOTS, CANDIDATE_V2_DIM),
+        'graph': part('graph').reshape(batch, GRAPH_NEIGHBORS, GRAPH_NEIGHBOR_DIM),
+        'graphMask': part('graphMask'),
+        'graphSummary': part('graphSummary'),
+    }
+
+
+def candidate_action_onehots(obs_row):  # numpy row -> numpy [12, 10]
+    """[12, 10] action one-hots of a v1 (304) or packed v2 (8644) observation row."""
+    if obs_row.shape[-1] == FEATURE_DIM:
+        return obs_row[GLOBAL_DIM:].reshape(CANDIDATE_SLOTS, CANDIDATE_DIM)[:, :ACTION_COUNT]
+    if obs_row.shape[-1] == SPATIAL_V2_PACKED_LEN:
+        lo, hi = SPATIAL_V2_PACKED_OFFSETS['candidates']
+        return obs_row[lo:hi].reshape(CANDIDATE_SLOTS, CANDIDATE_V2_DIM)[:, :ACTION_COUNT]
+    raise ValueError(f'unknown observation width {obs_row.shape[-1]}')
+
+
+def _unroll(step_fn, seq_len: int, h: torch.Tensor, step_mask: torch.Tensor | None) -> tuple[torch.Tensor, torch.Tensor]:
+    outputs: list[torch.Tensor] = []
+    for t in range(seq_len):
+        out_t, next_h = step_fn(t, h)
+        if step_mask is not None:
+            active = (step_mask[:, t] > 0.5).unsqueeze(-1)
+            h = torch.where(active, next_h, h)
+        else:
+            h = next_h
+        outputs.append(out_t)
+    return torch.stack(outputs, dim=1), h
+
+
+class SpatialPolicyV2Packed(SpatialPolicyNetV2):
+    """SpatialPolicyNetV2 with the v1 trainer interface over packed observations.
+
+    The trainer's `mask` argument (with padded steps given one dummy legal slot) is the candidate
+    mask; the packed candidate mask is only used for logging.
+    """
+
+    obs_dim = SPATIAL_V2_PACKED_LEN
+
+    def step(self, obs: torch.Tensor, mask: torch.Tensor, hidden: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:  # type: ignore[override]
+        p = unpack_spatial_v2(obs)
+        return SpatialPolicyNetV2.step(
+            self, p['spatial'], p['global'], p['candidates'], mask, p['graph'], p['graphMask'], p['graphSummary'], hidden,
+        )
+
+    def forward_sequence(  # type: ignore[override]
+        self,
+        obs: torch.Tensor,
+        mask: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        h = self.init_hidden(obs.shape[0], device=obs.device) if hidden is None else hidden
+        return _unroll(lambda t, h_t: self.step(obs[:, t], mask[:, t], h_t), obs.shape[1], h, step_mask)
+
+
+class PrivilegedCriticV2Packed(PrivilegedCriticV2):
+    """PrivilegedCriticV2 with the v1 critic interface over packed observations (training only)."""
+
+    def step(self, obs: torch.Tensor, mask: torch.Tensor, privileged: torch.Tensor, hidden: torch.Tensor | None = None) -> tuple[torch.Tensor, torch.Tensor]:  # type: ignore[override]
+        p = unpack_spatial_v2(obs)
+        return PrivilegedCriticV2.step(
+            self, p['spatial'], p['global'], p['candidates'], mask, p['graph'], p['graphMask'], p['graphSummary'],
+            privileged, hidden,
+        )
+
+    def forward_sequence(  # type: ignore[override]
+        self,
+        obs: torch.Tensor,
+        mask: torch.Tensor,
+        privileged: torch.Tensor,
+        hidden: torch.Tensor | None = None,
+        step_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        h = self.init_hidden(obs.shape[0], device=obs.device) if hidden is None else hidden
+        return _unroll(lambda t, h_t: self.step(obs[:, t], mask[:, t], privileged[:, t], h_t), obs.shape[1], h, step_mask)

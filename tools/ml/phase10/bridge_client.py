@@ -2,16 +2,19 @@
 
 Launches `bun tools/ml/phase10/bridge.ts` from the repository root and communicates over
 stdin/stdout JSON lines:
-  - Python -> Bun: {"cmd": "reset", "seed": int, "stage": 1..10, "split": "train"|"val"|"test", "teacher"?: bool}
+  - Python -> Bun: {"cmd": "reset", "seed": int, "stage": 1..10, "split": "train"|"val"|"test", "teacher"?: bool,
+                    "obs"?: "v1"|"v2", "orientation"?: "robot"|"world"}
   - Python -> Bun: {"cmd": "step", "action": int}
   - Bun -> Python: {"features": [304], "mask": [12], "privileged": [8], "teacher": int,
-                    "reward": float, "dt": float, "done": bool, "success": bool, "metrics": {...}}
+                    "reward": float, "dt": float, "done": bool, "success": bool, "metrics": {...},
+                    "obsV2"?: base64 little-endian float32 [8644] (decision frames when obs = "v2")}
 
 No simulator logic is duplicated in Python. Supports both single-worker use and parallel
 multi-worker pools (`BridgePool`) for batched recurrent rollouts.
 """
 from __future__ import annotations
 
+import base64
 import json
 import math
 import queue
@@ -24,11 +27,12 @@ from typing import Any
 
 import numpy as np
 
-from models import CANDIDATE_SLOTS, FEATURE_DIM, PRIVILEGED_DIM
+from models import CANDIDATE_SLOTS, FEATURE_DIM, PRIVILEGED_DIM, SPATIAL_V2_PACKED_LEN
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 BRIDGE_SCRIPT = 'tools/ml/phase10/bridge.ts'
 VALID_SPLITS = frozenset({'train', 'val', 'test'})
+VALID_ORIENTATIONS = frozenset({'robot', 'world'})
 MAX_SCENARIO_SEED = 999_999
 
 
@@ -43,9 +47,15 @@ class BridgeFrame:
     done: bool
     success: bool
     metrics: dict[str, Any]
+    obs_v2: np.ndarray | None = None  # float32 [8644] packed Spatial Policy v2 observation
+
+    @property
+    def obs(self) -> np.ndarray:
+        """The policy observation: packed v2 when the bridge sent one, else the v1 vector."""
+        return self.obs_v2 if self.obs_v2 is not None else self.features
 
 
-def parse_bridge_frame(raw: Any) -> BridgeFrame:
+def parse_bridge_frame(raw: Any, *, expect_v2: bool = False) -> BridgeFrame:
     """Strictly validate one JSON-lines response from bridge.ts."""
     if not isinstance(raw, dict):
         raise ValueError(f'bridge response is not a JSON object: {type(raw).__name__}')
@@ -81,7 +91,19 @@ def parse_bridge_frame(raw: Any) -> BridgeFrame:
         raise ValueError(f'bridge returned non-finite reward {reward!r}')
     if not math.isfinite(dt) or dt < 0.0:
         raise ValueError(f'bridge returned invalid dt {dt!r}')
+    obs_v2: np.ndarray | None = None
+    obs_raw = raw.get('obsV2')
+    if obs_raw is not None:
+        if not isinstance(obs_raw, str):
+            raise ValueError('bridge obsV2 must be a base64 string')
+        obs_v2 = np.frombuffer(base64.b64decode(obs_raw), dtype='<f4').astype(np.float32)
+        if obs_v2.shape != (SPATIAL_V2_PACKED_LEN,):
+            raise ValueError(f'bridge obsV2 length must be {SPATIAL_V2_PACKED_LEN}, got {obs_v2.shape}')
+        if not np.all(np.isfinite(obs_v2)):
+            raise ValueError('bridge returned non-finite obsV2')
     if not done:
+        if expect_v2 and obs_v2 is None:
+            raise ValueError('bridge decision frame is missing obsV2')
         if int(mask.sum()) == 0:
             raise ValueError('bridge returned non-terminal frame with empty mask')
         if teacher >= 0 and (teacher >= CANDIDATE_SLOTS or int(mask[teacher]) != 1):
@@ -97,6 +119,7 @@ def parse_bridge_frame(raw: Any) -> BridgeFrame:
         done=done,
         success=success,
         metrics=metrics,
+        obs_v2=obs_v2,
     )
 
 
@@ -110,7 +133,15 @@ class BridgeWorker:
         repo_root: Path = REPO_ROOT,
         timeout_sec: float = 300.0,
         env_extra: dict[str, str] | None = None,
+        obs_version: int = 1,
+        orientation: str | None = None,
     ) -> None:
+        if obs_version not in (1, 2):
+            raise ValueError(f'obs_version must be 1 or 2, got {obs_version}')
+        if orientation is not None and orientation not in VALID_ORIENTATIONS:
+            raise ValueError(f'invalid orientation {orientation!r}')
+        self.obs_version = obs_version
+        self.orientation = orientation
         self.bun_bin = bun_bin or shutil.which('bun') or 'bun'
         self.repo_root = Path(repo_root)
         self.timeout_sec = timeout_sec
@@ -180,7 +211,7 @@ class BridgeWorker:
         if not line:
             code = self._proc.poll()
             raise RuntimeError(f'bridge exited unexpectedly (code={code}); stderr: {self.recent_stderr()}')
-        return parse_bridge_frame(json.loads(line))
+        return parse_bridge_frame(json.loads(line), expect_v2=self.obs_version == 2)
 
     def send_reset(self, *, seed: int, stage: int, split: str, teacher: bool = False) -> None:
         if not (0 <= seed <= MAX_SCENARIO_SEED):
@@ -192,6 +223,10 @@ class BridgeWorker:
         cmd: dict[str, Any] = {'cmd': 'reset', 'seed': int(seed), 'stage': int(stage), 'split': split}
         if teacher:
             cmd['teacher'] = True
+        if self.obs_version == 2:
+            cmd['obs'] = 'v2'
+            if self.orientation is not None:
+                cmd['orientation'] = self.orientation
         self._send(cmd)
 
     def send_step(self, action: int) -> None:
@@ -250,11 +285,14 @@ class BridgePool:
         bun_bin: str | None = None,
         repo_root: Path = REPO_ROOT,
         timeout_sec: float = 300.0,
+        obs_version: int = 1,
+        orientation: str | None = None,
     ) -> None:
         if num_workers < 1:
             raise ValueError('num_workers must be >= 1')
         self.workers = [
-            BridgeWorker(bun_bin=bun_bin, repo_root=repo_root, timeout_sec=timeout_sec)
+            BridgeWorker(bun_bin=bun_bin, repo_root=repo_root, timeout_sec=timeout_sec,
+                         obs_version=obs_version, orientation=orientation)
             for _ in range(num_workers)
         ]
 

@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { powerStatus } from '../format';
 import { useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors, space } from '../theme';
-import { useRecordingElapsed } from './RecordingClock';
+import { useRecordingElapsed } from '../hooks/useRecordingElapsed';
 import { StatusChip, type StatusVariant } from './StatusChip';
 
 type Props = {

@@ -3,6 +3,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { deckLayout, type DialSize } from '../deck';
 import { COMPACT_HEIGHT, controls, EDGE, grid, space } from '../theme';
 import { NoticeSlot } from './NoticeSlot';
+import { StageActions } from './StageActions';
 import { StopButton } from './StopButton';
 
 /** The deck while connected: STOP at the bottom-left, the dial at the right. */
@@ -51,7 +52,7 @@ export function Faceplate({ topBar, hint, children, actions, deck }: Props) {
       {topBar}
       <NoticeSlot fallback={hint} />
       <View style={styles.stage}>{children}</View>
-      {actions && <View style={styles.actions}>{actions}</View>}
+      {actions && <StageActions>{actions}</StageActions>}
       {deck && ('dock' in deck
         ? <View style={[styles.dock, short && styles.deckShort]}>{deck.dock}</View>
         : <Deck deck={deck} width={width} height={window.height} short={short} />)}
@@ -77,7 +78,6 @@ function Deck({ deck, width, height, short }: { deck: DriveDeck; width: number; 
 const styles = StyleSheet.create({
   plate: { flex: 1, width: '100%', maxWidth: grid.maxWidth, alignSelf: 'center' },
   stage: { flex: 1, overflow: 'hidden' },
-  actions: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE, paddingTop: space.md },
   deck: { marginTop: controls.above, marginBottom: controls.below },
   deckShort: { marginTop: space.md },
   dock: { paddingHorizontal: EDGE, marginTop: controls.above, marginBottom: controls.below },

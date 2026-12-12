@@ -6,6 +6,7 @@ import { EmptyState } from '../components/EmptyState';
 import { ListRow } from '../components/ListRow';
 import { SectionHeading } from '../components/SectionHeading';
 import { Segmented } from '../components/Segmented';
+import { StageActions } from '../components/StageActions';
 import { Body, Caption, Heading, Label, Reading, Small } from '../components/Type';
 import { distance, duration, fileSize, modeWord, moment, plural, powerStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
@@ -277,10 +278,10 @@ function SessionDetail({ session, onDeleted }: { session: SessionSummary; onDele
           </View>
         </View>
       ) : (
-        <View style={styles.actions}>
+        <StageActions>
           <Button variant="primary" label="Share" accessibilityLabel={`Share ${title}`} onPress={() => void runtime.shareSession(name)} style={styles.flex} />
           <Button variant="quiet" color={colors.danger} label="Delete…" accessibilityLabel={`Delete ${title}`} onPress={() => setDeleting(true)} />
-        </View>
+        </StageActions>
       )}
     </View>
   );
@@ -385,7 +386,6 @@ const styles = StyleSheet.create({
   chevron: { ...type.heading, color: colors.textSecondary, transform: [{ rotate: '90deg' }] },
   chevronOpen: { transform: [{ rotate: '-90deg' }] },
   file: { ...type.caption, color: colors.textSecondary, marginTop: space.sm },
-  actions: { flexDirection: 'row', gap: space.sm, paddingHorizontal: EDGE, paddingTop: space.md },
   question: {
     gap: space.sm, paddingHorizontal: EDGE, paddingTop: space.md,
     borderTopWidth: stroke.hairline, borderTopColor: colors.hairline,

@@ -3,9 +3,10 @@ import { StyleSheet, View } from 'react-native';
 import { EDGE, space } from '../theme';
 
 /**
- * A sheet's action row, drawn at the bottom of its stage, exactly where Faceplate's `actions` row
- * sits on Drive: up to three Buttons (at most one primary), or a question's two answers. Sheets
- * draw their own because a sheet's body is the stage (`SheetBody`); the deck below never moves.
+ * The action row: up to three Buttons (at most one primary), or a question's two answers. Faceplate
+ * draws its `actions` with it; a sheet whose row depends on its body's state (Map, Rooms) draws it at
+ * the bottom of its stage, which puts it in exactly the same place. One component, so the two never
+ * drift apart.
  */
 export function StageActions({ children }: { children: ReactNode }) {
   return <View style={styles.row}>{children}</View>;

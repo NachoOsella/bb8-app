@@ -1,0 +1,361 @@
+{
+  "format": "bb8-ml-model",
+  "formatVersion": 1,
+  "modelId": "phase10-spatial-policy-v2",
+  "modelVersion": "3.0.0",
+  "architecture": "phase10-spatial-policy-v2",
+  "featureVersion": 2,
+  "weights": {
+    "file": "weights.bin",
+    "byteOrder": "little-endian",
+    "byteLength": 180148,
+    "sha256": "6a8c986b3faf0a8486ceb13cada7f6c8df5ad362d741eda3f6878c5b47a14a5c"
+  },
+  "tensors": [
+    {
+      "name": "spatial_conv0.weight",
+      "shape": [
+        3,
+        3,
+        8,
+        12
+      ],
+      "dtype": "float32",
+      "offsetBytes": 0,
+      "byteLength": 3456
+    },
+    {
+      "name": "spatial_conv0.bias",
+      "shape": [
+        12
+      ],
+      "dtype": "float32",
+      "offsetBytes": 3456,
+      "byteLength": 48
+    },
+    {
+      "name": "spatial_sep1.dw.weight",
+      "shape": [
+        3,
+        3,
+        12,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 3504,
+      "byteLength": 432
+    },
+    {
+      "name": "spatial_sep1.dw.bias",
+      "shape": [
+        12
+      ],
+      "dtype": "float32",
+      "offsetBytes": 3936,
+      "byteLength": 48
+    },
+    {
+      "name": "spatial_sep1.pw.weight",
+      "shape": [
+        1,
+        1,
+        12,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 3984,
+      "byteLength": 768
+    },
+    {
+      "name": "spatial_sep1.pw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 4752,
+      "byteLength": 64
+    },
+    {
+      "name": "spatial_sep2.dw.weight",
+      "shape": [
+        3,
+        3,
+        16,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 4816,
+      "byteLength": 576
+    },
+    {
+      "name": "spatial_sep2.dw.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 5392,
+      "byteLength": 64
+    },
+    {
+      "name": "spatial_sep2.pw.weight",
+      "shape": [
+        1,
+        1,
+        16,
+        24
+      ],
+      "dtype": "float32",
+      "offsetBytes": 5456,
+      "byteLength": 1536
+    },
+    {
+      "name": "spatial_sep2.pw.bias",
+      "shape": [
+        24
+      ],
+      "dtype": "float32",
+      "offsetBytes": 6992,
+      "byteLength": 96
+    },
+    {
+      "name": "spatial_fc.weight",
+      "shape": [
+        96,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 7088,
+      "byteLength": 12288
+    },
+    {
+      "name": "spatial_fc.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 19376,
+      "byteLength": 128
+    },
+    {
+      "name": "cand_fc1.weight",
+      "shape": [
+        32,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 19504,
+      "byteLength": 4096
+    },
+    {
+      "name": "cand_fc1.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 23600,
+      "byteLength": 128
+    },
+    {
+      "name": "cand_fc2.weight",
+      "shape": [
+        32,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 23728,
+      "byteLength": 4096
+    },
+    {
+      "name": "cand_fc2.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 27824,
+      "byteLength": 128
+    },
+    {
+      "name": "graph_fc1.weight",
+      "shape": [
+        8,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 27952,
+      "byteLength": 512
+    },
+    {
+      "name": "graph_fc1.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 28464,
+      "byteLength": 64
+    },
+    {
+      "name": "graph_fc2.weight",
+      "shape": [
+        16,
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 28528,
+      "byteLength": 1024
+    },
+    {
+      "name": "graph_fc2.bias",
+      "shape": [
+        16
+      ],
+      "dtype": "float32",
+      "offsetBytes": 29552,
+      "byteLength": 64
+    },
+    {
+      "name": "ctx_fc.weight",
+      "shape": [
+        132,
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 29616,
+      "byteLength": 33792
+    },
+    {
+      "name": "ctx_fc.bias",
+      "shape": [
+        64
+      ],
+      "dtype": "float32",
+      "offsetBytes": 63408,
+      "byteLength": 256
+    },
+    {
+      "name": "gru.weight_ih",
+      "shape": [
+        64,
+        192
+      ],
+      "dtype": "float32",
+      "offsetBytes": 63664,
+      "byteLength": 49152
+    },
+    {
+      "name": "gru.bias_ih",
+      "shape": [
+        192
+      ],
+      "dtype": "float32",
+      "offsetBytes": 112816,
+      "byteLength": 768
+    },
+    {
+      "name": "gru.weight_hh",
+      "shape": [
+        64,
+        192
+      ],
+      "dtype": "float32",
+      "offsetBytes": 113584,
+      "byteLength": 49152
+    },
+    {
+      "name": "gru.bias_hh",
+      "shape": [
+        192
+      ],
+      "dtype": "float32",
+      "offsetBytes": 162736,
+      "byteLength": 768
+    },
+    {
+      "name": "score_fc1.weight",
+      "shape": [
+        128,
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 163504,
+      "byteLength": 16384
+    },
+    {
+      "name": "score_fc1.bias",
+      "shape": [
+        32
+      ],
+      "dtype": "float32",
+      "offsetBytes": 179888,
+      "byteLength": 128
+    },
+    {
+      "name": "score_fc2.weight",
+      "shape": [
+        32,
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 180016,
+      "byteLength": 128
+    },
+    {
+      "name": "score_fc2.bias",
+      "shape": [
+        1
+      ],
+      "dtype": "float32",
+      "offsetBytes": 180144,
+      "byteLength": 4
+    }
+  ],
+  "metadata": {
+    "gates": {
+      "sim": "pending",
+      "real": "pending"
+    },
+    "preprocessingHash": "133f1677fa52528f66ca771f887fe7f5310f2ab400865f285bef482329d712a9",
+    "spatialGridSize": 32,
+    "spatialChannels": 8,
+    "candidateDim": 32,
+    "graphNeighbors": 4,
+    "graphNeighborDim": 8,
+    "graphSummaryDim": 4,
+    "useGraph": true,
+    "mapV2Sha256": "5784c256fbe1c903d5f97ee99832fd143104aa69f2a2c085af5c3ae83d336c38",
+    "rewardVersion": 3,
+    "bridgeVersion": 2,
+    "trainerVersion": 5,
+    "policyVersion": 2,
+    "featureVersion": 2,
+    "actionSetVersion": 2,
+    "patchOrientation": "robot",
+    "optimization": {
+      "seed": 1,
+      "workers": 7,
+      "discount_tau": 150.0,
+      "gae_lambda": 0.95,
+      "value_clip": 0.0,
+      "final_lr_ratio": 0.25,
+      "final_entropy_ratio": 1.0,
+      "lr": 0.0003,
+      "critic_lr": 0.001,
+      "entropy_coef": 0.01,
+      "dagger_lookahead": true,
+      "dagger_schedule": "0.5,0.25,0.1,0.0",
+      "dagger_buffer_mib": 256,
+      "stage_val_episodes": 24,
+      "full_val_episodes_per_stage": 6
+    },
+    "training": {
+      "runName": "policy",
+      "bestIteration": 30,
+      "bestValCompositeScore": 7.642977089578067,
+      "curriculumStageReached": 4,
+      "discountTauSec": 150.0,
+      "gaeLambda": 0.95,
+      "bcEpisodes": 160,
+      "seed": 1,
+      "gitRevision": "4c1f0bb3ea274e3e01c831dd9cb4e35a77294d1d"
+    }
+  }
+}

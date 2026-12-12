@@ -1,3 +1,4 @@
+import { Worker, parentPort, workerData } from 'node:worker_threads';
 import { parseArgs } from 'node:util';
 import { resolve } from 'node:path';
 import { writeFileSync } from 'node:fs';
@@ -20,7 +21,9 @@ import {
 } from './mission';
 
 const { values } = parseArgs({
+  args: workerData?.args ?? process.argv.slice(2),
   options: {
+    workers: { type: 'string', default: '1' },
     episodes: { type: 'string', default: '10' },
     stages: { type: 'string', default: '1,2,3,4,5,6,7,8,9,10' },
     noise: { type: 'string' },
@@ -186,178 +189,219 @@ if (!chosen.length || new Set(chosen).size !== chosen.length || chosen.some(k =>
   throw new Error('Invalid --variants; available: ' + Object.keys(variants).join(','));
 }
 
-for (const stage of stages) {
-  for (let seed = seedStart; seed < seedStart + episodes; seed++) {
-    for (const variant of chosen) {
-      const { metrics, success, diagnostics } = mission({ stage, seed, split }, {
-        ...variants[variant]!(),
-        impactNoiseDeg,
-        maxDurationMs,
-        batteryRuntimeMs,
-        falseContactRate,
-        coverageSnapshots: true,
-      });
-      if (variant.startsWith('heuristic') && !metrics.decisions) {
-        throw new Error(`Phase 10 planner (${variant}) never reached a decision`);
-      }
-      rows.push({
-        stage,
-        seed,
-        variant,
-        metrics,
-        success,
-        familyId: diagnostics?.familyId,
-        canonicalSignature: diagnostics?.canonicalSignature,
-        usefulZonesAndHome: diagnostics?.usefulZonesAndHome ?? Boolean(metrics.usefulZonesAndHome),
-        primaryFailureCode: diagnostics?.primaryFailureCode ?? 'NONE',
-        secondaryFailureFlags: diagnostics?.secondaryFailureFlags ?? [],
-        doorwayFunnel: diagnostics?.doorwayFunnel,
-        rawHomeEtaS: diagnostics?.rawHomeEtaS,
-      });
-    }
-  }
-}
-
-const summaries = [];
-const tableRows = [];
-for (const stage of stages) {
-  for (const variant of chosen) {
-    const part = rows.filter(r => r.stage === stage && r.variant === variant);
-    const mean = (key: string) => part.reduce((sum, r) => sum + (r.metrics[key] ?? 0), 0) / part.length;
-    const worst = part.reduce((a, b) => a.metrics.score! < b.metrics.score! ? a : b);
-    const median = (sorted: number[]) => sorted.length
-      ? (sorted[Math.floor((sorted.length - 1) / 2)]! + sorted[Math.floor(sorted.length / 2)]!) / 2
-      : null;
-    const times = part.map(r => r.metrics.first80!).filter(t => t >= 0).sort((a, b) => a - b);
-    const distances = part.map(r => r.metrics.home!).sort((a, b) => a - b);
-    const rawEtaMaxValues = part.map(r => r.rawHomeEtaS?.maxS).filter((v): v is number => v !== null && v !== undefined).sort((a, b) => a - b);
-    const rawEtaReturnValues = part.map(r => r.rawHomeEtaS?.firstReturnS).filter((v): v is number => v !== null && v !== undefined).sort((a, b) => a - b);
-    const failureCounts: Record<string, number> = {};
-    const funnelTotals = {
-      totalPortals: 0,
-      hadEvidence: 0,
-      hadHypothesis: 0,
-      hadCandidate: 0,
-      survivedTop12: 0,
-      selected: 0,
-      crossed: 0,
-      recordedInMemory: 0,
-    };
-    for (const r of part) {
-      failureCounts[r.primaryFailureCode] = (failureCounts[r.primaryFailureCode] ?? 0) + 1;
-      if (r.doorwayFunnel) {
-        funnelTotals.totalPortals += r.doorwayFunnel.totalPortals;
-        funnelTotals.hadEvidence += r.doorwayFunnel.hadEvidence;
-        funnelTotals.hadHypothesis += r.doorwayFunnel.hadHypothesis;
-        funnelTotals.hadCandidate += r.doorwayFunnel.hadCandidate;
-        funnelTotals.survivedTop12 += r.doorwayFunnel.survivedTop12;
-        funnelTotals.selected += r.doorwayFunnel.selected;
-        funnelTotals.crossed += r.doorwayFunnel.crossed;
-        funnelTotals.recordedInMemory += r.doorwayFunnel.recordedInMemory;
-      }
-    }
-    const baseSummary = {
-      stage,
-      variant,
-      episodes,
-      success: part.filter(r => r.success).length / episodes,
-      coverage: mean('coverage'),
-      precision: mean('precision'),
-      contacts: mean('contacts'),
-      turnsRad: mean('turns'),
-      wallCellsPerContact: mean('wallCellsPerContact'),
-      coveragePerMinute: mean('coveragePerMinute'),
-      ate: mean('ate'),
-      declaredHome: mean('returned'),
-      actualHome: mean('actualHome'),
-      homeMedianM: median(distances),
-      homeP95M: distances[Math.ceil(episodes * 0.95) - 1],
-      allZones: part.filter(r => r.metrics.zoneFraction === 1).length / episodes,
-      forcedReserve: mean('forcedReserve'),
-      forcedNoOptions: mean('forcedNoOptions'),
-      voluntaryReturn: mean('voluntaryReturn'),
-      zonesAndHome: mean('zonesAndHome'),
-      usefulZonesAndHome: mean('usefulZonesAndHome'),
-      falseHome: mean('falseHome'),
-      stalls: mean('stalls'),
-      reached80: times.length / episodes,
-      medianTime80Sec: median(times),
-      rawHomeEtaMaxMedianS: median(rawEtaMaxValues),
-      rawHomeEtaReturnMedianS: median(rawEtaReturnValues),
-      rawHomeEtaGt60Missions: part.filter(r => (r.rawHomeEtaS?.gt60Count ?? 0) > 0).length,
-      worstSeed: worst.seed,
-    };
-    tableRows.push(baseSummary);
-    summaries.push({
-      ...baseSummary,
-      primaryFailureCounts: failureCounts,
-      doorwayFunnel: funnelTotals,
-      rawHomeEtaS: {
-        maxS: rawEtaMaxValues.length ? rawEtaMaxValues[rawEtaMaxValues.length - 1]! : null,
-        medianMaxS: median(rawEtaMaxValues),
-        medianFirstReturnS: median(rawEtaReturnValues),
-        gt60Missions: part.filter(r => (r.rawHomeEtaS?.gt60Count ?? 0) > 0).length,
-      },
-    });
-  }
-}
-
-// Resample each seed with all its stages: stages 1-3 reuse empty-room geometry.
-const pairKeys = [
-  'coverage', 'coverage90', 'precision', 'actualHome', 'contacts',
-  'zoneFraction', 'home', 'allZones', 'zonesAndHome', 'usefulZonesAndHome',
-  'stalls', 'falseHome',
-];
-const byKey = new Map(rows.map(row => [`${row.variant}:${row.stage}:${row.seed}`, row.metrics]));
-const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includes('heuristic')).map(variant => {
-  const groupDeltas = Array.from({ length: episodes }, (_, index) => {
-    const seed = seedStart + index;
-    return pairKeys.map(key => stages.reduce((sum, stage) => sum
-      + (byKey.get(`${variant}:${stage}:${seed}`)![key] ?? 0)
-      - (byKey.get(`heuristic:${stage}:${seed}`)![key] ?? 0), 0) / stages.length);
-  });
-  const random = createRng(917_380);
-  const draws = pairKeys.map(() => [] as number[]);
-  for (let b = 0; b < 1000 && episodes >= 2; b++) {
-    const total = pairKeys.map(() => 0);
-    for (let i = 0; i < episodes; i++) {
-      const delta = groupDeltas[Math.floor(random() * episodes)]!;
-      delta.forEach((d, j) => { total[j]! += d; });
-    }
-    total.forEach((v, j) => draws[j]!.push(v / episodes));
-  }
-  return {
-    variant,
-    reference: 'heuristic',
-    seedClusters: episodes,
-    differences: Object.fromEntries(pairKeys.map((key, j) => {
-      const sorted = draws[j]!.sort((a, b) => a - b);
-      return [key, {
-        mean: groupDeltas.reduce((sum, delta) => sum + delta[j]!, 0) / episodes,
-        interval95: sorted.length ? [sorted[25], sorted[974]] : null,
-      }];
-    })),
-  };
-});
-
-if (values.out) {
-  writeFileSync(values.out, JSON.stringify({
-    previousPolicyHash: previous?.manifest.weights.sha256,
-    previousMapHash: previousMap?.manifest.weights.sha256,
-    rewardVersion: REWARD_VERSION,
-    split,
-    seedStart,
-    policyHash: model?.manifest.weights.sha256,
-    spatialPolicyHash: spatial?.manifest.weights.sha256,
-    spatialPolicyFallbacks: spatial ? spatialFallbacks : undefined,
-    mapHash: map?.manifest.weights.sha256,
+type Job = { stage: number; seed: number; variant: string };
+function evaluate({ stage, seed, variant }: Job): Row {
+  const { metrics, success, diagnostics } = mission({ stage, seed, split }, {
+    ...variants[variant]!(),
     impactNoiseDeg,
     maxDurationMs,
     batteryRuntimeMs,
     falseContactRate,
-    summaries,
-    paired,
-    rows,
-  }, null, 2));
+    coverageSnapshots: true,
+  });
+  if (variant.startsWith('heuristic') && !metrics.decisions) {
+    throw new Error(`Phase 10 planner (${variant}) never reached a decision`);
+  }
+  return {
+    stage,
+    seed,
+    variant,
+    metrics,
+    success,
+    familyId: diagnostics?.familyId,
+    canonicalSignature: diagnostics?.canonicalSignature,
+    usefulZonesAndHome: diagnostics?.usefulZonesAndHome ?? Boolean(metrics.usefulZonesAndHome),
+    primaryFailureCode: diagnostics?.primaryFailureCode ?? 'NONE',
+    secondaryFailureFlags: diagnostics?.secondaryFailureFlags ?? [],
+    doorwayFunnel: diagnostics?.doorwayFunnel,
+    rawHomeEtaS: diagnostics?.rawHomeEtaS,
+  };
 }
-console.table(tableRows);
+
+const workers = Number(values.workers);
+if (!Number.isSafeInteger(workers) || workers < 1) throw new Error('Invalid worker count');
+if (parentPort) {
+  // Each worker loads the models once. The parent alone computes paired statistics.
+  parentPort.on('message', (job: Job) => {
+    spatialFallbacks = 0;
+    parentPort!.postMessage({ row: evaluate(job), fallbacks: spatialFallbacks });
+  });
+} else {
+  const jobs: Job[] = [];
+  for (const stage of stages) {
+    for (let seed = seedStart; seed < seedStart + episodes; seed++) {
+      for (const variant of chosen) jobs.push({ stage, seed, variant });
+    }
+  }
+  if (workers === 1) {
+    for (const job of jobs) rows.push(evaluate(job));
+  } else {
+    let next = 0;
+    const pool = Array.from({ length: Math.min(workers, jobs.length) }, () =>
+      new Worker(import.meta.filename, { workerData: { args: process.argv.slice(2) } }));
+    try {
+      await Promise.all(pool.map(worker => new Promise<void>((resolve, reject) => {
+        let index = next++;
+        worker.on('error', reject);
+        worker.on('exit', code => reject(new Error('Evaluation worker exited early: ' + code)));
+        worker.on('message', ({ row, fallbacks }) => {
+          rows[index] = row;
+          spatialFallbacks += fallbacks;
+          index = next++;
+          if (index < jobs.length) worker.postMessage(jobs[index]);
+          else resolve();
+        });
+        worker.postMessage(jobs[index]);
+      })));
+    } finally {
+      await Promise.all(pool.map(worker => worker.terminate()));
+    }
+  }
+  report();
+}
+
+function report() {
+  const summaries = [];
+  const tableRows = [];
+  for (const stage of stages) {
+    for (const variant of chosen) {
+      const part = rows.filter(r => r.stage === stage && r.variant === variant);
+      const mean = (key: string) => part.reduce((sum, r) => sum + (r.metrics[key] ?? 0), 0) / part.length;
+      const worst = part.reduce((a, b) => a.metrics.score! < b.metrics.score! ? a : b);
+      const median = (sorted: number[]) => sorted.length
+        ? (sorted[Math.floor((sorted.length - 1) / 2)]! + sorted[Math.floor(sorted.length / 2)]!) / 2
+        : null;
+      const times = part.map(r => r.metrics.first80!).filter(t => t >= 0).sort((a, b) => a - b);
+      const distances = part.map(r => r.metrics.home!).sort((a, b) => a - b);
+      const rawEtaMaxValues = part.map(r => r.rawHomeEtaS?.maxS).filter((v): v is number => v !== null && v !== undefined).sort((a, b) => a - b);
+      const rawEtaReturnValues = part.map(r => r.rawHomeEtaS?.firstReturnS).filter((v): v is number => v !== null && v !== undefined).sort((a, b) => a - b);
+      const failureCounts: Record<string, number> = {};
+      const funnelTotals = {
+        totalPortals: 0,
+        hadEvidence: 0,
+        hadHypothesis: 0,
+        hadCandidate: 0,
+        survivedTop12: 0,
+        selected: 0,
+        crossed: 0,
+        recordedInMemory: 0,
+      };
+      for (const r of part) {
+        failureCounts[r.primaryFailureCode] = (failureCounts[r.primaryFailureCode] ?? 0) + 1;
+        if (r.doorwayFunnel) {
+          funnelTotals.totalPortals += r.doorwayFunnel.totalPortals;
+          funnelTotals.hadEvidence += r.doorwayFunnel.hadEvidence;
+          funnelTotals.hadHypothesis += r.doorwayFunnel.hadHypothesis;
+          funnelTotals.hadCandidate += r.doorwayFunnel.hadCandidate;
+          funnelTotals.survivedTop12 += r.doorwayFunnel.survivedTop12;
+          funnelTotals.selected += r.doorwayFunnel.selected;
+          funnelTotals.crossed += r.doorwayFunnel.crossed;
+          funnelTotals.recordedInMemory += r.doorwayFunnel.recordedInMemory;
+        }
+      }
+      const baseSummary = {
+        stage,
+        variant,
+        episodes,
+        success: part.filter(r => r.success).length / episodes,
+        coverage: mean('coverage'),
+        precision: mean('precision'),
+        contacts: mean('contacts'),
+        turnsRad: mean('turns'),
+        wallCellsPerContact: mean('wallCellsPerContact'),
+        coveragePerMinute: mean('coveragePerMinute'),
+        ate: mean('ate'),
+        declaredHome: mean('returned'),
+        actualHome: mean('actualHome'),
+        homeMedianM: median(distances),
+        homeP95M: distances[Math.ceil(episodes * 0.95) - 1],
+        allZones: part.filter(r => r.metrics.zoneFraction === 1).length / episodes,
+        forcedReserve: mean('forcedReserve'),
+        forcedNoOptions: mean('forcedNoOptions'),
+        voluntaryReturn: mean('voluntaryReturn'),
+        zonesAndHome: mean('zonesAndHome'),
+        usefulZonesAndHome: mean('usefulZonesAndHome'),
+        falseHome: mean('falseHome'),
+        stalls: mean('stalls'),
+        reached80: times.length / episodes,
+        medianTime80Sec: median(times),
+        rawHomeEtaMaxMedianS: median(rawEtaMaxValues),
+        rawHomeEtaReturnMedianS: median(rawEtaReturnValues),
+        rawHomeEtaGt60Missions: part.filter(r => (r.rawHomeEtaS?.gt60Count ?? 0) > 0).length,
+        worstSeed: worst.seed,
+      };
+      tableRows.push(baseSummary);
+      summaries.push({
+        ...baseSummary,
+        primaryFailureCounts: failureCounts,
+        doorwayFunnel: funnelTotals,
+        rawHomeEtaS: {
+          maxS: rawEtaMaxValues.length ? rawEtaMaxValues[rawEtaMaxValues.length - 1]! : null,
+          medianMaxS: median(rawEtaMaxValues),
+          medianFirstReturnS: median(rawEtaReturnValues),
+          gt60Missions: part.filter(r => (r.rawHomeEtaS?.gt60Count ?? 0) > 0).length,
+        },
+      });
+    }
+  }
+
+  // Resample each seed with all its stages: stages 1-3 reuse empty-room geometry.
+  const pairKeys = [
+    'coverage', 'coverage90', 'precision', 'actualHome', 'contacts',
+    'zoneFraction', 'home', 'allZones', 'zonesAndHome', 'usefulZonesAndHome',
+    'stalls', 'falseHome',
+  ];
+  const byKey = new Map(rows.map(row => [`${row.variant}:${row.stage}:${row.seed}`, row.metrics]));
+  const paired = chosen.filter(variant => variant !== 'heuristic' && chosen.includes('heuristic')).map(variant => {
+    const groupDeltas = Array.from({ length: episodes }, (_, index) => {
+      const seed = seedStart + index;
+      return pairKeys.map(key => stages.reduce((sum, stage) => sum
+        + (byKey.get(`${variant}:${stage}:${seed}`)![key] ?? 0)
+        - (byKey.get(`heuristic:${stage}:${seed}`)![key] ?? 0), 0) / stages.length);
+    });
+    const random = createRng(917_380);
+    const draws = pairKeys.map(() => [] as number[]);
+    for (let b = 0; b < 1000 && episodes >= 2; b++) {
+      const total = pairKeys.map(() => 0);
+      for (let i = 0; i < episodes; i++) {
+        const delta = groupDeltas[Math.floor(random() * episodes)]!;
+        delta.forEach((d, j) => { total[j]! += d; });
+      }
+      total.forEach((v, j) => draws[j]!.push(v / episodes));
+    }
+    return {
+      variant,
+      reference: 'heuristic',
+      seedClusters: episodes,
+      differences: Object.fromEntries(pairKeys.map((key, j) => {
+        const sorted = draws[j]!.sort((a, b) => a - b);
+        return [key, {
+          mean: groupDeltas.reduce((sum, delta) => sum + delta[j]!, 0) / episodes,
+          interval95: sorted.length ? [sorted[25], sorted[974]] : null,
+        }];
+      })),
+    };
+  });
+
+  if (values.out) {
+    writeFileSync(values.out, JSON.stringify({
+      previousPolicyHash: previous?.manifest.weights.sha256,
+      previousMapHash: previousMap?.manifest.weights.sha256,
+      rewardVersion: REWARD_VERSION,
+      split,
+      seedStart,
+      policyHash: model?.manifest.weights.sha256,
+      spatialPolicyHash: spatial?.manifest.weights.sha256,
+      spatialPolicyFallbacks: spatial ? spatialFallbacks : undefined,
+      mapHash: map?.manifest.weights.sha256,
+      impactNoiseDeg,
+      maxDurationMs,
+      batteryRuntimeMs,
+      falseContactRate,
+      summaries,
+      paired,
+      rows,
+    }, null, 2));
+  }
+  console.table(tableRows);
+}

@@ -704,3 +704,13 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   `heuristic-p10` has no `DecisionTrace`, so its doorway funnel and zone diagnostics are empty. Six
   frozen files need care when `app/src/` planning code changes.
 - **Affected docs:** 13, 25.
+
+## ADR-044 — Optional binary spatial observations and ordered parallel evaluation
+
+- **Status:** Accepted
+- **Date:** 2026-12-12
+- **Context:** In the spatial smoke profile 19.1 s of 22.7 s was spent waiting for bridge reads, including simulation. Each v2 patch used 46,104 base64 bytes and a new reader thread.
+- **Decision:** Keep control messages as JSON lines. Let Python opt into a fixed-length float32 payload and drain each pipe continuously. Parallelize independent evaluation missions and reduce results in original order.
+- **Rejected alternative:** Asynchronous PPO updates would let the actor change during a rollout and invalidate the on-policy comparison.
+- **Consequences:** The default replay protocol stays compatible. A binary reader must validate the byte count and handle short reads. Evaluation workers each allocate a model.
+- **Affected docs:** [Training §8.5](24-training.md#85-transport-and-evaluation-throughput).

@@ -94,9 +94,9 @@ def parse_bridge_frame(raw: Any, *, expect_v2: bool = False) -> BridgeFrame:
     obs_v2: np.ndarray | None = None
     obs_raw = raw.get('obsV2')
     if obs_raw is not None:
-        if not isinstance(obs_raw, str):
+        if not isinstance(obs_raw, (bytes, str)):
             raise ValueError('bridge obsV2 must be a base64 string')
-        obs_v2 = np.frombuffer(base64.b64decode(obs_raw), dtype='<f4').astype(np.float32)
+        obs_v2 = np.frombuffer(obs_raw if isinstance(obs_raw, bytes) else base64.b64decode(obs_raw), dtype='<f4')
         if obs_v2.shape != (SPATIAL_V2_PACKED_LEN,):
             raise ValueError(f'bridge obsV2 length must be {SPATIAL_V2_PACKED_LEN}, got {obs_v2.shape}')
         if not np.all(np.isfinite(obs_v2)):
@@ -145,7 +145,7 @@ class BridgeWorker:
         self.bun_bin = bun_bin or shutil.which('bun') or 'bun'
         self.repo_root = Path(repo_root)
         self.timeout_sec = timeout_sec
-        self._proc: subprocess.Popen[str] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         self._stderr_lines: list[str] = []
         self._stderr_thread: threading.Thread | None = None
         self._env_extra = env_extra or {}
@@ -156,14 +156,14 @@ class BridgeWorker:
 
         env = os.environ.copy()
         env.update(self._env_extra)
+        env['BB8_PHASE10_BINARY'] = '1'
         self._proc = subprocess.Popen(
             [self.bun_bin, BRIDGE_SCRIPT],
             cwd=str(self.repo_root),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
-            bufsize=1,
+            bufsize=65536,
             env=env,
         )
         assert self._proc.stderr is not None
@@ -171,36 +171,43 @@ class BridgeWorker:
 
         def _drain_stderr(pipe: Any) -> None:
             for line in pipe:
-                self._stderr_lines.append(line.rstrip('\n'))
+                self._stderr_lines.append(line.decode(errors='replace').rstrip())
                 if len(self._stderr_lines) > 64:
                     del self._stderr_lines[0]
 
         self._stderr_thread = threading.Thread(target=_drain_stderr, args=(self._proc.stderr,), daemon=True)
         self._stderr_thread.start()
+        # Drain large frames concurrently, even while the main thread waits for a slower peer.
+        self._responses: queue.Queue = queue.Queue()
+        def read_frames(pipe: Any) -> None:
+            try:
+                for line in pipe:
+                    raw = json.loads(line)
+                    size = raw.get('obsV2')
+                    if isinstance(size, int):
+                        if size != SPATIAL_V2_PACKED_LEN * 4:
+                            raise ValueError('invalid binary observation size')
+                        raw['obsV2'] = pipe.read(size)
+                        if len(raw['obsV2']) != size:
+                            raise EOFError('truncated observation')
+                    self._responses.put((raw, None))
+                self._responses.put((None, None))
+            except Exception as exc:
+                self._responses.put((None, exc))
+        threading.Thread(target=read_frames, args=(self._proc.stdout,), daemon=True).start()
 
     def _send(self, payload: dict[str, Any]) -> None:
         if self._proc is None or self._proc.stdin is None or self._proc.poll() is not None:
             raise RuntimeError(f'bridge process is not running; stderr: {self.recent_stderr()}')
         line = json.dumps(payload, separators=(',', ':')) + '\n'
-        self._proc.stdin.write(line)
+        self._proc.stdin.write(line.encode())
         self._proc.stdin.flush()
 
     def _recv(self) -> BridgeFrame:
         if self._proc is None or self._proc.stdout is None:
             raise RuntimeError('bridge process is closed')
-        result_q: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
-
-        def _read_line() -> None:
-            try:
-                assert self._proc is not None and self._proc.stdout is not None
-                result_q.put((self._proc.stdout.readline(), None))
-            except BaseException as exc:  # pragma: no cover - defensive
-                result_q.put((None, exc))
-
-        reader = threading.Thread(target=_read_line, daemon=True)
-        reader.start()
         try:
-            line, exc = result_q.get(timeout=self.timeout_sec)
+            line, exc = self._responses.get(timeout=self.timeout_sec)
         except queue.Empty as err:
             self.close()
             raise TimeoutError(
@@ -211,7 +218,7 @@ class BridgeWorker:
         if not line:
             code = self._proc.poll()
             raise RuntimeError(f'bridge exited unexpectedly (code={code}); stderr: {self.recent_stderr()}')
-        return parse_bridge_frame(json.loads(line), expect_v2=self.obs_version == 2)
+        return parse_bridge_frame(line, expect_v2=self.obs_version == 2)
 
     def send_reset(self, *, seed: int, stage: int, split: str, teacher: bool = False) -> None:
         if not (0 <= seed <= MAX_SCENARIO_SEED):

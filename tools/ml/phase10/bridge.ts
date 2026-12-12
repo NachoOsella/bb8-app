@@ -9,24 +9,37 @@ import { isSplit } from '../common/rooms';
 import { offlineMap } from './models';
 import { mission, type Frame } from './mission';
 
+// Commands are still JSON lines. Retain unread bytes when a pipe read spans commands.
+const input = Buffer.alloc(8192);
+let buffered = 0;
 function read() {
-  const byte = Buffer.alloc(1);
-  let line = '';
-  while (readSync(0, byte, 0, 1, null)) {
-    if (byte[0] === 10) return JSON.parse(line);
-    if (line.length >= 4096) throw new Error('Command too long');
-    line += String.fromCharCode(byte[0]!);
+  for (;;) {
+    const end = input.subarray(0, buffered).indexOf(10);
+    if (end >= 0) {
+      const line = input.toString('utf8', 0, end);
+      input.copyWithin(0, end + 1, buffered);
+      buffered -= end + 1;
+      return JSON.parse(line);
+    }
+    if (buffered >= 4096) throw new Error('Command too long');
+    const n = readSync(0, input, buffered, input.length - buffered, null);
+    if (!n) process.exit(0);
+    buffered += n;
   }
-  process.exit(0);
 }
-function reply(frame: Frame) {
-  const { obsV2, ...rest } = frame;
-  const payload = obsV2
-    ? { ...rest, obsV2: Buffer.from(obsV2.buffer, obsV2.byteOffset, obsV2.byteLength).toString('base64') }
-    : rest;
-  const bytes = Buffer.from(JSON.stringify(payload) + '\n');
+function write(bytes: Buffer) {
   let pos = 0;
   while (pos < bytes.length) pos += writeSync(1, bytes, pos, bytes.length - pos);
+}
+const binary = process.env.BB8_PHASE10_BINARY === '1';
+function reply(frame: Frame) {
+  const { obsV2, ...rest } = frame;
+  const packed = obsV2 && Buffer.from(obsV2.buffer, obsV2.byteOffset, obsV2.byteLength);
+  const payload = packed
+    ? { ...rest, obsV2: binary ? packed.length : packed.toString('base64') }
+    : rest;
+  write(Buffer.from(JSON.stringify(payload) + '\n'));
+  if (binary && packed) write(packed);
 }
 const map = process.env.BB8_PHASE10_MAP ? offlineMap(process.env.BB8_PHASE10_MAP) : undefined;
 const obsV2Default = process.env.BB8_PHASE10_OBS === 'v2';

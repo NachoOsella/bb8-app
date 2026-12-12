@@ -559,3 +559,12 @@ fallback) in `spatialPolicyFallbacks`.
   for 160 BC episodes and up to about 2 GB for a full 512-episode DAgger buffer.
 - In a separate check, logits of the exported smoke model on six real bridge observations matched
   between PyTorch and TypeScript within 5e-8 relative error.
+
+### 8.5 Transport and evaluation throughput
+
+The Python client sets `BB8_PHASE10_BINARY=1`. In this mode the JSON line's numeric
+`obsV2` is the exact byte count of the immediately following little-endian float32 block
+(34,576 bytes, no delimiter). One persistent reader per worker drains both parts. The default
+bridge still serves base64 for replay and inspection. Actions and JSON metrics are unchanged.
+`evaluate.ts --workers N` distributes whole missions, restores stage/seed/variant order, and
+computes paired statistics once. Model and recurrent state are local to each worker.

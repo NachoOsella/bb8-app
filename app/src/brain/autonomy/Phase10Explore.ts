@@ -1185,7 +1185,7 @@ export class Phase10Explore implements Behavior {
       }
 
       case 'ReturnHome': {
-        base.returnHome = new ReturnHome();
+        base.returnHome = new ReturnHome({ preciseDock: true });
         return base;
       }
     }
@@ -1251,7 +1251,7 @@ export class Phase10Explore implements Behavior {
     }
 
     this.returnRouteModeValue = 'direct';
-    task.returnHome = new ReturnHome();
+    task.returnHome = new ReturnHome({ preciseDock: true });
     this.nextTargetPoint = [0, 0];
     this.task = task;
     return this.advanceTask(task, ctx, events, false);
@@ -1267,7 +1267,7 @@ export class Phase10Explore implements Behavior {
       task.goTo = undefined;
       task.homePlan = undefined;
       task.homeLegIndex = undefined;
-      task.returnHome = new ReturnHome();
+      task.returnHome = new ReturnHome({ preciseDock: true });
       this.nextTargetPoint = [0, 0];
     };
 
@@ -1588,7 +1588,7 @@ export class Phase10Explore implements Behavior {
         task.goTo = undefined;
         task.homePlan = undefined;
         task.homeLegIndex = undefined;
-        task.returnHome = new ReturnHome();
+        task.returnHome = new ReturnHome({ preciseDock: true });
         this.nextTargetPoint = [0, 0];
       } else if (task.homePlan.epoch !== this.memory.frameEpoch) {
         // Coordinate frame re-anchored mid-return: revalidate/rebuild before continuing
@@ -1625,7 +1625,7 @@ export class Phase10Explore implements Behavior {
       if (distance(ctx.pose, HOME) <= 0.28 || ctx.nowMs - task.startedAtMs >= task.timeoutMs) {
         task.goTo = undefined;
         task.breadcrumbChain = undefined;
-        task.returnHome = new ReturnHome();
+        task.returnHome = new ReturnHome({ preciseDock: true });
         this.nextTargetPoint = [0, 0];
       } else {
         const res = task.goTo.step(ctx);
@@ -1642,13 +1642,13 @@ export class Phase10Explore implements Behavior {
         // Finished breadcrumbs (or a breadcrumb segment failed) -> hand off to guarded ReturnHome
         task.goTo = undefined;
         task.breadcrumbChain = undefined;
-        task.returnHome = new ReturnHome();
+        task.returnHome = new ReturnHome({ preciseDock: true });
         this.nextTargetPoint = [0, 0];
       }
     }
 
     // Phase B: guarded ReturnHome (respects ctx.persistentReturnHome if Better Localization is on)
-    task.returnHome ??= new ReturnHome();
+    task.returnHome ??= new ReturnHome({ preciseDock: true });
     const res = task.returnHome.step(ctx);
     const outEvents: BrainEvent[] = [...events];
 

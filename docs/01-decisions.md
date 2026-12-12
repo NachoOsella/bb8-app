@@ -413,6 +413,9 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
     ≥ 1.55 when confidence < 0.48), plus a 20 s reserve. A plan carries the frame epoch and is
     rejected as `stale-frame` after a re-anchor.
   - `ReturnHome` tasks execute the legs of that same plan, rebuilding at most twice.
+    Phase 11 requests a 4 cm final odometric radius, matching the approach tolerance. This
+    reduced mean final error on validation (doc 25 §6.6). The 3 cm trial lost a true return.
+    The docking timeout, wall evidence and default 6 cm radius for other callers stay intact.
   - `CandidatePlanner` drops a non-home candidate when its travel time plus the return upper bound
     *from its target* exceeds the remaining budget (`budget` drop reason), instead of only checking
     the return from the current pose.

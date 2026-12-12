@@ -93,7 +93,9 @@ Every action runs through guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHom
 - `InspectObstacle`: `GoTo` approach beside isolated obstacle + short capped `SawtoothTrace` (2.2 m / 18 s) to map its backside.
 - `CloseLoop` / `RecoverLocalization`: `GoTo` reliable reference standoff + low-speed reference touch, refreshing `referenceAgeS` and confidence.
 - `ReturnToZone`: `GoTo` the next passage on the weighted Dijkstra passage chain to a pending zone. A* checks the route.
-- `ReturnHome`: executes the legs of the unified `HomePlan` (§10.1) through guarded `GoTo`, rebuilding at most twice, then hands off to guarded `ReturnHome` for docking. The HUD shows `(direct)` for `known`/`graph`/`relaxed` plans and `(breadcrumbs)` for `trail` plans.
+- `ReturnHome`: executes the legs of the unified `HomePlan` (§10.1) through guarded `GoTo`, rebuilding at most twice, then hands off to guarded `ReturnHome` for docking. Phase 11 requests
+  `preciseDock` (4 cm estimated radius, also on fallback). Classic and frozen Phase 10 keep
+  6 cm. The 10 s docking timeout, speed check and two-wall completion still apply. The HUD shows `(direct)` for `known`/`graph`/`relaxed` plans and `(breadcrumbs)` for `trail` plans.
 
 ### 5.3 Proactive budget reservation and honest arrival confidence
 

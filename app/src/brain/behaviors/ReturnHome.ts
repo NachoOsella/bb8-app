@@ -41,6 +41,12 @@ export class ReturnHome implements Behavior {
   /** Failures retried in persistent mode (evaluation and recordings). */
   retries = 0;
 
+  private readonly arrivalRadiusM: number;
+
+  constructor(options: { preciseDock?: boolean } = {}) {
+    this.arrivalRadiusM = options.preciseDock ? APPROACH_ARRIVAL_M : DOCK_ARRIVAL_M;
+  }
+
   /** True only when docking completed via two orthogonal home-wall contacts (physical evidence). */
   get dockedByWalls(): boolean {
     return this.dockedByWallsFlag;
@@ -119,7 +125,7 @@ export class ReturnHome implements Behavior {
     // The unplanned final approach must stay in the docking area.
     if (d >= DOCK_ZONE_M) return { command: { kind: 'stop' }, status: 'failed' };
     const touching = ctx.collision && !ctx.duringAnimation;
-    if (d < DOCK_ARRIVAL_M) {
+    if (d < this.arrivalRadiusM) {
       return touching || ctx.measuredSpeedMps < DOCK_STOP_SPEED_MPS
         ? this.arrive(ctx.nowMs)
         : { command: { kind: 'stop' }, status: 'running' };

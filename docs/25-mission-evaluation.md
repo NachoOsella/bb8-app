@@ -325,3 +325,32 @@ lookahead to the remaining score range brought it to 0.407. All 36 missions now 
 No interior or opening selection saturated. No trace lasted under 0.2 s, down from 33 of 99.
 First return averaged 123 s (21 no alternative, 9 selected, 6 budget). The candidate cap,
 hypotheses, home gates and safety checks did not change.
+
+The final change requests a 4 cm docking radius only inside the experimental planner.
+Versus 6 cm this reduced mean final distance by 1.0 cm [0.8, 1.4] on 1200–1205 and 0.7 cm
+[0.4, 1.0] on 1206–1217. True and false return did not change on the first block. On the
+second, true return rose 0.014 [0, +0.042] and false return fell 0.014 [−0.042, 0].
+Coverage, zones + home and contact counts did not change on either block. A tighter 3 cm
+trial lost one actual arrival on the first block. Check physical stop error, overshoot and
+declarations with [Phase 13A session C](manual-tests/phase-13a-calibration.md).
+
+| Validation seeds | Planner | Success | Coverage | Zones + home | Useful + home | Actual home | False home | Contacts | Final error (m) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1200–05 | Frozen P10 | .278 | .358 | .472 | .417 | .833 | .167 | 70.9 | .105 |
+| 1200–05 | P11 before | .167 | .227 | .361 | .333 | .889 | .111 | 52.6 | .078 |
+| 1200–05 | P11 after | .306 | .407 | .611 | .444 | .917 | .083 | 105.4 | .069 |
+| 1206–17 | Frozen P10 | .319 | .346 | .472 | .361 | .903 | .083 | 66.5 | .104 |
+| 1206–17 | P11 before | .208 | .250 | .403 | .292 | .875 | .111 | 55.8 | .091 |
+| 1206–17 | P11 after | .403 | .422 | .583 | .431 | .889 | .097 | 101.6 | .119 |
+
+| After − frozen P10, paired 95% intervals | 1200–05 (36) | 1206–17 (72) |
+|---|---:|---:|
+| Coverage | +.049 [.001, .097] | +.076 [.040, .115] |
+| Zones + home, stages 7–10 | +.208 [0, .375] | +.188 [.125, .250] |
+| Actual home | +.083 [0, .194] | −.014 [−.083, .069] |
+| False home | −.083 [−.194, 0] | +.014 [−.069, .083] |
+| Contacts | +34.6 [19.2, 49.2] | +35.1 [26.5, 44.8] |
+
+Over the 108 pairs coverage rose .067 [.037, .097] and actual home rose .019 [−.046, .083].
+The second block still missed P10 by one true return and one extra false arrival. Both
+blocks show more contacts. These results leave the release gate open.

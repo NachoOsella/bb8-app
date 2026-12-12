@@ -24,7 +24,9 @@ export type ExpressionEvent =
   | { kind: 'phase10Uncertain' }
   | { kind: 'phase10ReturnHome' }
   | { kind: 'phase10HomeEvidence' }
-  | { kind: 'phase10HomeEstimated' };
+  | { kind: 'phase10HomeEstimated' }
+  /** 13B: brief, optional curiosity (a doorway chosen, an unknown object probed). No mood change. */
+  | { kind: 'phase10Curious' };
 
 export type Reaction = {
   sound?: { recipe: RecipeName; score: Score };
@@ -68,6 +70,7 @@ function plan(event: ExpressionEvent): Plan {
     case 'phase10Uncertain': return { recipe: 'confused', flash: COLORS.confused, flashMs: 500, mood: { kind: 'lost' } };
     case 'phase10ReturnHome': return { recipe: 'curious', flash: COLORS.relief, flashMs: 400 };
     case 'phase10HomeEvidence': return { recipe: 'chirpHappy', flash: COLORS.happy, flashMs: 700, gesture: 'nod', mood: { kind: 'explorationDone' } };
+    case 'phase10Curious': return { recipe: 'curious', intensity: 0.4, flash: COLORS.curious, flashMs: 250 };
     case 'phase10HomeEstimated': return { recipe: 'relief', flash: COLORS.relief, flashMs: 500, mood: { kind: 'goalReached' } };
   }
 }

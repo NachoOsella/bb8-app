@@ -79,7 +79,7 @@ const styles = StyleSheet.create({
   slot: { gap: space.sm },
   marks: { flexDirection: 'row', gap: space.sm },
   key: {
-    flex: 1, maxWidth: 96, minHeight: control.height, alignItems: 'center', justifyContent: 'center',
+    flex: 1, minHeight: control.height, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: colors.stroke, borderRadius: radius.control,
   },
   down: { backgroundColor: colors.raisedHigh },

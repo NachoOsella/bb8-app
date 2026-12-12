@@ -81,6 +81,8 @@ type StageFit = { pad: number; gap: number; speedName: boolean; markCaption: boo
 /** From roomy to tight: each step gives up a little more for the readings or the task card. */
 const FITS: readonly StageFit[] = [
   { pad: space.lg, gap: space.lg, speedName: true, markCaption: true },
+  // Spacing gives way before a name does, so "Top speed" does not come and go with Record.
+  { pad: space.md, gap: space.md, speedName: true, markCaption: true },
   { pad: space.lg, gap: space.lg, speedName: false, markCaption: true },
   { pad: space.md, gap: space.md, speedName: false, markCaption: true },
   { pad: space.md, gap: space.md, speedName: false, markCaption: false },
@@ -99,8 +101,8 @@ function fitStage(stage: number, recording: boolean, wanted: number, needed: num
 /**
  * The stage, in fixed slots so nothing shifts when something appears: readings (or the task card
  * while BB-8 drives itself) at the top, then the recording marks and the top speed, both close to
- * the thumbs. When room runs short (a banner, a short phone) the spacing, the "Top speed" name and
- * the marks' line give way first, so the readings or the card keep their place.
+ * the thumbs. When room runs short (a banner, a short phone) the spacing, then the "Top speed" name
+ * and the marks' line give way first, so the readings or the card keep their place.
  */
 function DriveStage() {
   const runtime = useRuntime();

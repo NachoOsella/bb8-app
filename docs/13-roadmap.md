@@ -209,7 +209,7 @@ Everything in Phase 11 runs only inside the Phase 10 opt-in.
 | 11D | Loop closure, diagnostic by default; arrival honesty (ADR-037) | ✓ (diagnostic; no pose correction) | ✓ | — | — |
 | 11E | Robust wall fits, evidence points (ADR-038) | ✓ (evidence path not wired to runtime or `mission.ts`) | ✓ | — | — |
 | 11F | `RecoveryLadder` (ADR-039) | ✓ | ✓ | — | — |
-| 12A | Spatial policy v2 contract, TS inference, PyTorch mirror, export (ADR-040) | ✓ (no v2 trainer, no v2 observation builder) | — | — | — |
+| 12A | Spatial policy v2 contract, TS inference, PyTorch mirror, export (ADR-040) | ✓ (v2 builder, trainer, DAgger warm start and evaluator variant; smoke runs only) | — | — | — |
 | 12B | DAgger, selective tutor, PPO diagnostics (ADR-040) | ✓ | diagnostics only | — | — |
 | 12C | `TruthLayout`, separated seeds, 8 families (ADR-041) | ✓ | ✓ | — | — |
 | 13A | Physical calibration sessions A–D ([protocol](manual-tests/phase-13a-calibration.md)) | protocol only | — | — | — |

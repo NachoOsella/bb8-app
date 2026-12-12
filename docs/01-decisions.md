@@ -584,8 +584,14 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Rejected alternatives:**
   - *Extend the v1 vector in place:* would silently invalidate existing artifacts.
   - *More PPO iterations on v1:* the previous run plateaued without improving mission outcomes.
-- **Consequences:** v2 has no trained weights and no evaluator variant; DAgger has not been run at
-  scale. A v2 observation builder in `brain/autonomy/` and an evaluator variant are pending.
+- **Consequences:** v2 has no trained weights; DAgger has not been run at scale.
+- **Update (2026-12-12, tooling complete):** `brain/autonomy/spatialObservationV2.ts` is the single
+  v2 observation builder (patch frame `robot` by default), used by the bridge (`obs: "v2"`) and the
+  `spatial-v2` evaluator variant. `train_policy.py --policy-version 2` trains v2 with BC → DAgger →
+  PPO; DAgger is warm-started from BC, collects on all workers and handles v1 and v2.
+  `check_artifacts.ts` checks v2 parity; `retrain_v2.sh` is the recipe and reuses a finished v1
+  geometry model. `Phase10Explore` only gained a read-only `lastDecisionContext`; behavior is
+  unchanged and nothing loads v2 at runtime. Only smoke runs exist (doc 24 §8.4).
 - **Affected docs:** 02, 13, 24, 26.
 
 ## ADR-041 — Polygon truth layouts, separated seeds and causal mission diagnostics

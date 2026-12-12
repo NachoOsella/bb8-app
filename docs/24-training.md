@@ -12,8 +12,9 @@ tooling, and pure-TypeScript runtime inference for:
    wall probability, wall tangent orientation, corners, openings, isolated obstacles, and
    calibrated uncertainty.
 
-> **Phase 12A/12B (ADR-040):** the spatial policy v2 contract, its inference, DAgger and PPO
-> diagnostics are in §8. They are tooling only; no v2 or DAgger model has been trained.
+> **Phase 12A/12B (ADR-040):** the spatial policy v2 contract, its observation builder, trainer,
+> DAgger, evaluator variant and the `retrain_v2.sh` recipe are in §8. Only smoke runs have been
+> made; no v2 or DAgger model has been trained.
 
 > **Status:** [Offline training and results](26-phase10-training-record.md). Research weights were
 > trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android
@@ -112,13 +113,15 @@ repository root as a pool of long-lived worker processes speaking newline-delimi
 stdin/stdout:
 
 - **Reset (Python → Bun):**
-  `{"cmd":"reset","seed":0..999999,"stage":1..10,"split":"train"|"val"|"test","teacher"?:true}`
+  `{"cmd":"reset","seed":0..999999,"stage":1..10,"split":"train"|"val"|"test","teacher"?:true,"obs"?:"v1"|"v2","orientation"?:"robot"|"world"}`
   Passing `"teacher": true` enables counterfactual lookahead teacher labels during BC.
+  `"obs": "v2"` (or `BB8_PHASE10_OBS=v2`) adds the spatial policy v2 observation (§8.1).
 - **Step (Python → Bun):**
   `{"cmd":"step","action":0..11}` (must satisfy `mask[action] === 1`).
 - **Frame (Bun → Python):**
   `{"features":number[304],"mask":number[12],"privileged":number[8],"teacher":number,"reward":number,"dt":number,"done":boolean,"success":boolean,"metrics":object}`
-  where `dt` is elapsed macro-action duration in seconds (`>= 0`).
+  where `dt` is elapsed macro-action duration in seconds (`>= 0`). With `obs` v2, decision frames
+  also carry `"obsV2"`: 8,644 little-endian float32 values in base64 (§8.1).
 - **Transition alignment:** `reset` returns `frame_0` (first decision state, or an immediate
   terminal frame with `done: true` if no decision occurs). Sending `step(action_t)` produces
   `frame_{t+1}` carrying the transition `reward`, duration `dt` (s), and `done` flag for taking
@@ -435,15 +438,43 @@ Export a checkpoint and check it:
 "$PYTHON" tools/ml/phase10/export.py verify tools/ml/artifacts/phase10-spatial-policy-v2
 ```
 
-Pending: `train_policy.py` does not train v2 yet, no app code builds the v2 patch, candidate or graph
-features from `Phase10Explore`, and `evaluate.ts` has no v2 variant.
+**Observation builder.** `app/src/brain/autonomy/spatialObservationV2.ts`
+(`SpatialObservationV2Builder`) is the only code that builds v2 observations. `mission.ts` calls it
+inside the `decide` callback (option `observationV2`) with the plan `Phase10Explore` just made
+(`lastDecisionContext`: candidates, pose, time, grid, cost-map resolution) and the 304-value v1
+vector after geometry hints. The bridge, the evaluator and any app consumer therefore see the same
+bytes. Sources, all robot-side (never simulator truth):
+
+| Part | Source |
+|---|---|
+| Patch ch. 0–2 | live log-odds grid: `|l| ≤ 0.15` is unknown; occupied = `2(σ(l)−½)` for `l > 0`, free = `2(½−σ(l))` for `l < 0` |
+| Patch ch. 3 | `SessionMemory` visit cells (0.25 m, splatted 3×3), weight `count/3`, 60 s half-life |
+| Patch ch. 4–7 | trusted breadcrumbs; untraversed opening hypotheses and wall gaps (×0.5); contacts (0.25 each) and failed attempts; reliable references (120 s half-life) |
+| Globals | v1 `features[0..15]` |
+| Candidates | one-hot and shared scalars copied from the v1 slot (so geometry hints carry over); route length and turns (> 30°) from the A* waypoints; route cost `cost × res`; `etaLog` from travel time, uncertain without a route or with uncertainty > 0.5; return risk `(travel + home cost) / remaining`; pending work of the candidate's zone (1 for an unexplored opening or gap); failed attempts near the target; uncertainty reduction `1 − confidence` for localization actions; hypothesis confidence |
+| Graph | passages of the active zone sorted by distance (rejected ones skipped); summary over pending zones not adjacent to the active one |
+
+The patch frame defaults to `robot` (candidate bearings are robot-relative); `--patch-orientation world`
+trains the alternative and is recorded in the artifact as `patchOrientation`. The packed layout is
+`[patch 8192 | globals 16 | candidates 384 | mask 12 | graph 32 | graph mask 4 | summary 4]`
+(`SPATIAL_V2_PACKED_LAYOUT`, mirrored by `SPATIAL_V2_PACKED_OFFSETS` in `models.py`). Building it adds
+no measurable time to a mission. A critical test checks bit-identical rebuilds and that slot `k`
+carries candidate `k`. `bun run check:phase10` replays one bridge episode twice with each observation
+version and checks that v2 frames equal v1 frames plus `obsV2`.
+
+`SpatialPolicyV2Packed` and `PrivilegedCriticV2Packed` (`models.py`) give the v2 actor and critic the
+v1 trainer interface over packed observations; their state-dict keys equal the exported classes.
 
 ### 8.2 Sequence-preserving DAgger (`dagger.py`)
 
 ```bash
 "$PYTHON" tools/ml/phase10/dagger.py --run-dir tools/ml/runs/phase10/dagger/<name> \
-  --rounds 4 --schedule 0.5,0.25,0.1,0.0 --episodes-per-round 24 --epochs-per-round 6 --seed 12
+  --rounds 4 --schedule 0.5,0.25,0.1,0.0 --episodes-per-round 24 --epochs-per-round 6 --seed 12 \
+  --workers 4 --init-checkpoint <policy-run>/bc.pt [--policy-version 2]
 ```
+
+Inside a training run, `train_policy.py --dagger-rounds N` runs the same rounds on the BC actor
+before PPO (§8.4).
 
 Each round runs the student through the Bun bridge on curriculum stages 1–10. At every decision it
 records the student choice, the tutor choice and the executed one; the tutor is executed with the
@@ -455,9 +486,12 @@ success, coverage, true home and precision minus contacts and false homes. The b
 are tagged `dagger_off_policy` and `ppoOnPolicyEligible: false`; `assert_not_ppo_on_policy` refuses them
 as PPO rollouts. `dagger_report.json` has the per-round history.
 
-Limits of the current code: the actor is the v1 `Phase10PolicyGRU`, initialised from scratch (no BC
-warm start is loaded); collection uses only the first bridge worker; the tutor is the default
-ray-cast tutor of `mission.ts` (selective branching needs the lookahead teacher).
+The actor is the v1 GRU or the packed v2 policy, warm-started from a BC checkpoint
+(`--init-checkpoint`, or the live BC actor inside `train_policy.py`); without one it starts from scratch.
+Collection uses every bridge worker in parallel through the `mix` rollout mode of
+`collect_episodes`. The selected round is the best mission score among rounds that pass the safety
+screen, or the best overall if none does (`bestPassesSafety: false` in the report). The tutor is
+still the default ray-cast tutor of `mission.ts` (selective branching needs the lookahead teacher).
 
 ### 8.3 PPO diagnostics
 
@@ -469,3 +503,59 @@ Runs without PyTorch. It checks relative policy entropy (`H / log(legal count)`,
 single-option states), per-stage p10/p50/p90 and share of each reward component, the split between
 guided-prefix, padding, forced and genuine autonomous steps, and the DAgger invariants above. Without
 `--diagnostics-only` it also runs the existing PyTorch checks.
+
+### 8.4 Training v2 (`train_policy.py --policy-version 2`, `retrain_v2.sh`)
+
+`train_policy.py --policy-version 2` reuses the v1 pipeline: BC on the fast tutor, optional DAgger
+(`--dagger-rounds`, schedule `--dagger-schedule`), then recurrent PPO with the 10-stage curriculum,
+time-discounted GAE, the KL anchor (the DAgger actor when DAgger ran, else BC), held-out validation
+with `--val-patience`, `last.pt`/`best.pt`, `log.jsonl` (PPO iterations plus one `"phase": "dagger"`
+line per round) and `summary.json` (now with `dagger` and `policyVersion`). `--resume` continues from
+`last.pt`, or from a finished `dagger.pt` or `bc.pt`. The rollout contract adds
+`policyVersion`, `bridgeVersion: 2`, `preprocessingHash`, `patchOrientation` and `useGraph`
+(`--no-graph` is the S1 ablation). Export goes through `export_spatial_policy_v2`, gates `pending`.
+
+The recipe reuses the geometry model of a finished v1 run instead of retraining it:
+
+```bash
+# from the repository root, after `bash tools/ml/phase10/retrain.sh train <v1-name>` finished
+V1_RUN=tools/ml/runs/phase10/<v1-name> bash tools/ml/phase10/retrain_v2.sh train <name>
+bash tools/ml/phase10/retrain_v2.sh resume <name>   # after an interruption
+bash tools/ml/phase10/retrain_v2.sh test <name>     # once, after validation is reviewed
+```
+
+`MAP_DIR` (and optionally `GRU_DIR`) can name the artifacts instead of `V1_RUN`, e.g. the record-26
+pair `tools/ml/reports/phase10/{map-completer-v2,phase10-policy}`. Everything goes to
+`tools/ml/runs/phase10-v2/<name>/`: copied `map/` (and `gru/`), `runs/policy/` checkpoints and logs,
+`policy/` artifact, `validation*.json`, `frozen.sha256` (map, policy and GRU hashes) and, after `test`,
+`test*.json`. Defaults: 160 BC episodes, 4 DAgger rounds of 24 episodes, up to 200 PPO iterations of
+24 episodes, validation every 5 with patience 10, `WORKERS=4`, `THREADS=2`. Validation pairs
+`heuristic`, `gru` (when the v1 policy is available) and `spatial-v2` on seeds 300–305 and is
+summarized against both `heuristic` and `gru`; `test` uses seeds 400–423.
+
+The `spatial-v2` evaluator variant:
+
+```bash
+bun tools/ml/phase10/evaluate.ts --spatial-policy <run>/policy --map <run>/map --policy <run>/gru \
+  --variants heuristic,gru,spatial-v2 --episodes 6 --seed-start 300 --out report.json
+```
+
+It refuses a `--map` other than the one recorded at training, and counts failed steps (heuristic
+fallback) in `spatialPolicyFallbacks`.
+
+**Smoke and runtime (2026-12-12, Intel Core Ultra 9 288V, 8 cores, CPU only).** 
+- End-to-end recipe smoke: `retrain_v2.sh train` with the record-26 map and GRU,
+  `TRAIN_ARGS` = 4 BC episodes, 2 DAgger rounds of 4, 2 PPO iterations of 4, and `VAL_EPISODES=2`:
+  **149 s** wall. Training 40 s (BC 3 s, DAgger 23 s, PPO about 1 s per iteration plus one
+  validation), both `check_artifacts.ts` passes (map, and v2 with max relative error 5e-8), then
+  60 validation missions (3 variants × 10 stages × 2) in about 100 s, 0 spatial-v2 fallbacks.
+- Full-size pieces, `WORKERS=4 THREADS=2`: BC on 24 episodes with 12 epochs 25 s; one DAgger round
+  of 24 episodes 27 s (16 s collection); PPO iterations of 24 episodes at stage 6 **6–10 s**
+  (5–8.5 s rollout, 1.3 s update); one validation check (12 stage + 20 full episodes) 47 s.
+- Rough full-run estimate: BC 160 about 3 min, DAgger 4 rounds a few minutes (rounds grow with the
+  buffer), PPO about 100 s per 5 iterations including validation, so roughly **1–2 h** for 200
+  iterations (less if patience stops it; more if later stages lengthen episodes), plus about 5 min
+  of validation missions. Packed v2 observations cost 34.6 KB per decision in memory: about 0.5 GB
+  for 160 BC episodes and up to about 2 GB for a full 512-episode DAgger buffer.
+- In a separate check, logits of the exported smoke model on six real bridge observations matched
+  between PyTorch and TypeScript within 5e-8 relative error.

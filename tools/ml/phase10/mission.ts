@@ -1,8 +1,9 @@
 import { GeometryHints } from '../../../app/src/brain/autonomy/GeometryHints';
 import { Phase10Explore } from '../../../app/src/brain/autonomy/Phase10Explore';
+import { SpatialObservationV2Builder } from '../../../app/src/brain/autonomy/spatialObservationV2';
 import type { CandidateTrace, DecisionTrace } from '../../../app/src/brain/autonomy/types';
 import type { Phase10MapCompleterModel } from '../../../app/src/brain/ml/phase10Index';
-import type { Phase10Decide } from '../../../app/src/shared/phase10';
+import type { Phase10Decide, Phase10SpatialOrientation } from '../../../app/src/shared/phase10';
 import { wrapRad } from '../../../app/src/shared/angles';
 import { CHUNK_SIZE } from '../../../app/src/brain/map/ChunkedGrid';
 import { LOG_ODDS_SCALE } from '../../../app/src/shared/mapPalette';
@@ -313,6 +314,8 @@ export type Frame = {
   success: boolean;
   metrics: Record<string, number>;
   diagnostics?: MissionDiagnostics;
+  /** Packed Spatial Policy v2 observation (SPATIAL_V2_PACKED_LAYOUT), only when `observationV2` is set. */
+  obsV2?: Float32Array;
 };
 
 export function bestCandidate(features: ArrayLike<number>, mask: ArrayLike<number>) {
@@ -769,6 +772,8 @@ export type MissionOptions = {
   useUnifiedHomePlan?: boolean;
   /** When true, attach raw DecisionTrace[] inside final frame diagnostics (disabled by default to keep JSON compact). */
   includeDecisionTraces?: boolean;
+  /** Also build the Spatial Policy v2 observation for every decision frame (true = default 'robot' patch frame). */
+  observationV2?: boolean | Phase10SpatialOrientation;
 };
 
 /** Progress is a potential difference. Repainting/revisiting the same wall cannot accumulate credit.
@@ -1262,6 +1267,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
     return result;
   }
 
+  const v2Builder = options.observationV2 ? new SpatialObservationV2Builder() : undefined;
   if (!options.classic && !options.baseline) {
     config.start = (controller, getView) => {
       const decide: Phase10Decide = (state, mask) => {
@@ -1271,6 +1277,24 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
         const step = frame(view, false);
         step.features = Array.from(features);
         step.mask = Array.from(mask);
+        if (v2Builder) {
+          const context = exploreRef?.lastDecisionContext;
+          if (!context) throw new Error('Spatial v2 observation needs the Phase 10 decision context');
+          v2Builder.build({
+            pose: context.pose,
+            nowMs: context.nowMs,
+            grid: context.grid,
+            memory: exploreRef!.memory,
+            hypotheses: exploreRef!.hypotheses,
+            v1Features: features,
+            mask,
+            candidates: context.plan.candidates,
+            remainingS: context.plan.remainingS,
+            costMapRes: context.costMapRes,
+            orientation: typeof options.observationV2 === 'string' ? options.observationV2 : undefined,
+          });
+          step.obsV2 = v2Builder.pack();
+        }
         const justEnteredRoom = liveVisitedZones.size > lastDecisionVisitedCount;
         lastDecisionVisitedCount = liveVisitedZones.size;
         const tutorResult = selectPrivilegedTutorAction({

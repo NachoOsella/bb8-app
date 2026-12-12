@@ -96,16 +96,20 @@ def compute_multitask_loss(
         * o_mask
     ).sum() / o_cells
 
-    # 3. Corner, opening, isolated-obstacle BCE heads
-    l_corner = (
-        F.binary_cross_entropy_with_logits(corner_logit, batch['corner'], reduction='none', pos_weight=corner_pos_weight) * mask
-    ).sum() / cells
-    l_opening = (
-        F.binary_cross_entropy_with_logits(opening_logit, batch['opening'], reduction='none', pos_weight=opening_pos_weight) * mask
-    ).sum() / cells
-    l_isolated = (
-        F.binary_cross_entropy_with_logits(isolated_logit, batch['isolated'], reduction='none', pos_weight=isolated_pos_weight) * mask
-    ).sum() / cells
+    # Focus on missed positives and confusing negatives. Empty crops still penalize false alarms.
+    def rare_loss(logit: torch.Tensor, name: str, weight: torch.Tensor) -> torch.Tensor:
+        target = batch[name]
+        prob = logit.sigmoid()
+        bce = F.binary_cross_entropy_with_logits(logit, target, reduction='none', pos_weight=weight)
+        focal = (bce * (prob - target).square() * mask).sum() / cells
+        positives = (target * mask).sum()
+        overlap = (prob * target * mask).sum()
+        dice = 1 - (2 * overlap + 1) / ((prob * mask).sum() + positives + 1)
+        return focal + 0.25 * dice * (positives > 0)
+
+    l_corner = rare_loss(corner_logit, 'corner', corner_pos_weight)
+    l_opening = rare_loss(opening_logit, 'opening', opening_pos_weight)
+    l_isolated = rare_loss(isolated_logit, 'isolated', isolated_pos_weight)
 
     # 4. Calibrated predictive uncertainty head predicting stop-grad absolute wall error |p - y|
     with torch.no_grad():
@@ -209,7 +213,11 @@ class BinaryCalibrationAccumulator:
                         'recall': float(rec),
                         'fpr': float(fpr),
                     }
+        # Binned average precision, independent of any deployment threshold.
+        ap = float(np.sum(self.hist_pos.astype(np.float64) * tp / np.maximum(1, tp + fp)) / max(1, positives))
         return {
+            'positives': positives,
+            'averagePrecision': ap if positives else None,
             'count': self.count,
             'ece': self.ece(),
             'brier': self.brier_sum / max(1, self.count),
@@ -543,11 +551,16 @@ def train(args: argparse.Namespace) -> None:
     if args.train_split != 'train' or args.val_split != 'val':
         raise SystemExit('Use train and val for fitting. Reserve test for --evaluate.')
     train_data = MapV1ShardDataset(data_dir / args.train_split, args.max_samples)
+    if train_data.exact_passages != val_data.exact_passages:
+        raise ValueError('Use the same passage label schema for train and val')
+    contract = {'lossVersion': 2, 'exactPassages': train_data.exact_passages}
     train_info, val_info = train_data.describe(), val_data.describe()
     print(f'train: {train_info}\nval:   {val_info}', flush=True)
 
     run_dir = Path(args.runs_dir) / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
+    if not args.resume and (run_dir / 'last.pt').exists():
+        raise FileExistsError('Use a fresh map run name or --resume last')
     model = MapCompleterV2()
     init_hash = initialize_from_v1(model, args.init_v1) if args.init_v1 else None
     if init_hash:
@@ -563,6 +576,8 @@ def train(args: argparse.Namespace) -> None:
     if args.resume:
         ckpt_path = run_dir / 'last.pt' if args.resume == 'last' else Path(args.resume)
         ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+        if ckpt.get('contract') != contract:
+            raise ValueError('Different map loss or labels. Start a fresh run.')
         if ckpt.get('initV1Sha256') != init_hash:
             raise ValueError('Resume with the original --init-v1 artifact')
         model.load_state_dict(ckpt['model'])
@@ -650,6 +665,7 @@ def train(args: argparse.Namespace) -> None:
 
         wall_s = wall_before + (time.perf_counter() - t_run)
         ckpt = {
+            'contract': contract,
             'model': model.state_dict(),
             'optimizer': optimizer.state_dict(),
             'epoch': epoch,
@@ -692,6 +708,7 @@ def train(args: argparse.Namespace) -> None:
     model.load_state_dict(best_ckpt['model'])
     model.eval()
     summary = {
+        'contract': contract,
         'runName': args.run_name,
         'epochs': args.epochs,
         'batchSize': args.batch_size,

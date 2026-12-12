@@ -20,11 +20,13 @@ export function scenario({ seed, stage, split }: Scenario) {
   const width = 2.2 + random() * 1.1;
   const height = 2.4 + random() * 1.8;
   const zones = stage < 7 ? 1 : stage === 7 ? 2 : 3;
+  const passages: { x: number; y: number; gap: number }[] = [];
   const obstacles: Obstacle[] = [];
   for (let z = 1; z < zones; z++) {
     const x = (z - 0.5) * width;
     const gap = 0.38 + random() * 0.48;
     const y = (random() - 0.5) * (height - gap - 0.8);
+    passages.push({ x, y, gap });
     obstacles.push({ type: 'rect', x, y: -height / 2, w: 0.1, h: height / 2 + y - gap / 2 },
       { type: 'rect', x, y: y + gap / 2, w: 0.1, h: height / 2 - y - gap / 2 });
   }
@@ -41,7 +43,7 @@ export function scenario({ seed, stage, split }: Scenario) {
     bounds: [[left,-height / 2],[right,-height / 2],[right,height / 2],[left,height / 2]],
   };
   return {
-    layoutSeed: id, episodeSeed, room, zones, width,
+    layoutSeed: id, episodeSeed, room, zones, width, passages,
     dynamics: stage >= 9 ? randomDynamicsForSeed(episodeSeed) : undefined,
     noise: stage === 1 ? { scaleError: 0, turnBias: 0, locatorNoise: 0, wallSlip: 0, headCollisionRate: 0 }
       : { impactDirectionNoiseDeg: stage >= 10 ? 5 + 10 * random() : stage >= 6 ? 5 * random() : 0 },

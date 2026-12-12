@@ -26,7 +26,7 @@ const TIMING_TAG = '@timing ';
 
 type Range = { start: number; end: number };
 type ShardJob = Range & { shard: number };
-type Profile = 'phase9' | 'phase10-connected-v1';
+type Profile = 'phase9' | 'phase10-connected-v1' | 'phase10-connected-v2';
 export type ShardHeader = {
   format: typeof DATASET_FORMAT; version: typeof DATASET_VERSION; featureVersion: number; split: Split; count: number;
   arrays: { name: string; dtype: string; shape: number[]; offsetBytes: number; byteLength: number }[];
@@ -67,15 +67,15 @@ export async function writeShard(split: Split, job: ShardJob, dir: string, profi
   const total: LayoutStats & { layouts: number } = { layouts: 0, episodes: 0, snapshots: 0, kept: 0, noScored: 0, misaligned: 0, simMs: 0 };
   for (let index = job.start; index < job.end; index++) {
     // Keep both doorway counts without removing any of the six original layout families.
-    const connected = profile === 'phase10-connected-v1' && index % 7 < 2
-      ? scenario({ seed: index, stage: index % 7 === 0 ? 7 : 8, split }).room : undefined;
+    const connected = profile !== 'phase9' && index % 7 < 2
+      ? scenario({ seed: index, stage: index % 7 === 0 ? 7 : 8, split }) : undefined;
     const stats = layoutSamples(layoutSeed(split, index), sample => {
       inputs.push(new Uint8Array(sample.inputs.slice().buffer));
       targets.push(sample.targets.slice());
       masks.push(sample.mask.slice());
       const { inputs: _i, targets: _t, mask: _m, alignment, ...meta } = sample;
       samples.push({ ...meta, alignment: Math.round(alignment * 1000) / 1000 });
-    }, SAMPLER.minAlignment, connected);
+    }, SAMPLER.minAlignment, connected?.room, profile === 'phase10-connected-v2' ? connected?.passages ?? [] : undefined);
     total.layouts++;
     for (const key of ['episodes', 'snapshots', 'kept', 'noScored', 'misaligned', 'simMs'] as const) total[key] += stats[key];
   }
@@ -143,14 +143,14 @@ async function main(): Promise<void> {
   });
   if (values.help || !values.split || !values.layouts) {
     console.log('bun tools/ml/map-completion/generate.ts --split train|val|test --layouts 0:4000 ' +
-      '[--out tools/ml/data/map-completion] [--workers 4] [--shard-size 2000] [--profile phase9|phase10-connected-v1] [--resume]');
+      '[--out tools/ml/data/map-completion] [--workers 4] [--shard-size 2000] [--profile phase9|phase10-connected-v1|phase10-connected-v2] [--resume]');
     return;
   }
   if (!isSplit(values.split)) throw new Error('Expected --split train, val or test');
   if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) throw new Error('This generator writes native Float32; it needs a little-endian host');
   const split = values.split;
   const profile = values.profile;
-  if (profile !== 'phase9' && profile !== 'phase10-connected-v1') throw new Error('Unknown layout profile');
+  if (profile !== 'phase9' && profile !== 'phase10-connected-v1' && profile !== 'phase10-connected-v2') throw new Error('Unknown layout profile');
   const range = parseRange(values.layouts);
   const workers = Math.max(1, Math.floor(Number(values.workers)));
   const shardSize = Math.floor(Number(values['shard-size']));

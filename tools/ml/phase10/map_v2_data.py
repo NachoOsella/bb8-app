@@ -11,7 +11,7 @@ Derived targets per 64x64 crop (all pure NumPy, deterministic):
   - wall_sin2:    sin(2 * wall_tangent_angle) on truth wall surfaces
   - orient_mask:  1 on truth wall-surface cells with well-defined Sobel gradient
   - corner:       1 on wall-surface cells with strong 2D structure-tensor corner response
-  - opening:      1 on truth-free cells inside narrow doorway/gap throats (3..14 cells wide)
+  - opening:      simulator passage cells for connected-v2, raster gap proxy on legacy data
   - isolated:     1 on solid components not touching crop border with bounded area (<= 196 cells)
 
 CLI inspection (no training, read-only):
@@ -81,6 +81,12 @@ def _open_shard(header_path: Path) -> Shard:
         for row in samples
     ):
         raise SystemExit(f'{where}: missing or out-of-split layout seeds')
+    exact = header.get('generator', {}).get('profile') == 'phase10-connected-v2'
+    for row in samples:
+        cells = row.get('passageCells')
+        if exact != ('passageCells' in row) or (exact and (not isinstance(cells, list) or
+                any(type(k) is not int or not 0 <= k < SIZE * SIZE for k in cells))):
+            raise ValueError(f'{where}: corrupt passage labels')
     arrays = header.get('arrays', [])
     if [a.get('name') for a in arrays] != [e[0] for e in EXPECTED_ARRAYS]:
         raise SystemExit(f'{where}: unexpected array layout')
@@ -119,6 +125,10 @@ class MapV1ShardDataset:
             raise SystemExit(f'no shards found in {split_dir} (run tools/ml/map-completion/generate.ts first)')
         self.split_dir = split_dir
         self.shards = [_open_shard(h) for h in headers]
+        modes = {'passageCells' in row for shard in self.shards for row in shard.samples}
+        if len(modes) != 1:
+            raise ValueError('Mixed or missing passage label schemas')
+        self.exact_passages = modes.pop()
         index: list[tuple[int, int]] = []
         for s_idx, shard in enumerate(self.shards):
             index.extend((s_idx, i) for i in range(shard.count))
@@ -163,6 +173,7 @@ class MapV1ShardDataset:
         out: dict[str, Any] = {
             'samples': len(self),
             'shards': len(self.shards),
+            'exactPassages': self.exact_passages,
             'layouts': len(set(seeds)),
             'categories': categories,
         }
@@ -419,7 +430,13 @@ def build_multitask_batch(
         sin2[i] = mt.wall_sin2
         orient_mask[i] = mt.orient_mask
         corner[i] = mt.corner
-        opening[i] = mt.opening
+        if dataset.exact_passages:
+            idx = indices[i]
+            row = dataset.shards[dataset.shard_of[idx]].samples[dataset.local_of[idx]]
+            opening[i].fill(0)
+            opening[i].flat[row['passageCells']] = 1
+        else:
+            opening[i] = mt.opening
         isolated[i] = mt.isolated
 
     return {

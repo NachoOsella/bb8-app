@@ -38,7 +38,7 @@ Pure functions in `expression/mood.ts` (no tests: validate by listening, under t
 
 ## Synthesized sounds
 
-Library: `react-native-audio-api` (Software Mansion, 1.x as of December 2026), which implements the **Web Audio API** in React Native. It is installed only in **Phase 8** (ADR-017). Because the API is standard Web Audio, a recipe can also be auditioned by opening a standalone HTML file in a PC browser for quick iteration, but final validation is on the phone (Expression screen).
+Library: `react-native-audio-api` (Software Mansion, 1.x as of December 2026), which implements the **Web Audio API** in React Native. It is installed only in **Phase 8** (ADR-017). Because the API is standard Web Audio, a recipe can also be auditioned by opening a standalone HTML file in a PC browser for quick iteration, but final validation is on the phone (Personality sheet).
 
 **No samples from the original app or films** (ADR-012).
 
@@ -127,8 +127,8 @@ Gestures move the robot and shake the accelerometer. While an animation is activ
 - Only events the default runtime emits are used: connect, collision, `NewObstacle`, `KnownObstacleHit` (mood only), re-anchor, GoTo arrival, exploration complete, autonomy failure, low battery and disconnect; `Lost`/`Relocalized` only with the opt-in SLAM mapper. The event table is in ADR-027.
 - `headingDelta` in a gesture is relative to the heading when the gesture began, and every gesture ends facing there with `stop`. `nod` is two short pushes forward (the head bobs as the carriage starts and stops), not forward and back: rolling backwards would turn BB-8 around first. `bow` and dances are not implemented.
 - A sound arriving within 400 ms of the last one plays only if it ranks higher, and replaces it.
-- Light flashes restore the Setup color (or off). Gestures after events happen only when the robot has just stopped and the user is not driving.
-- The Expression screen of this doc is the **Personality** sheet, opened from Setup.
+- Light flashes restore the LED color picked in the Menu (or off). Gestures after events happen only when the robot has just stopped and the user is not driving.
+- The Expression screen of this doc is the **Personality** sheet, opened from a row in the Menu (Back returns there; it closes to the Menu when the connection ends). Its context line reads *BB-8 feels {mood}*. **Reactions** holds switches for Sounds, Light flashes and Gestures after autonomy, and Volume (− / + in 10 % steps, shown only while sounds can play). **Try a sound** and **Try a gesture** are quiet chips under them (scroll-safe, so a scroll never plays one): sound chips are disabled when the build has no audio; a gesture's chip is cream while it plays and a second tap stops it. Gestures move BB-8 only when the user is not driving and the map shows room; otherwise they only light up and sound (doc 09, ADR-048).
 
 ## Phase 13B: expression synchronized to autonomy decisions
 
@@ -161,7 +161,7 @@ The runtime logs every cue as `{ k: 'diag', what: 'phase10-cue', detail: { cue, 
 
 ## Tests
 
-Under doc 12 policy, mood, recipes, and gestures **have no tests**; validate by listening and viewing them on the phone's Expression screen. Only these are critical:
+Under doc 12 policy, mood, recipes, and gestures **have no tests**; validate by listening and viewing them on the phone's Personality sheet. Only these are critical:
 
 - **Canceling an animation always ends with `stop`** (safety).
 - **Collisions during an animation do not reach SLAM** (one brain test; otherwise the map fills with ghost obstacles).

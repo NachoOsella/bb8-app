@@ -21,6 +21,8 @@ export type WallSegmentHypothesis = {
   supportCount: number;
   confidence: number;
   lastSeenMs: number;
+  /** Optional robust normal residual RMS (m) from weighted orthogonal PCA fit. */
+  residualRmsM?: number;
 };
 
 export type CornerHypothesis = {
@@ -57,6 +59,10 @@ export type OpeningHypothesis = {
   widthM: number;
   traversed: boolean;
   confidence: number;
+  /** Conservative [minWidthM, maxWidthM] interval accounting for endpoint uncertainty. */
+  spanIntervalM?: readonly [number, number];
+  /** Total supporting contacts across the framing wall segment(s). */
+  supportingContactCount?: number;
 };
 
 export type IsolatedObstacleHypothesis = {
@@ -67,6 +73,12 @@ export type IsolatedObstacleHypothesis = {
   cellCount: number;
   unknownNeighborCount: number;
   inspected: boolean;
+  /** Radial RMS spread (m) of occupied cells around center. */
+  spreadM?: number;
+  /** Unit-circle bearings (rad) around the obstacle with verified free passable clearance. */
+  passableDirectionsRad?: readonly number[];
+  /** Number of supporting contacts near this compact obstacle. */
+  supportingContactCount?: number;
 };
 
 /**
@@ -111,10 +123,10 @@ export class StructureHypotheses {
 
   /** Re-infers structural hypotheses deterministically from contacts and read-only grid. */
   sync(grid: ChunkedGrid, memory: SessionMemory, frontiers: readonly Waypoint[], nowMs: number): void {
-    this.inferWallsFromContacts(memory.recentContacts);
+    this.inferWallsFromContacts(memory.recentContacts, grid, memory);
     this.inferCorners(memory, nowMs);
-    this.inferGapsAndOpenings(grid);
-    this.inferIsolatedObstacles(grid);
+    this.inferGapsAndOpenings(grid, memory);
+    this.inferIsolatedObstacles(grid, memory);
     this.updateCoverageProgress(grid, frontiers, memory);
     this.promoteReliableWallReferences(memory, nowMs);
   }
@@ -183,18 +195,26 @@ export class StructureHypotheses {
     };
   }
 
-  // --- Wall segments from aligned spaced contacts ---
+  // --- Wall segments from aligned spaced contacts (weighted orthogonal PCA + robust IRLS) ---
 
-  private inferWallsFromContacts(contacts: readonly ContactRecord[]): void {
+  private inferWallsFromContacts(
+    contacts: readonly ContactRecord[],
+    grid: ChunkedGrid,
+    memory: SessionMemory,
+  ): void {
     type Cluster = {
+      contacts: ContactRecord[];
+      mx: number;
+      my: number;
       nx: number;
       ny: number;
+      tx: number;
+      ty: number;
       normalRad: number;
-      d: number; // line offset along normal: x*nx + y*ny
       sMin: number;
       sMax: number;
-      count: number;
       lastSeenMs: number;
+      residualRmsM: number;
     };
     const clusters: Cluster[] = [];
     const { wallLinkMaxM, wallNormalTolRad, wallLineLateralTolM, maxWallSegments } = this.params;
@@ -209,12 +229,19 @@ export class StructureHypotheses {
       for (const c of clusters) {
         const angDiff = Math.abs(wrapRad(contact.impactDirRad - c.normalRad));
         if (angDiff > wallNormalTolRad) continue;
-        const d = contact.x * c.nx + contact.y * c.ny;
-        const lateralErr = Math.abs(d - c.d);
+        const lateralErr = Math.abs((contact.x - c.mx) * c.nx + (contact.y - c.my) * c.ny);
         if (lateralErr > wallLineLateralTolM) continue;
-        const s = -contact.x * c.ny + contact.y * c.nx;
+        const s = (contact.x - c.mx) * c.tx + (contact.y - c.my) * c.ty;
         const gapAlong = s < c.sMin ? c.sMin - s : s > c.sMax ? s - c.sMax : 0;
         if (gapAlong > wallLinkMaxM) continue;
+        if (gapAlong >= 2 * grid.res) {
+          const nearS = s < c.sMin ? c.sMin : c.sMax;
+          const nearPt: Waypoint = { x: c.mx + nearS * c.tx, y: c.my + nearS * c.ty };
+          const projPt: Waypoint = { x: c.mx + s * c.tx, y: c.my + s * c.ty };
+          if (this.hasTraversedSpaceAcrossGap(grid, nearPt, projPt, c.nx, c.ny, memory)) {
+            continue;
+          }
+        }
         const err = lateralErr + 0.1 * gapAlong;
         if (err < bestErr) {
           bestErr = err;
@@ -222,51 +249,345 @@ export class StructureHypotheses {
         }
       }
       if (best) {
-        const w = best.count;
-        const d = contact.x * best.nx + contact.y * best.ny;
-        const s = -contact.x * best.ny + contact.y * best.nx;
-        best.d = (best.d * w + d) / (w + 1);
-        best.sMin = Math.min(best.sMin, s);
-        best.sMax = Math.max(best.sMax, s);
-        // Smooth normal slightly toward new contact
-        const avgNx = best.nx * w + nx;
-        const avgNy = best.ny * w + ny;
-        const norm = Math.hypot(avgNx, avgNy) || 1;
-        best.nx = avgNx / norm;
-        best.ny = avgNy / norm;
-        best.normalRad = Math.atan2(best.ny, best.nx);
-        best.count++;
+        best.contacts.push(contact);
         best.lastSeenMs = Math.max(best.lastSeenMs, contact.tMs);
+        this.refitClusterPca(best);
       } else {
-        const d = contact.x * nx + contact.y * ny;
-        const s = -contact.x * ny + contact.y * nx;
         clusters.push({
-          nx, ny, normalRad: contact.impactDirRad, d, sMin: s, sMax: s, count: 1, lastSeenMs: contact.tMs,
+          contacts: [contact],
+          mx: contact.x,
+          my: contact.y,
+          nx,
+          ny,
+          tx: -ny,
+          ty: nx,
+          normalRad: contact.impactDirRad,
+          sMin: 0,
+          sMax: 0,
+          lastSeenMs: contact.tMs,
+          residualRmsM: 0,
         });
       }
+    }
+
+    // Bounded collinear cluster merge pass: merges out-of-order segments on the same wall ONLY when
+    // no observed free/traversed space crosses the gap between them (preserves doorway discontinuities).
+    for (let pass = 0; pass < clusters.length; pass++) {
+      let merged = false;
+      for (let i = 0; i < clusters.length && !merged; i++) {
+        const a = clusters[i]!;
+        for (let j = i + 1; j < clusters.length; j++) {
+          const b = clusters[j]!;
+          if (Math.abs(wrapRad(a.normalRad - b.normalRad)) > wallNormalTolRad) continue;
+          const latAB = Math.abs((b.mx - a.mx) * a.nx + (b.my - a.my) * a.ny);
+          const latBA = Math.abs((a.mx - b.mx) * b.nx + (a.my - b.my) * b.ny);
+          if (Math.max(latAB, latBA) > wallLineLateralTolM) continue;
+
+          const b0x = b.mx + b.sMin * b.tx;
+          const b0y = b.my + b.sMin * b.ty;
+          const b1x = b.mx + b.sMax * b.tx;
+          const b1y = b.my + b.sMax * b.ty;
+          const sb0 = (b0x - a.mx) * a.tx + (b0y - a.my) * a.ty;
+          const sb1 = (b1x - a.mx) * a.tx + (b1y - a.my) * a.ty;
+          const bMin = Math.min(sb0, sb1);
+          const bMax = Math.max(sb0, sb1);
+
+          let gapAlong = 0;
+          let pA: Waypoint | undefined;
+          let pB: Waypoint | undefined;
+          if (bMax < a.sMin) {
+            gapAlong = a.sMin - bMax;
+            pA = { x: a.mx + a.sMin * a.tx, y: a.my + a.sMin * a.ty };
+            pB = { x: a.mx + bMax * a.tx, y: a.my + bMax * a.ty };
+          } else if (bMin > a.sMax) {
+            gapAlong = bMin - a.sMax;
+            pA = { x: a.mx + a.sMax * a.tx, y: a.my + a.sMax * a.ty };
+            pB = { x: a.mx + bMin * a.tx, y: a.my + bMin * a.ty };
+          }
+          if (gapAlong > wallLinkMaxM) continue;
+          if (gapAlong >= 2 * grid.res && pA && pB &&
+              this.hasTraversedSpaceAcrossGap(grid, pA, pB, a.nx, a.ny, memory)) {
+            continue;
+          }
+
+          for (const contact of b.contacts) a.contacts.push(contact);
+          a.lastSeenMs = Math.max(a.lastSeenMs, b.lastSeenMs);
+          this.refitClusterPca(a);
+          clusters.splice(j, 1);
+          merged = true;
+          break;
+        }
+      }
+      if (!merged) break;
     }
 
     // Keep segments with >= 2 spaced contacts and length >= wallLinkMinM
     const segments: WallSegmentHypothesis[] = [];
     for (const c of clusters) {
       const lengthM = c.sMax - c.sMin;
-      if (c.count < 2 || lengthM < this.params.wallLinkMinM) continue;
-      const x0 = c.d * c.nx - c.sMin * c.ny;
-      const y0 = c.d * c.ny + c.sMin * c.nx;
-      const x1 = c.d * c.nx - c.sMax * c.ny;
-      const y1 = c.d * c.ny + c.sMax * c.nx;
+      if (c.contacts.length < 2 || lengthM < this.params.wallLinkMinM) continue;
+      const x0 = c.mx + c.sMin * c.tx;
+      const y0 = c.my + c.sMin * c.ty;
+      const x1 = c.mx + c.sMax * c.tx;
+      const y1 = c.my + c.sMax * c.ty;
       segments.push({
         id: this.nextId++,
         x0, y0, x1, y1,
         nx: c.nx, ny: c.ny, normalRad: c.normalRad,
         lengthM,
-        supportCount: c.count,
-        confidence: clamp01(0.35 + 0.15 * c.count + 0.25 * Math.min(1, lengthM / 0.8)),
+        supportCount: c.contacts.length,
+        confidence: clamp01(0.35 + 0.15 * c.contacts.length + 0.25 * Math.min(1, lengthM / 0.8)),
         lastSeenMs: c.lastSeenMs,
+        residualRmsM: c.residualRmsM,
       });
     }
     segments.sort((a, b) => b.supportCount - a.supportCount || b.lengthM - a.lengthM);
     this.walls = segments.slice(0, maxWallSegments);
+  }
+
+  /**
+   * Weighted orthogonal PCA on the 2x2 contact scatter matrix with robust Huber/Tukey IRLS
+   * downweighting of normal outliers and inlier projection onto the tangent (no extrapolation).
+   */
+  private refitClusterPca(cluster: {
+    contacts: ContactRecord[];
+    mx: number;
+    my: number;
+    nx: number;
+    ny: number;
+    tx: number;
+    ty: number;
+    normalRad: number;
+    sMin: number;
+    sMax: number;
+    residualRmsM: number;
+  }): void {
+    const pts = cluster.contacts;
+    const n = pts.length;
+    if (n === 0) return;
+    if (n === 1) {
+      const p = pts[0]!;
+      cluster.mx = p.x;
+      cluster.my = p.y;
+      cluster.nx = Math.cos(p.impactDirRad);
+      cluster.ny = Math.sin(p.impactDirRad);
+      cluster.tx = -cluster.ny;
+      cluster.ty = cluster.nx;
+      cluster.normalRad = p.impactDirRad;
+      cluster.sMin = 0;
+      cluster.sMax = 0;
+      cluster.residualRmsM = 0;
+      return;
+    }
+
+    // Base weights: contact reliability + spatial redundancy damping so duplicate hits at one spot
+    // do not dominate a long wall (Section 7.1).
+    const baseW = new Array<number>(n);
+    const robW = new Array<number>(n);
+    for (let k = 0; k < n; k++) {
+      const pk = pts[k]!;
+      const quality = pk.known ? 1.2 : pk.soft ? 0.8 : 1.0;
+      let colocated = 0;
+      for (let j = 0; j < n; j++) {
+        if (distance(pk, pts[j]!) <= 0.03) colocated++;
+      }
+      baseW[k] = quality / Math.max(1, colocated);
+      robW[k] = 1;
+    }
+
+    let mx = cluster.mx;
+    let my = cluster.my;
+    let nx = cluster.nx;
+    let ny = cluster.ny;
+    let tx = cluster.tx;
+    let ty = cluster.ty;
+
+    const maxIters = n <= 2 ? 1 : 4;
+    for (let iter = 0; iter < maxIters; iter++) {
+      let wSum = 0;
+      let sumX = 0;
+      let sumY = 0;
+      let mnx = 0;
+      let mny = 0;
+      for (let k = 0; k < n; k++) {
+        const w = baseW[k]! * robW[k]!;
+        if (w <= 0) continue;
+        const p = pts[k]!;
+        wSum += w;
+        sumX += w * p.x;
+        sumY += w * p.y;
+        mnx += w * Math.cos(p.impactDirRad);
+        mny += w * Math.sin(p.impactDirRad);
+      }
+      if (wSum <= 1e-12) break;
+      mx = sumX / wSum;
+      my = sumY / wSum;
+      const meanImpactRad = Math.atan2(mny, mnx);
+
+      // Weighted 2x2 scatter matrix
+      let sxx = 0;
+      let sxy = 0;
+      let syy = 0;
+      for (let k = 0; k < n; k++) {
+        const w = baseW[k]! * robW[k]!;
+        if (w <= 0) continue;
+        const dx = pts[k]!.x - mx;
+        const dy = pts[k]!.y - my;
+        sxx += w * dx * dx;
+        sxy += w * dx * dy;
+        syy += w * dy * dy;
+      }
+      sxx /= wSum;
+      sxy /= wSum;
+      syy /= wSum;
+
+      const disc = Math.hypot(sxx - syy, 2 * sxy);
+      if (disc <= 1e-10) {
+        nx = Math.cos(meanImpactRad);
+        ny = Math.sin(meanImpactRad);
+        tx = -ny;
+        ty = nx;
+      } else {
+        // Closed-form dominant eigenvector of symmetric 2x2 scatter matrix
+        const phi = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        tx = Math.cos(phi);
+        ty = Math.sin(phi);
+        // Outward normal orthogonal to tangent with (-ny, nx) === (tx, ty)
+        nx = ty;
+        ny = -tx;
+        if (nx * mnx + ny * mny < 0) {
+          nx = -nx;
+          ny = -ny;
+          tx = -tx;
+          ty = -ty;
+        }
+        if (n === 2 && Math.abs(wrapRad(Math.atan2(ny, nx) - meanImpactRad)) > this.params.wallNormalTolRad) {
+          nx = Math.cos(meanImpactRad);
+          ny = Math.sin(meanImpactRad);
+          tx = -ny;
+          ty = nx;
+        }
+      }
+
+      if (iter + 1 >= maxIters) break;
+
+      // Normal residuals & MAD-based robust Huber/Tukey downweighting
+      const absRes = new Array<number>(n);
+      for (let k = 0; k < n; k++) {
+        const p = pts[k]!;
+        absRes[k] = Math.abs((p.x - mx) * nx + (p.y - my) * ny);
+      }
+      const sorted = [...absRes].sort((a, b) => a - b);
+      const mad = sorted[Math.floor(n / 2)]!;
+      const sigma = Math.max(0.015, 1.4826 * mad);
+      const huberK = Math.max(0.02, Math.min(0.04, 1.345 * sigma));
+      const tukeyC = Math.max(0.06, Math.min(this.params.wallLineLateralTolM * 0.9, 4.685 * sigma));
+
+      const nextRob = new Array<number>(n);
+      let nextWeightSum = 0;
+      for (let k = 0; k < n; k++) {
+        const a = absRes[k]!;
+        let rw: number;
+        if (a >= tukeyC) {
+          rw = 0;
+        } else if (a <= huberK) {
+          rw = 1;
+        } else {
+          const huber = huberK / a;
+          const u = a / tukeyC;
+          const tukey = (1 - u * u) * (1 - u * u);
+          rw = Math.min(huber, tukey);
+        }
+        nextRob[k] = rw;
+        nextWeightSum += baseW[k]! * rw;
+      }
+      if (nextWeightSum <= 1e-6) break;
+      for (let k = 0; k < n; k++) robW[k] = nextRob[k]!;
+    }
+
+    // Project inliers onto tangent for endpoints without unbounded extrapolation
+    let inlierCount = 0;
+    for (let k = 0; k < n; k++) if (robW[k]! > 0.1) inlierCount++;
+    const useInliersOnly = inlierCount >= 2;
+
+    let sMin = Infinity;
+    let sMax = -Infinity;
+    let resSqSum = 0;
+    let resWeightSum = 0;
+    for (let k = 0; k < n; k++) {
+      if (useInliersOnly && robW[k]! <= 0.1) continue;
+      const p = pts[k]!;
+      const s = (p.x - mx) * tx + (p.y - my) * ty;
+      if (s < sMin) sMin = s;
+      if (s > sMax) sMax = s;
+      const r = (p.x - mx) * nx + (p.y - my) * ny;
+      const w = baseW[k]! * Math.max(0.1, robW[k]!);
+      resSqSum += w * r * r;
+      resWeightSum += w;
+    }
+
+    cluster.mx = mx;
+    cluster.my = my;
+    cluster.nx = nx;
+    cluster.ny = ny;
+    cluster.tx = tx;
+    cluster.ty = ty;
+    cluster.normalRad = Math.atan2(ny, nx);
+    cluster.sMin = Number.isFinite(sMin) ? sMin : 0;
+    cluster.sMax = Number.isFinite(sMax) ? sMax : 0;
+    cluster.residualRmsM = resWeightSum > 0 ? Math.sqrt(resSqSum / resWeightSum) : 0;
+  }
+
+  /**
+   * Returns true if observed free space or a trusted trajectory crosses the gap between
+   * collinear wall endpoints `p0` and `p1`, providing evidence against a continuous wall.
+   */
+  private hasTraversedSpaceAcrossGap(
+    grid: ChunkedGrid,
+    p0: Waypoint,
+    p1: Waypoint,
+    nx: number,
+    ny: number,
+    memory?: SessionMemory,
+  ): boolean {
+    const gapDist = distance(p0, p1);
+    if (gapDist < 2 * grid.res) return false;
+
+    if (memory) {
+      const crumbs = memory.trustedBreadcrumbs;
+      for (let k = 1; k < crumbs.length; k++) {
+        const a = crumbs[k - 1]!;
+        const b = crumbs[k]!;
+        if (distance(a, b) > 0.8) continue;
+        if (segmentsProperlyCross(a, b, p0, p1)) return true;
+      }
+    }
+
+    const ux = (p1.x - p0.x) / gapDist;
+    const uy = (p1.y - p0.y) / gapDist;
+    const margin = grid.res;
+    const usable = Math.max(0, gapDist - 2 * margin);
+    const steps = Math.max(1, Math.ceil(usable / grid.res));
+    const isFree = (x: number, y: number): boolean =>
+      grid.get(Math.floor(x / grid.res), Math.floor(y / grid.res)) <= PLANNING_PARAMS.frontierFreeMaxL;
+    const isOcc = (x: number, y: number): boolean =>
+      grid.get(Math.floor(x / grid.res), Math.floor(y / grid.res)) > MAP_PARAMS.tauOcc;
+
+    for (let step = 0; step <= steps; step++) {
+      const s = usable <= 1e-6 ? gapDist * 0.5 : margin + (usable * step) / steps;
+      const qx = p0.x + s * ux;
+      const qy = p0.y + s * uy;
+      if (isOcc(qx, qy) || !isFree(qx, qy)) continue;
+      const beyond1Free = isFree(qx + grid.res * nx, qy + grid.res * ny);
+      const beyond2Free = isFree(qx + 2 * grid.res * nx, qy + 2 * grid.res * ny);
+      if (!beyond1Free && !beyond2Free) continue;
+      const inside1Free = isFree(qx - grid.res * nx, qy - grid.res * ny);
+      const inside2Free = isFree(qx - 2 * grid.res * nx, qy - 2 * grid.res * ny);
+      if (inside1Free || inside2Free || (beyond1Free && beyond2Free)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // --- Corners from nearly orthogonal wall segment intersections ---
@@ -346,13 +667,16 @@ export class StructureHypotheses {
 
   // --- Collinear wall gaps & openings/doorways ---
 
-  private inferGapsAndOpenings(grid: ChunkedGrid): void {
+  private inferGapsAndOpenings(grid: ChunkedGrid, memory: SessionMemory): void {
     const gaps: WallGapHypothesis[] = [];
     const openings: OpeningHypothesis[] = [];
     const {
       wallNormalTolRad, wallLineLateralTolM, gapMinM, gapMaxM, openingMinM, openingMaxM,
       openingProbeDepthM, maxWallGaps, maxOpenings,
     } = this.params;
+
+    const endpointUncertaintyM = (seg: WallSegmentHypothesis): number =>
+      grid.res * 0.5 + (seg.residualRmsM ?? 0.02) + (seg.supportCount < 3 ? 0.06 : seg.supportCount < 5 ? 0.03 : 0.01);
 
     for (let i = 0; i < this.walls.length; i++) {
       const a = this.walls[i]!;
@@ -397,11 +721,22 @@ export class StructureHypotheses {
           y: my + openingProbeDepthM * a.ny,
         };
         const unknownBeyond = this.countUnknownAround(grid, beyond, 2);
+        const traversedGap = this.hasTraversedSpaceAcrossGap(grid, bestP, bestQ, a.nx, a.ny, memory);
+        const supportingContactCount = a.supportCount + b.supportCount;
+        const spanMargin = endpointUncertaintyM(a) + endpointUncertaintyM(b);
+        const spanIntervalM: readonly [number, number] = [
+          Math.max(0, widthM - spanMargin),
+          widthM + spanMargin,
+        ];
 
-        if (widthM >= openingMinM && widthM <= openingMaxM && unknownBeyond >= 3) {
+        const qualifiesOpening =
+          widthM <= openingMaxM &&
+          ((widthM >= openingMinM && unknownBeyond >= 3) || (traversedGap && widthM >= gapMinM));
+        if (qualifiesOpening) {
           if (!openings.some(o => distance(o, mid) <= 0.35) && openings.length < maxOpenings) {
             const traversed = this.traversedOpenings.some(p => distance(p, mid) <= 0.40) ||
-              grid.get(Math.floor(beyond.x / grid.res), Math.floor(beyond.y / grid.res)) < PLANNING_PARAMS.frontierFreeMaxL;
+              grid.get(Math.floor(beyond.x / grid.res), Math.floor(beyond.y / grid.res)) < PLANNING_PARAMS.frontierFreeMaxL ||
+              (traversedGap && unknownBeyond < 3);
             openings.push({
               id: this.nextId++,
               x: mx,
@@ -410,11 +745,13 @@ export class StructureHypotheses {
               widthM,
               traversed,
               confidence: clamp01(0.45 + 0.35 * Math.min(a.confidence, b.confidence)),
+              spanIntervalM,
+              supportingContactCount,
             });
           }
         }
 
-        if (widthM >= gapMinM && widthM <= gapMaxM && Math.abs(midL) <= PLANNING_PARAMS.unknownMaxAbsL) {
+        if (widthM >= gapMinM && widthM <= gapMaxM && !traversedGap && Math.abs(midL) <= PLANNING_PARAMS.unknownMaxAbsL) {
           if (!gaps.some(g => distance(g, mid) <= 0.30) && gaps.length < maxWallGaps) {
             gaps.push({
               id: this.nextId++,
@@ -454,14 +791,31 @@ export class StructureHypotheses {
         if (unknownBeyond < 5) continue;
         if (openings.some(o => distance(o, past) <= 0.45)) continue;
         const traversed = this.traversedOpenings.some(t => distance(t, past) <= 0.40);
+        // Conservative width interval for single-jamb opening: opposite edge is unobserved
+        let clearM = 0;
+        const maxSteps = Math.ceil(openingMaxM / grid.res);
+        for (let step = 1; step <= maxSteps; step++) {
+          const sx = p.x + step * grid.res * dirX;
+          const sy = p.y + step * grid.res * dirY;
+          if (grid.get(Math.floor(sx / grid.res), Math.floor(sy / grid.res)) > MAP_PARAMS.tauOcc) break;
+          clearM = step * grid.res;
+        }
+        const unc = endpointUncertaintyM(wall);
+        const nominalWidthM = 0.50;
+        const spanIntervalM: readonly [number, number] = [
+          Math.max(0, Math.min(nominalWidthM, clearM) - unc - 0.10),
+          Math.min(openingMaxM, Math.max(nominalWidthM, clearM) + 0.25),
+        ];
         openings.push({
           id: this.nextId++,
           x: past.x,
           y: past.y,
           throughPoint: through,
-          widthM: 0.50,
+          widthM: nominalWidthM,
           traversed,
           confidence: clamp01(0.35 + 0.3 * wall.confidence),
+          spanIntervalM,
+          supportingContactCount: wall.supportCount,
         });
       }
     }
@@ -472,7 +826,7 @@ export class StructureHypotheses {
 
   // --- Isolated interior obstacles (chair legs / boxes / islands) ---
 
-  private inferIsolatedObstacles(grid: ChunkedGrid): void {
+  private inferIsolatedObstacles(grid: ChunkedGrid, memory: SessionMemory): void {
     const occupied = new Map<string, readonly [number, number]>();
     let freeCells = 0;
     let occCells = 0;
@@ -496,6 +850,7 @@ export class StructureHypotheses {
     const visited = new Set<string>();
     const results: IsolatedObstacleHypothesis[] = [];
     const { isolatedObstacleMinCells, isolatedObstacleMaxCells, isolatedObstacleMaxDiameterM, maxIsolatedObstacles } = this.params;
+    const contacts = memory.recentContacts;
 
     for (const [startKey, startCell] of occupied) {
       if (visited.has(startKey)) continue;
@@ -554,15 +909,67 @@ export class StructureHypotheses {
       const onLongWall = this.walls.some(w => w.lengthM >= 0.9 && this.pointToSegmentDist(center, w) <= 0.16);
       if (onLongWall) continue;
 
-      const inspected = this.inspectedObstacles.some(p => distance(p, center) <= 0.35);
+      const radiusM = Math.max(grid.res, diamM / 2);
+
+      // Radial RMS spread around the compact obstacle center
+      let sqDistSum = 0;
+      for (const [ci, cj] of queue) {
+        const dx = (ci + 0.5) * grid.res - cxWorld;
+        const dy = (cj + 0.5) * grid.res - cyWorld;
+        sqDistSum += dx * dx + dy * dy;
+      }
+      const spreadM = Math.max(grid.res * 0.5, Math.sqrt(sqDistSum / count));
+
+      // Verify passable directions strictly from observed free cells (never declare unknown space between legs free)
+      const passableDirectionsRad: number[] = [];
+      const probeR = radiusM + MAP_PARAMS.rRobot + grid.res;
+      const sideOffset = grid.res;
+      for (let dIdx = 0; dIdx < 8; dIdx++) {
+        const angle = (dIdx * Math.PI) / 4;
+        const ca = Math.cos(angle);
+        const sa = Math.sin(angle);
+        const px = cxWorld + probeR * ca;
+        const py = cyWorld + probeR * sa;
+        const cL = grid.get(Math.floor(px / grid.res), Math.floor(py / grid.res));
+        if (cL > PLANNING_PARAMS.frontierFreeMaxL) continue;
+        // Check lateral volume clearance perpendicular to the bearing (must be verified free, not unknown/occ)
+        const leftL = grid.get(
+          Math.floor((px - sideOffset * sa) / grid.res),
+          Math.floor((py + sideOffset * ca) / grid.res),
+        );
+        const rightL = grid.get(
+          Math.floor((px + sideOffset * sa) / grid.res),
+          Math.floor((py - sideOffset * ca) / grid.res),
+        );
+        if (leftL <= PLANNING_PARAMS.frontierFreeMaxL && rightL <= PLANNING_PARAMS.frontierFreeMaxL) {
+          passableDirectionsRad.push(angle);
+        }
+      }
+
+      let supportingContactCount = 0;
+      for (const contact of contacts) {
+        if (contact.consistent && distance(contact, center) <= radiusM + 0.12) {
+          supportingContactCount++;
+        }
+      }
+
+      // Do not force full 360-degree orbits around compact legs once multiple verified passable sides
+      // are known and remaining unknown border is small (Section 7.4).
+      const inspected =
+        this.inspectedObstacles.some(p => distance(p, center) <= 0.35) ||
+        (passableDirectionsRad.length >= 3 && unknownAdj <= 3);
+
       results.push({
         id: this.nextId++,
         x: cxWorld,
         y: cyWorld,
-        radiusM: Math.max(grid.res, diamM / 2),
+        radiusM,
         cellCount: count,
         unknownNeighborCount: unknownAdj,
         inspected,
+        spreadM,
+        passableDirectionsRad,
+        supportingContactCount,
       });
       if (results.length >= maxIsolatedObstacles) break;
     }
@@ -624,4 +1031,19 @@ export class StructureHypotheses {
     const t = Math.max(0, Math.min(1, ((p.x - seg.x0) * dx + (p.y - seg.y0) * dy) / len2));
     return Math.hypot(p.x - (seg.x0 + t * dx), p.y - (seg.y0 + t * dy));
   }
+}
+
+/** True when trajectory segment (a, b) crosses the interior of gap segment (p0, p1). */
+function segmentsProperlyCross(a: Waypoint, b: Waypoint, p0: Waypoint, p1: Waypoint): boolean {
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = p1.x - p0.x;
+  const sy = p1.y - p0.y;
+  const denom = rx * sy - ry * sx;
+  if (Math.abs(denom) <= 1e-9) return false;
+  const qpx = p0.x - a.x;
+  const qpy = p0.y - a.y;
+  const t = (qpx * sy - qpy * sx) / denom;
+  const u = (qpx * ry - qpy * rx) / denom;
+  return t >= 0 && t <= 1 && u > 0.05 && u < 0.95;
 }

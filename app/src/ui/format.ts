@@ -14,13 +14,13 @@ const DISCONNECT_LABELS: Record<Extract<ConnectionState, { kind: 'disconnected' 
 
 export function connectionStatus(state: ConnectionState): Status {
   switch (state.kind) {
-    case 'idle': return { label: 'Not connected', color: colors.muted };
+    case 'idle': return { label: 'Not connected', color: colors.textSecondary };
     case 'connecting': return { label: 'Connecting…', color: colors.warning };
     case 'handshaking': return { label: 'Waking BB-8…', color: colors.warning };
     case 'configuring': return { label: 'Getting ready…', color: colors.warning };
     case 'ready': return { label: 'Connected', color: colors.success };
     case 'disconnected':
-      return { label: DISCONNECT_LABELS[state.reason], color: state.reason === 'user' ? colors.muted : colors.danger };
+      return { label: DISCONNECT_LABELS[state.reason], color: state.reason === 'user' ? colors.textSecondary : colors.danger };
   }
 }
 
@@ -33,7 +33,7 @@ const POWER_STATUS: Record<number, Status> = {
 };
 
 export function powerStatus(power: Pick<PowerState, 'state'>): Status {
-  return POWER_STATUS[power.state] ?? { label: 'Unknown', color: colors.muted };
+  return POWER_STATUS[power.state] ?? { label: 'Unknown', color: colors.textSecondary };
 }
 
 function transportMessage(error: TransportError): string {

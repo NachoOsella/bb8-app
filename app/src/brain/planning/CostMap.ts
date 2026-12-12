@@ -10,6 +10,10 @@ const KINDS: readonly CellCostKind[] = ['free', 'unknown', 'soft', 'soft', 'hard
 
 export class CostMap {
   private grid?: ChunkedGrid;
+  // A* probes adjacent cells repeatedly. Cache misses (unknown chunks) too.
+  private lastCx = NaN;
+  private lastCy = NaN;
+  private lastChunk?: Uint8Array;
   private readonly revisions = new Map<ChunkKey, number>();
   private readonly chunks = new Map<ChunkKey, Uint8Array>();
 
@@ -22,6 +26,7 @@ export class CostMap {
   }
 
   sync(grid: ChunkedGrid): void {
+    this.lastCx = NaN;
     if (this.grid !== grid) {
       this.grid = grid;
       this.revisions.clear();
@@ -86,7 +91,12 @@ export class CostMap {
   private codeAt(i: number, j: number): number {
     const cx = Math.floor(i / CHUNK_SIZE);
     const cy = Math.floor(j / CHUNK_SIZE);
-    return this.chunks.get(cellKey(cx, cy))?.[i - cx * CHUNK_SIZE + (j - cy * CHUNK_SIZE) * CHUNK_SIZE] ?? Code.Unknown;
+    if (cx !== this.lastCx || cy !== this.lastCy) {
+      this.lastCx = cx;
+      this.lastCy = cy;
+      this.lastChunk = this.chunks.get(cellKey(cx, cy));
+    }
+    return this.lastChunk?.[i - cx * CHUNK_SIZE + (j - cy * CHUNK_SIZE) * CHUNK_SIZE] ?? Code.Unknown;
   }
 
   private buildChunk(grid: ChunkedGrid, cx: number, cy: number): Uint8Array | undefined {

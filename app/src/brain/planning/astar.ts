@@ -9,7 +9,13 @@ export type PlanSuccess = { ok: true; cells: readonly GridCell[]; waypoints: rea
 export type PlanFailure = { ok: false; reason: 'goal-blocked' | 'no-route' | 'node-limit' };
 export type PlanResult = PlanSuccess | PlanFailure;
 
-type CellKey = ReturnType<typeof cellKey>;
+// Exact packing for common signed cell coordinates. Keep the original string fallback for
+// unbounded maps. Number and string keys are disjoint even when a search crosses the boundary.
+function searchKey(i: number, j: number): number | string {
+  return i >= -32768 && i < 32768 && j >= -32768 && j < 32768
+    ? i * 65536 + j : cellKey(i, j);
+}
+type CellKey = ReturnType<typeof searchKey>;
 type Passable = (i: number, j: number) => boolean;
 type Node = { cell: GridCell; key: CellKey; g: number; h: number; seq: number; parent?: Node };
 
@@ -68,18 +74,19 @@ export function planRoute(costMap: CostMap, start: Point, goal: Point, options: 
   const escape = findExit(costMap, startCell, passable, safeRoute, predictedPenalty);
   if (!escape) return { ok: false, reason: 'no-route' };
   const exit = escape.cell;
-  const goalKey = cellKey(...goalCell);
+  const goalKey = searchKey(...goalCell);
   const open = new OpenSet();
   const best = new Map<CellKey, number>();
   let seq = 0;
   let expanded = 0;
-  function enqueue(cell: GridCell, g: number, parent?: Node) {
-    const key = cellKey(...cell);
+  function enqueue(i: number, j: number, g: number, parent?: Node) {
+    const key = searchKey(i, j);
     if (g >= (best.get(key) ?? Infinity)) return;
     best.set(key, g);
+    const cell: GridCell = [i, j];
     open.push({ cell, key, g, h: octile(cell, goalCell), seq: seq++, parent });
   }
-  enqueue(exit, 0);
+  enqueue(...exit, 0);
 
   for (let node = open.pop(); node; node = open.pop()) {
     if (best.get(node.key) !== node.g) continue;
@@ -101,7 +108,7 @@ export function planRoute(costMap: CostMap, start: Point, goal: Point, options: 
     for (const [di, dj] of NEIGHBORS) {
       if (!diagonalAllowed(passable, i, j, di, dj)) continue;
       const cost = costMap.traversalCost(i + di, j + dj, safeRoute, predictedPenalty);
-      if (Number.isFinite(cost)) enqueue([i + di, j + dj], node.g + stepLength(di, dj) * cost, node);
+      if (Number.isFinite(cost)) enqueue(i + di, j + dj, node.g + stepLength(di, dj) * cost, node);
     }
   }
   return { ok: false, reason: 'no-route' };

@@ -62,6 +62,8 @@ class DaggerConfig:
     lr: float = 5e-4
     max_grad_norm: float = 1.0
     max_buffer_episodes: int = 512
+    max_feature_bytes: int = 256 * 1024**2
+    teacher_lookahead: bool = False
     min_easy_retention_ratio: float = 0.25
     max_hard_oversample_ratio: float = 0.50
     easy_stage_cutoff: int = 3
@@ -84,6 +86,8 @@ class DaggerConfig:
             raise ValueError('max_hard_oversample_ratio must be in [0, 0.9]')
         if self.min_easy_retention_ratio + self.max_hard_oversample_ratio > 1.0:
             raise ValueError('min_easy_retention_ratio + max_hard_oversample_ratio must be <= 1.0')
+        if self.max_feature_bytes < 1:
+            raise ValueError('max_feature_bytes must be positive')
         if self.max_buffer_episodes < 1:
             raise ValueError('max_buffer_episodes must be >= 1')
         if self.warmup_prefix_steps < 0:
@@ -342,15 +346,17 @@ class DaggerSequenceBuffer:
             self.duplicates_rejected += 1
             return False
 
+        if getattr(seq.features, 'nbytes', 0) > self.config.max_feature_bytes:
+            raise ValueError('A single sequence exceeds the DAgger feature budget')
         self._episodes.append(seq)
         self._fingerprints.add(fp)
         self._enforce_capacity()
-        return True
+        return fp in self._fingerprints
 
     def _enforce_capacity(self) -> None:
         cap = self.config.max_buffer_episodes
-        while len(self._episodes) > cap:
-            min_easy = math.ceil(cap * self.config.min_easy_retention_ratio)
+        while len(self._episodes) > cap or self.feature_bytes > self.config.max_feature_bytes:
+            min_easy = math.ceil(min(cap, len(self._episodes) - 1) * self.config.min_easy_retention_ratio)
             easy_count = sum(1 for e in self._episodes if e.is_easy_baseline)
             drop_idx = 0
             if easy_count <= min_easy:
@@ -396,6 +402,10 @@ class DaggerSequenceBuffer:
         rng.shuffle(selected)
         return selected
 
+    @property
+    def feature_bytes(self) -> int:
+        return sum(getattr(e.features, 'nbytes', 0) for e in self._episodes)
+
     def stats(self) -> dict[str, Any]:
         easy_n = sum(1 for e in self._episodes if e.is_easy_baseline)
         hard_n = sum(1 for e in self._episodes if e.is_hard_recovery)
@@ -413,6 +423,7 @@ class DaggerSequenceBuffer:
             'hardRecoveryEpisodes': hard_n,
             'duplicatesRejected': self.duplicates_rejected,
             'evictedEpisodes': self.evicted_count,
+            'featureBytes': self.feature_bytes,
             'totalSteps': total_steps,
             'consultedSteps': consulted_steps,
             'interventionSteps': interventions,
@@ -590,19 +601,18 @@ def train_dagger_imitation(
                 m_buf[row, :span] = m_slice
                 tgt_buf[row, :span] = t_slice
                 sm_buf[row, :span] = 1.0
-                for local_t in range(win.warmup_steps, span):
-                    abs_t = win.warmup_start + local_t
-                    # Exclude warmup prefix, unconsulted steps, and forced single-option states from loss.
-                    if seq.expert_consulted[abs_t] and sum(seq.mask[abs_t]) > 1:
-                        loss_mask_buf[row, local_t] = 1.0
+                consulted = seq.expert_consulted[win.loss_start:win.loss_end]
+                loss_mask_buf[row, win.warmup_steps:span] = np.logical_and(
+                    consulted, m_slice[win.warmup_steps:].sum(axis=1) > 1)
                 if span < max_t:
                     m_buf[row, span:, 0] = 1.0
 
-            f_t = torch.from_numpy(f_buf)
-            m_t = torch.from_numpy(m_buf)
-            tgt_t = torch.from_numpy(tgt_buf)
-            sm_t = torch.from_numpy(sm_buf)
-            loss_m = torch.from_numpy(loss_mask_buf)
+            device = next(actor.parameters()).device
+            f_t = torch.from_numpy(f_buf).to(device)
+            m_t = torch.from_numpy(m_buf).to(device)
+            tgt_t = torch.from_numpy(tgt_buf).to(device)
+            sm_t = torch.from_numpy(sm_buf).to(device)
+            loss_m = torch.from_numpy(loss_mask_buf).to(device)
             if not bool((loss_m > 0.5).any()):
                 continue
 
@@ -672,9 +682,13 @@ def run_dagger_rounds(
             intervention_prob=beta,
             round_idx=round_idx,
             config=config,
+            teacher_lookahead=config.teacher_lookahead,
             rng=rng,
         )
         added = sum(1 for seq in round_seqs if buffer.add_sequence(seq))
+        branches = sum(seq.metrics.get('tutorBranches', 0) for seq in round_seqs)
+        collected = len(round_seqs)
+        del round_seqs
         collect_s = time.perf_counter() - t_round
         train_stats = train_dagger_imitation(actor, optimizer, buffer, config, rng)
 
@@ -690,6 +704,7 @@ def run_dagger_rounds(
                 gen=torch.Generator().manual_seed(config.seed + round_idx),
             )
             val_summary = summarize_episodes(val_eps)
+            del val_eps
 
         passes_safety, mission_score = score_validation_checkpoint(val_summary)
         improved = best is None or (passes_safety, mission_score) > best
@@ -715,7 +730,8 @@ def run_dagger_rounds(
             'phase': 'dagger',
             'round': round_idx,
             'interventionProb': beta,
-            'collectedEpisodes': len(round_seqs),
+            'collectedEpisodes': collected,
+            'tutorBranches': branches,
             'addedEpisodes': added,
             'buffer': buffer.stats(),
             'train': train_stats,
@@ -765,12 +781,14 @@ def run_dagger_pilot(
     policy_version: int = 1,
     use_graph: bool = True,
     orientation: str = 'robot',
+    device: str = 'cpu',
 ) -> dict[str, Any]:
     """Standalone DAgger: warm-start the actor from `init_checkpoint` (BC `bc.pt`) when given.
 
     Finishes the DAgger phase completely before any PPO run.
     """
     _require_torch()
+    from device import training_device
     from bridge_client import BridgePool  # noqa: PLC0415
     from curriculum import CurriculumManager  # noqa: PLC0415
     from models import Phase10PolicyGRU, SpatialPolicyV2Packed  # noqa: PLC0415
@@ -780,6 +798,7 @@ def run_dagger_pilot(
     if init_checkpoint is not None:
         state = torch.load(init_checkpoint, map_location='cpu', weights_only=False)
         actor.load_state_dict(state['actor'] if 'actor' in state else state)
+    actor.to(training_device(device))
     curriculum = CurriculumManager(start_stage=start_stage, max_stage=max_stage, seed=config.seed)
     with BridgePool(workers, obs_version=policy_version, orientation=orientation if policy_version == 2 else None) as pool:
         report = run_dagger_rounds(config, pool, actor, curriculum, run_dir=run_dir, validate_fn=validate_fn)
@@ -791,6 +810,9 @@ def run_dagger_pilot(
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-dir', type=Path, required=True)
+    parser.add_argument('--device', choices=('cpu', 'cuda'), default='cpu')
+    parser.add_argument('--lookahead', action='store_true')
+    parser.add_argument('--buffer-mib', type=int, default=256)
     parser.add_argument('--rounds', type=int, default=4)
     parser.add_argument('--schedule', type=str, default='0.5,0.25,0.1,0.0')
     parser.add_argument('--episodes-per-round', type=int, default=24)
@@ -807,6 +829,8 @@ def main(argv: list[str] | None = None) -> None:
     schedule = tuple(float(x.strip()) for x in args.schedule.split(',') if x.strip())
     cfg = DaggerConfig(
         rounds=args.rounds,
+        teacher_lookahead=args.lookahead,
+        max_feature_bytes=args.buffer_mib * 1024**2,
         intervention_schedule=schedule,
         episodes_per_round=args.episodes_per_round,
         epochs_per_round=args.epochs_per_round,
@@ -821,6 +845,7 @@ def main(argv: list[str] | None = None) -> None:
         policy_version=args.policy_version,
         use_graph=not args.no_graph,
         orientation=args.patch_orientation,
+        device=args.device,
     )
     print(json.dumps({
         'bestRound': report['bestRound'],

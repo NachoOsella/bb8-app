@@ -20,7 +20,7 @@ tooling, and pure-TypeScript runtime inference for:
 > trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android
 > inference run has been measured. Shipped Phase 9 models and artifacts remain unchanged.
 
-## Next run on Linux (trainer v3)
+## Next run on Linux (trainer v5)
 
 Use a new name. This recipe trains both models from scratch in an ignored directory under
 `tools/ml/runs/phase10/<name>/`. The previous research pair is read only for paired evaluation.
@@ -114,14 +114,14 @@ stdin/stdout:
 
 - **Reset (Python → Bun):**
   `{"cmd":"reset","seed":0..999999,"stage":1..10,"split":"train"|"val"|"test","teacher"?:true,"obs"?:"v1"|"v2","orientation"?:"robot"|"world"}`
-  Passing `"teacher": true` enables counterfactual lookahead teacher labels during BC.
+  Passing `"teacher": true` enables selective lookahead for BC or DAgger. Optional `tutorBudget` limits attempts per episode.
   `"obs": "v2"` (or `BB8_PHASE10_OBS=v2`) adds the spatial policy v2 observation (§8.1).
 - **Step (Python → Bun):**
   `{"cmd":"step","action":0..11}` (must satisfy `mask[action] === 1`).
 - **Frame (Bun → Python):**
   `{"features":number[304],"mask":number[12],"privileged":number[8],"teacher":number,"reward":number,"dt":number,"done":boolean,"success":boolean,"metrics":object}`
   where `dt` is elapsed macro-action duration in seconds (`>= 0`). With `obs` v2, decision frames
-  also carry `"obsV2"`: 8,644 little-endian float32 values in base64 (§8.1).
+  also carry 8,644 little-endian float32 values via base64 or a binary block (§8.5).
 - **Transition alignment:** `reset` returns `frame_0` (first decision state, or an immediate
   terminal frame with `done: true` if no decision occurs). Sending `step(action_t)` produces
   `frame_{t+1}` carrying the transition `reward`, duration `dt` (s), and `done` flag for taking
@@ -187,7 +187,7 @@ Implemented in `tools/ml/phase10/train_policy.py` and `tools/ml/phase10/curricul
      Forced choices still carry reward through GAE and train the critic. Actor losses, advantage
      statistics and action histograms only count decisions with alternatives after guidance.
    - Validation runs without guidance. Selection uses coverage, precision, true return after
-     departure, mission success and completion with return in stages 8–10, with deductions for
+     departure, mission success and useful work in all zones with return in stages 8–10, with deductions for
      false arrivals, contacts and stalls. The coefficients in `train_policy.py` are experimental.
    - Stage advancement (`stage → stage + 1`) requires meeting explicit per-stage held-out
      validation thresholds (`min_iters`, `min_success_rate`, `min_coverage`, and
@@ -478,8 +478,7 @@ before PPO (§8.4).
 
 Each round runs the student through the Bun bridge on curriculum stages 1–10. At every decision it
 records the student choice, the tutor choice and the executed one; the tutor is executed with the
-round's probability. Tutor targets are masked to legal slots before normalising, and near ties are not
-penalised. Training replays whole sequences with warm-up prefixes so the GRU state is never zeroed
+round's probability. The bridge supplies hard legal labels. The optional soft-target helper supports near ties. Training replays whole sequences with warm-up prefixes so the GRU state is never zeroed
 mid-episode. After each round the student is validated without intervention; `best_dagger.pt` keeps the
 best round that passes the safety screen (false-home rate ≤ 5%, true-home rate ≥ 60%), ranked by
 success, coverage, true home and precision minus contacts and false homes. The buffer and checkpoints
@@ -491,7 +490,7 @@ The actor is the v1 GRU or the packed v2 policy, warm-started from a BC checkpoi
 Collection uses every bridge worker in parallel through the `mix` rollout mode of
 `collect_episodes`. The selected round is the best mission score among rounds that pass the safety
 screen, or the best overall if none does (`bestPassesSafety: false` in the report). The tutor is
-still the default ray-cast tutor of `mission.ts` (selective branching needs the lookahead teacher).
+the fast ray-cast tutor unless `--dagger-lookahead` (standalone `--lookahead`) is set.
 
 ### 8.3 PPO diagnostics
 
@@ -585,3 +584,34 @@ with GPU work. Batch seeds depend on epoch and batch index, independent of sched
 `--device cuda` falls back to CPU when unavailable. Only capable CUDA devices use bfloat16
 for the training forward pass. Validation and export remain float32. Loss version 3 requires
 a fresh run.
+
+### 8.7 Trainer v5 audit
+
+- **PPO.** Keep reward v3 and time discounting (§3.3). Scored progress, first visits and true
+  return after departure already limit repeated crossing and immediate-home shortcuts. A brief
+  doorway visit can still earn credit. Rank checkpoints on useful work in every zone plus return
+  in stages 8–10. Prefer validation runs with ≤5% false arrivals and ≥60% true returns after
+  departure, then compare composite scores. If all fail, retain the best research candidate
+  with `passesReturnFilter=false`. This filter grants no activation.
+- **Optimization.** Compute float32 TD residuals in bulk, then scan backwards per episode.
+  Normalize advantages across autonomous choices only. Stop before a minibatch update if
+  approximate KL exceeds 1.5 times target. The recipes linearly decay learning rates to 25%
+  and hold entropy pressure constant because entropy already fell in the previous run.
+  `--final-entropy-ratio` allows an ablation. `--value-clip` defaults to zero (disabled)
+  because it depends on the critic's reward scale. Neither reward rescaling nor an extra
+  time exponent on λ is assumed. Reconstruct actor, critic and frozen-anchor state from
+  each episode, including the guided prefix. Batch the v2 convolutions across time.
+- **Curriculum.** The stage 2 plateau reached 9/12 successes against 78% (doc 26 §4).
+  Keep the thresholds, double the recipe's promotion sample to 24 (19/24 required), and
+  double the sampling weight of current-stage failures after twice the minimum iteration
+  count. Leave connected and preview quotas intact. Full validation alone ranks checkpoints.
+- **DAgger.** The v2 recipe uses selective lookahead (doc 25 §3), with execution probabilities
+  0.5, 0.25, 0.1 and 0. The buffer keeps complete episodes under both 512 episodes and
+  `--dagger-buffer-mib` (256 MiB of features, excluding metadata and in-flight batches).
+  Release BC trajectories before aggregation. Reset stale BC actor optimizer state after
+  DAgger. Resume restores saved optimizer and sampling state at completed phase boundaries.
+  An interrupted DAgger phase repeats from BC.
+- **Device.** `--device cuda` accelerates gradient updates. CPU sampling and hidden-state
+  reconstruction preserve seeded rollout order. Keep on-policy collection synchronous.
+  The profiles were dominated by simulation, so the recipes avoid compilation overhead for
+  varying sequence sizes. CUDA throughput and mission quality require separate validation.

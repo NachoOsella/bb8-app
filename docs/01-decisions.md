@@ -724,3 +724,13 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Rejected alternative:** Full inverse-frequency weighting lets a handful of labels dominate a batch.
 - **Consequences:** New augmentation seeds and loss contracts require fresh map runs. Rare-head quality still requires validation.
 - **Affected docs:** [Training §8.6](24-training.md#86-map-fitting).
+
+## ADR-046 — Validation-first selection and bounded imitation in trainer v5
+
+- **Status:** Accepted
+- **Date:** 2026-12-12
+- **Context:** Stage 2 plateaued at 9/12 successes and entropy declined (doc 26 §4). A successful crossing alone says little about useful mapping in another room. Mixed rollouts ignored the lookahead flag.
+- **Decision:** Prefer checkpoints passing the validation return filter, then rank useful exploration and mission outcomes. Keep advancement thresholds, broaden promotion validation and bias stalled replay toward current failures. Bound DAgger feature storage and counterfactual labels. Decay learning rates while preserving entropy pressure.
+- **Rejected alternatives:** Relaxing promotion to match the previous result would hide failures. Reweighting reward without measured component dominance would confound comparison.
+- **Consequences:** Trainer v5 requires fresh runs. Selection can differ from the previous composite. No weights or release gates change.
+- **Affected docs:** [Training §8.7](24-training.md#87-trainer-v5-audit), [evaluation §3](25-mission-evaluation.md#3-teacher-and-credit-assignment).

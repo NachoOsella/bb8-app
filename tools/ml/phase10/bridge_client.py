@@ -220,7 +220,7 @@ class BridgeWorker:
             raise RuntimeError(f'bridge exited unexpectedly (code={code}); stderr: {self.recent_stderr()}')
         return parse_bridge_frame(line, expect_v2=self.obs_version == 2)
 
-    def send_reset(self, *, seed: int, stage: int, split: str, teacher: bool = False) -> None:
+    def send_reset(self, *, seed: int, stage: int, split: str, teacher: bool = False, tutor_budget: int | None = None) -> None:
         if not (0 <= seed <= MAX_SCENARIO_SEED):
             raise ValueError(f'seed {seed} out of range [0, {MAX_SCENARIO_SEED}]')
         if not (1 <= stage <= 10):
@@ -230,6 +230,8 @@ class BridgeWorker:
         cmd: dict[str, Any] = {'cmd': 'reset', 'seed': int(seed), 'stage': int(stage), 'split': split}
         if teacher:
             cmd['teacher'] = True
+            if tutor_budget is not None:
+                cmd['tutorBudget'] = tutor_budget
         if self.obs_version == 2:
             cmd['obs'] = 'v2'
             if self.orientation is not None:

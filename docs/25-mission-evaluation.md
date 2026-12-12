@@ -94,8 +94,10 @@ stuck time. The policy receives only on-device observations.
 The default teacher casts rays in truth along candidate bearings, looks for unmapped surfaces and
 prioritizes recovery or return using true pose error and remaining time. It also checks alignment
 and obstruction toward the next simulated doorway, prior visits, failures and contact cost. For expensive counterfactual
-labels set `BB8_TEACHER=1`. This replays each decision prefix from its seed, substitutes each valid
-candidate and then follows the heuristic for up to 30 simulated seconds. The score uses coverage,
+labels set `BB8_TEACHER=1`. On selected decisions the tutor replays the prefix with the same geometry
+model, requires matching features and mask, and tries two or three legal alternatives over 25 s.
+A replay that misses the decision or diverges falls back to the fast tutor. The v2 training recipe
+limits branching to two attempts per DAgger mission. The score uses coverage,
 contacts, position error and arrival. The cost grows with episode length and branching factor.
 
 Reward v3 in [mission.ts](../tools/ml/phase10/mission.ts) is the difference between successive scores.

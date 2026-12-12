@@ -720,11 +720,12 @@ class SpatialPolicyNetV2(nn.Module):
         graph_mask: torch.Tensor,
         graph_summary: torch.Tensor,
         hidden: torch.Tensor | None = None,
+        *, embedding: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         batch = global_features.shape[0]
         if hidden is None:
             hidden = self.init_hidden(batch, device=global_features.device)
-        spatial_emb = self.encode_spatial(spatial_patch)
+        spatial_emb = self.encode_spatial(spatial_patch) if embedding is None else embedding
         cand_emb, cand_mean, cand_max, valid = _encode_candidates_v2_and_pool(
             self.cand_fc1, self.cand_fc2, candidate_features, candidate_mask
         )
@@ -853,6 +854,12 @@ class PrivilegedCriticV2(nn.Module):
     def init_hidden(self, batch_size: int, device: torch.device | None = None) -> torch.Tensor:
         return torch.zeros((batch_size, SPATIAL_GRU_HIDDEN_DIM), dtype=torch.float32, device=device)
 
+    def encode_spatial(self, spatial_patch: torch.Tensor) -> torch.Tensor:
+        x = _to_nchw_patch(spatial_patch)
+        x = self.spatial_sep2(self.spatial_sep1(F.relu(self.spatial_conv0(x))))
+        quad = F.avg_pool2d(x, kernel_size=2, stride=2).permute(0, 2, 3, 1).reshape(x.shape[0], SPATIAL_QUAD_DIM)
+        return F.relu(self.spatial_fc(quad))
+
     def step(
         self,
         spatial_patch: torch.Tensor,
@@ -864,14 +871,12 @@ class PrivilegedCriticV2(nn.Module):
         graph_summary: torch.Tensor,
         privileged: torch.Tensor,
         hidden: torch.Tensor | None = None,
+        *, embedding: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         batch = global_features.shape[0]
         if hidden is None:
             hidden = self.init_hidden(batch, device=global_features.device)
-        x = _to_nchw_patch(spatial_patch)
-        x = self.spatial_sep2(self.spatial_sep1(F.relu(self.spatial_conv0(x))))
-        quad = F.avg_pool2d(x, kernel_size=2, stride=2).permute(0, 2, 3, 1).reshape(batch, SPATIAL_QUAD_DIM)
-        spatial_emb = F.relu(self.spatial_fc(quad))
+        spatial_emb = self.encode_spatial(spatial_patch) if embedding is None else embedding
         _cand_emb, cand_mean, cand_max, _valid = _encode_candidates_v2_and_pool(
             self.cand_fc1, self.cand_fc2, candidate_features, candidate_mask
         )
@@ -992,6 +997,24 @@ def _unroll(step_fn, seq_len: int, h: torch.Tensor, step_mask: torch.Tensor | No
     return torch.stack(outputs, dim=1), h
 
 
+def _packed_sequence(model, obs, mask, hidden, step_mask, privileged=None):
+    # The patch encoder has no recurrent state. Batch it across time, preserving GRU order.
+    batch, length, _ = obs.shape
+    flat = unpack_spatial_v2(obs.flatten(0, 1))
+    embeddings = model.encode_spatial(flat['spatial']).reshape(batch, length, -1)
+    parts = {name: x.unflatten(0, (batch, length)) for name, x in flat.items()}
+    h = model.init_hidden(batch, device=obs.device) if hidden is None else hidden
+
+    def advance(t, state):
+        inputs = (parts['spatial'][:, t], parts['global'][:, t], parts['candidates'][:, t],
+                  mask[:, t], parts['graph'][:, t], parts['graphMask'][:, t], parts['graphSummary'][:, t])
+        if privileged is None:
+            return SpatialPolicyNetV2.step(model, *inputs, state, embedding=embeddings[:, t])
+        return PrivilegedCriticV2.step(model, *inputs, privileged[:, t], state, embedding=embeddings[:, t])
+
+    return _unroll(advance, length, h, step_mask)
+
+
 class SpatialPolicyV2Packed(SpatialPolicyNetV2):
     """SpatialPolicyNetV2 with the v1 trainer interface over packed observations.
 
@@ -1014,8 +1037,7 @@ class SpatialPolicyV2Packed(SpatialPolicyNetV2):
         hidden: torch.Tensor | None = None,
         step_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        h = self.init_hidden(obs.shape[0], device=obs.device) if hidden is None else hidden
-        return _unroll(lambda t, h_t: self.step(obs[:, t], mask[:, t], h_t), obs.shape[1], h, step_mask)
+        return _packed_sequence(self, obs, mask, hidden, step_mask)
 
 
 class PrivilegedCriticV2Packed(PrivilegedCriticV2):
@@ -1036,5 +1058,4 @@ class PrivilegedCriticV2Packed(PrivilegedCriticV2):
         hidden: torch.Tensor | None = None,
         step_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        h = self.init_hidden(obs.shape[0], device=obs.device) if hidden is None else hidden
-        return _unroll(lambda t, h_t: self.step(obs[:, t], mask[:, t], privileged[:, t], h_t), obs.shape[1], h, step_mask)
+        return _packed_sequence(self, obs, mask, hidden, step_mask, privileged)

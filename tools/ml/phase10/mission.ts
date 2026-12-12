@@ -413,6 +413,7 @@ export type PrivilegedTutorInput = {
   readonly horizonMs?: number;
   /** Planner and switches the branch rollouts replay (defaults to the full Phase 11 planner). */
   readonly planner?: PlannerChoice;
+  readonly map?: MissionOptions['map'];
 };
 
 /**
@@ -541,8 +542,8 @@ export function selectPrivilegedTutorAction(input: PrivilegedTutorInput): TutorD
       let allValid = true;
       for (const candidateSlot of branchSet) {
         const res = runBranchRollout(
-          input.config, simulator.nowMs, input.prefix, mask, candidateSlot,
-          truthLayout, horizonMs, input.planner ?? plannerChoice({}),
+          input.config, simulator.nowMs, input.prefix, mask, features, candidateSlot,
+          truthLayout, horizonMs, input.planner ?? plannerChoice({}), input.map,
         );
         if (!res.valid) {
           allValid = false;
@@ -578,10 +579,12 @@ function runBranchRollout(
   t: number,
   prefix: readonly number[],
   expectedMask: Uint8Array,
+  expectedFeatures: Float32Array,
   branchAction: number,
   truthLayout: TruthLayout,
   horizonMs: number,
   planner: PlannerChoice,
+  map?: MissionOptions['map'],
 ): { valid: boolean; score: number } {
   let index = 0;
   let valid = true;
@@ -594,6 +597,7 @@ function runBranchRollout(
     },
     start: controller => {
       startPlanner(controller, planner, {
+        geometryHints: map && new GeometryHints(map),
         decide: (features: Float32Array, legal: Uint8Array) => {
           const k = index++;
           if (k < prefix.length) return prefix[k]!;
@@ -602,6 +606,7 @@ function runBranchRollout(
             for (let s = 0; s < expectedMask.length; s++) {
               if (legal[s] !== expectedMask[s]) valid = false;
             }
+            if (!features.every((value, i) => value === expectedFeatures[i])) valid = false;
             if (!legal[branchAction]) {
               valid = false;
               return bestCandidate(features, legal);
@@ -624,7 +629,7 @@ function runBranchRollout(
     - 0.10 * m.knownContacts
     - m.ate
     + (m.returnedHome && m.finalTrueDistance <= 0.15 && m.wallCoverage >= 0.5 ? 3 : m.endReason === 'timeCap' ? 0 : -2);
-  return { valid, score };
+  return { valid: valid && index > prefix.length, score };
 }
 
 type PortalTracker = {
@@ -757,6 +762,7 @@ export type MissionOptions = {
   choose?: (frame: Frame) => number;
   lookahead?: boolean;
   selectiveLookahead?: boolean;
+  maxTutorBranches?: number;
   impactNoiseDeg?: number;
   maxDurationMs?: number;
   localization?: boolean;
@@ -883,6 +889,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
   const decisionTraces: DecisionTrace[] = [];
   let exploreRef: Phase10Explore | undefined;
   let tutorBranchedCount = 0;
+  let tutorAttempts = 0;
   let tutorOutsideMaskCount = 0;
   let tutorMarginSum = 0;
   let tutorDecisionCount = 0;
@@ -1262,6 +1269,7 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
         rawHomeEtaReturnS: diag.rawHomeEtaReturnS,
         rawHomeEtaGt60Count: diag.rawHomeEtaGt60Count,
         bestOutsideMaskCount: tutorOutsideMaskCount,
+        ...(options.maxTutorBranches !== undefined && { tutorBranches: tutorBranchedCount }),
       };
     }
 
@@ -1352,10 +1360,13 @@ export function mission(spec: Scenario, options: MissionOptions = {}) {
           currentRoomId: liveCurrentRoomId,
           config,
           prefix,
-          useSelectiveBranching: Boolean(options.lookahead || options.selectiveLookahead),
+          map: options.map,
+          useSelectiveBranching: Boolean(options.lookahead || options.selectiveLookahead)
+            && tutorAttempts < (options.maxTutorBranches ?? Infinity),
           justEnteredRoom,
           planner: plannerChoice(options),
         });
+        if (tutorResult.branchReason) tutorAttempts++;
         tutorDecisionCount++;
         if (tutorResult.usedBranching) tutorBranchedCount++;
         if (tutorResult.bestOutsideMask) tutorOutsideMaskCount++;

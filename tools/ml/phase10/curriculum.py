@@ -137,7 +137,11 @@ class CurriculumManager:
 
         # 1. Hard training seeds weighted by failure count (replay hardest failures more often).
         if n_hard > 0:
-            weights = np.array([max(1, e.failures) for e in eligible_hard], dtype=np.float64)
+            # Connected previews can dominate replay during a plateau. Increase exposure to the
+            # blocked stage without lowering its gate or removing other stages from the pool.
+            stalled = self.iters_at_stage >= 2 * self.gates[self.stage].min_iters
+            weights = np.array([max(1, e.failures) * (2 if stalled and e.stage == self.stage else 1)
+                                for e in eligible_hard], dtype=np.float64)
             probs = weights / weights.sum()
             chosen_idx = self._rng.choice(len(eligible_hard), size=n_hard, replace=False, p=probs)
             for idx in chosen_idx.tolist():

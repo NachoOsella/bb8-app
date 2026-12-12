@@ -52,7 +52,7 @@ for (;;) {
   }
   const v2 = req.obs === 'v2' || (req.obs === undefined && obsV2Default);
   const observationV2 = v2 && req.orientation ? (req.orientation as 'robot' | 'world') : v2;
-  reply(mission(req, { map, observationV2, lookahead: req.teacher === true || process.env.BB8_TEACHER === '1', choose: frame => {
+  reply(mission(req, { map, observationV2, maxTutorBranches: req.tutorBudget, lookahead: req.teacher === true || process.env.BB8_TEACHER === '1', choose: frame => {
     reply(frame);
     const step = read();
     if (step.cmd !== 'step' || !Number.isInteger(step.action) || !frame.mask[step.action]) {

@@ -8,6 +8,9 @@ const SPEEDS = [
   { name: 'Fast', value: 140 },
 ] as const;
 
+/** The stops, slowest first, for other controls that step through them (the gamepad's D-pad). */
+export const SPEED_VALUES: readonly number[] = SPEEDS.map(speed => speed.value);
+
 type Props = { value: number; compact?: boolean; onChange: (speed: number) => void };
 
 /** Compact three-stop speed selector. */

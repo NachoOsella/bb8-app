@@ -19,6 +19,9 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 Phases 0–8 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 9 code and offline tools are in place (ADR-028: on the baseline map, models bundled but inactive); both models are trained on the PC: the map completer passed its simulator gate (overlay available), the exploration policy failed its own (RL hidden); every real-robot check is open ([`docs/19-ml-training-record.md`](docs/19-ml-training-record.md)). After it: **Better localization & return home** passed its simulator gate and is a Setup switch, off by default (ADR-030); assisted driving failed its gate and ships hidden (ADR-029); the brain loop survives a frozen phone and never stops autonomy silently (ADR-031) ([`docs/22-rl-experience.md`](docs/22-rl-experience.md)). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
 
+A Bluetooth gamepad (PS4 DualShock 4) drives BB-8 from the Drive screen through the local
+`app/modules/bb8-gamepad` Expo module (ADR-048); its phone test is open.
+
 Phase 10 experimental autonomy is off by default. The trained research weights are kept offline and
 are not activated. See [training results](docs/26-phase10-training-record.md),
 [robot behavior](docs/23-autonomy.md), and [simulator missions](docs/25-mission-evaluation.md).
@@ -30,7 +33,8 @@ offline tooling (ADR-040, ADR-041; `bun tools/ml/phase10/check_phase12c.ts`). Th
 planner benchmark and offline map, GRU and spatial v2 runs are in the
 [Phase 11 training record](docs/27-phase11-rig-training.md). Compared with frozen `heuristic-p10`,
 Phase 11 improved wall coverage but incurred about 41 extra contacts per simulated mission.
-The research models stay unbundled and inactive. Phase 13B is in code with its phone check
+Spatial v2 is the development Explore default (ADR-047); the production build excludes
+the preview weights. Phase 13B is in code with its phone check
 pending; Phase 13A calibration is described in
 [the manual protocol](docs/manual-tests/phase-13a-calibration.md).
 

@@ -761,3 +761,16 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
   relax either gate. Classic remains the release default. Reconnect never resumes motion.
 - **Trade-off:** Inference and BLE behavior have not been tested on a physical BB-8. Use the
   [development smoke checklist](manual-tests/spatial-v2-preview.md) before collecting sessions.
+
+## ADR-048 — Bluetooth gamepad driving through a local Expo module
+
+- **Status:** Accepted
+- **Date:** 2026-12-12
+- **Context:** The developer wants to drive BB-8 with a PS4 DualShock 4 paired to the phone over Bluetooth. Android delivers gamepad sticks as `MotionEvent`s (`SOURCE_JOYSTICK`) and buttons as `KeyEvent`s to the activity's window; React Native exposes neither. Android only reports a stick when it moves, so a held stick is silent, and Android's own Back action fires on the pad's circle button (`BUTTON_B`).
+- **Decision:** A local Expo module, `app/modules/bb8-gamepad` (Kotlin, autolinked from `modules/`), wraps the activity's `Window.Callback` while JS listens. It turns the left stick into `onStick`, standard buttons and the D-pad hat into `onButton` with PlayStation names, and connected pads into `onControllers`, and consumes those events so circle is not Back. A pure `runtime/gamepad.ts` (`GamepadDriver`) maps them onto the same runtime intents as the touch controls: left stick drives (deadzone 0.15, resent every 175 ms); circle = STOP (or cancel Aim); cross = Aim (then Set forward), with the left stick turning BB-8 at up to 120°/s while aiming; triangle = Return home; square = Patrol on/off; D-pad up/down = next/previous Speed stop. After circle, cross, triangle or starting Patrol the stick must return to center before it drives again, so a pushed, jittering stick cannot undo a STOP or cancel autonomy the moment it starts. Centering the stick, the pad disconnecting, the app leaving the foreground or the Drive screen closing stops BB-8. A deflected stick that reports nothing for 5 s also stops it (any movement resumes), in case the pad died before Android noticed. The module is loaded with `requireOptionalNativeModule`, so a build without it simply has no gamepad.
+- **Rejected alternatives:**
+  - *A third-party gamepad library:* the few React Native ones are unmaintained or keys-only (no analog axes), and each adds a dependency to vet; the needed native code is under 200 lines.
+  - *Overriding `dispatchGenericMotionEvent` in `MainActivity` with a config plugin:* edits generated code by text matching, which breaks more easily on Expo upgrades than wrapping the window callback at runtime.
+  - *Right stick or triggers for throttle:* the Speed stops and stick tilt already set speed; one stick keeps the Sphero Aim driving model.
+- **Consequences:** Native code changes, so the APK must be rebuilt. Button positions follow Android's standard layout, which a DualShock 4 matches on Android 10 and later; older Android versions may swap buttons. The 5 s silence stop can interrupt a long, perfectly still full-tilt push. Untested on a phone and a real pad ([manual test](manual-tests/gamepad.md)).
+- **Affected docs:** [doc 09 §Gamepad](09-map-ui.md#gamepad), [manual test](manual-tests/gamepad.md), [roadmap](13-roadmap.md#current-status).

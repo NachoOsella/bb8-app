@@ -6,12 +6,17 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-12 — Gamepad driving in code.** A Bluetooth gamepad (PS4 DualShock 4) drives BB-8 from
+the Drive screen through the local `bb8-gamepad` Expo module (ADR-048, [doc 09](09-map-ui.md#gamepad)).
+Needs an APK rebuild; the [phone test](manual-tests/gamepad.md) is open.
+
 **2026-12-12 — Phase 11 planner benchmark and offline retraining.** The Phase 11 planner
 modules (ADR-034–ADR-039) run inside the Phase 10 opt-in, still off by default. The 18-stage
 paired validation found better coverage and connected-zone completion than frozen pre-Phase-11,
 but about 41 additional contacts per mission and no clear true-return gain. Phase 12 spatial v2
 and DAgger were run offline alongside the new map and GRU. See simulator results and gate verdicts
-in [doc 27](27-phase11-rig-training.md). No research model is enabled or bundled. Typecheck, lint,
+in [doc 27](27-phase11-rig-training.md). Spatial v2 is the default for Explore in development builds only (ADR-047). Production
+is unchanged; the [phone test](manual-tests/spatial-v2-preview.md) is open. Typecheck, lint,
 69 critical tests, simulator, baseline determinism, model bundle, Phase 12C and full Python checks
 passed. Phase 13B phone checks and the Phase 13A physical calibration remain open.
 

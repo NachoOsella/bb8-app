@@ -287,7 +287,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
       // The simulator streams no accelerometer, as in session.ts.
       batteryState, maxSpeed: MAX_SPEED, newObstacle,
       ...(predicted && { predicted }),
-      ...(corrected && { persistentReturnHome: true }),
+      ...(corrected && { persistentReturnHome: true, ...(options.start && { localization: corrected.corrector.state }) }),
     });
     if (returnStartMs === undefined && controller.mode === 'returnHome') returnStartMs = t;
     impactDirRad = undefined;

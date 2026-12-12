@@ -12,6 +12,8 @@
     "check:replay": "bun run --cwd app check:replay",
     "check:ml-bundle": "bun run --cwd app check:ml-bundle",
     "ml:bundle": "bun tools/ml/bundle.ts",
+    "check:phase10": "bun tools/ml/phase10/check.ts",
+    "ml:phase10-eval": "bun tools/ml/phase10/evaluate.ts",
     "ml:home-gate": "bun tools/ml/home/evaluate.ts"
   }
 }

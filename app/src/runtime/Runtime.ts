@@ -23,7 +23,7 @@ import { DEFAULT_EXPRESSION, Personality, type AudioOutput, type ExpressionSetti
 import type { RoomStorage, RoomSummary } from './roomStorage';
 import type { ExplorePolicy, ModelSource } from './ml';
 import type { BundledModel } from './mlModels.generated';
-import { phase10Models } from './phase10Models';
+import { phase10Models, spatialPreviewModels, type SpatialPreviewBundles } from './phase10Models';
 import { INITIAL_ML, PredictedCostMap, RuntimeMl, type MlState } from './runtimeMl';
 import { INITIAL_ASSIST, RuntimeAssist, type AssistState } from './runtimeAssist';
 import { RuntimeRecording, type RecordingSnapshot } from './runtimeRecording';
@@ -52,6 +52,8 @@ export type RuntimeOptions = {
   scheduler?: Scheduler;
   /** Phase 9 models; the bundled artifacts when omitted. */
   models?: ModelSource;
+  /** Native development build only, injected at the composition root. */
+  spatialPreview?: SpatialPreviewBundles;
   /** The assisted-driving dynamics model (doc 20); the bundled artifact when omitted, none with null. */
   assistModel?: BundledModel | null;
 };
@@ -148,6 +150,7 @@ export type RuntimeSnapshot = Readonly<{
   betterLocalization: boolean;
   /** Experimental Phase 10 autonomy (doc 23): off by default, not persisted. */
   phase10Autonomy: boolean;
+  spatialPreviewAvailable: boolean;
   /** In 'room' steering, after aiming: up follows the way the phone points as the driver turns (ADR-025). */
   followPhone: boolean;
   aiming: boolean;
@@ -231,6 +234,7 @@ export class Runtime {
     tailLight: true,
     betterLocalization: false,
     phase10Autonomy: false,
+    spatialPreviewAvailable: false,
     followPhone: false,
     aiming: false,
     aimHeadingDeg: 0,
@@ -266,6 +270,10 @@ export class Runtime {
     private readonly options: RuntimeOptions = {},
   ) {
     this.liveMap = new LiveMap(options.mapper ?? 'baseline');
+    if (options.spatialPreview && (options.mapper ?? 'baseline') === 'baseline') {
+      this.snapshot = { ...this.snapshot, spatialPreviewAvailable: true, phase10Autonomy: true, betterLocalization: true };
+      this.liveMap.setCorrection(true);
+    }
     this.recording = new RuntimeRecording(options.sessionStorage, cause => {
       this.reportSessionError(cause);
       void this.finishRecording('error');
@@ -1073,7 +1081,7 @@ export class Runtime {
     if (this.disposed || on === this.snapshot.phase10Autonomy) return;
     this.log({ k: 'intent', kind: 'setPhase10Autonomy', on });
     if (!on) this.lastPhase10Status = null;
-    this.update({ phase10Autonomy: on, ...(on ? {} : { phase10: null }) });
+    this.update({ phase10Autonomy: on, ...(on ? {} : { phase10: null, mlNotice: null }) });
     const nav = this.autonomy;
     if (nav?.intent !== 'startExplore' || nav.controller.mode === 'returnHome') return;
     if (this.canStartBrain()) this.startAutonomy({ kind: 'startExplore' });
@@ -1153,10 +1161,21 @@ export class Runtime {
           phase10 = true;
           this.lastPhase10Status = null;
           this.cueGate.reset();
-          const loaded = this.snapshot.betterLocalization && this.liveMap.localizationState
-            ? phase10Models(() => this.scheduler.now(), mlNotice => this.update({ mlNotice }))
-            : undefined;
-          controller.startExplore({ phase10: true, phase10Decide: loaded?.decide, phase10GeometryHints: loaded?.geometryHints });
+          const localized = () => this.snapshot.betterLocalization && this.liveMap.localizationState !== null;
+          const now = () => this.scheduler.now();
+          const notice = (mlNotice: string) => this.update({ mlNotice });
+          this.update({ mlNotice: null });
+          if (this.snapshot.spatialPreviewAvailable && this.options.spatialPreview) {
+            const spatial = spatialPreviewModels(this.options.spatialPreview, now, localized, notice);
+            controller.startExplore({
+              phase10: true, phase10SpatialDecide: spatial?.decide, phase10GeometryHints: spatial?.geometryHints,
+            });
+          } else {
+            const loaded = localized() ? phase10Models(now, notice) : undefined;
+            controller.startExplore({
+              phase10: true, phase10Decide: loaded?.decide, phase10GeometryHints: loaded?.geometryHints,
+            });
+          }
         } else {
           const decide = this.ml.startRlExplore(this.liveMap.grid, this.liveMap.pose, this.scheduler.now());
           rl = decide !== undefined;

@@ -213,13 +213,14 @@ function ModeKeys({ begin }: { begin: (start: () => void, failure: string) => vo
   const mode = useRuntimeSnapshot(snapshot => snapshot.mode);
   const exploring = mode === 'explore' || mode === 'wallFollow' || mode === 'relocalize';
   const returning = mode === 'returnHome';
-  const rlAvailable = useRuntimeSnapshot(snapshot => snapshot.rlAvailable === true);
+  const rlAvailable = useRuntimeSnapshot(snapshot => snapshot.rlAvailable === true && !snapshot.phase10Autonomy);
+  const spatialPreview = useRuntimeSnapshot(snapshot => snapshot.spatialPreviewAvailable && snapshot.phase10Autonomy);
   const end = () => void runtime.stopAutonomy();
 
   return (
     <>
       <TapKey
-        label="Explore"
+        label={spatialPreview ? 'Explore (AI preview)' : 'Explore'}
         accessibilityHint={exploring ? undefined : 'BB-8 maps the room by itself until you stop it or touch the joystick'}
         latched={exploring}
         onPress={exploring ? end : () => begin(() => runtime.startExplore(), 'BB-8 cannot explore right now')}

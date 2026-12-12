@@ -35,6 +35,9 @@ export function createRuntime(transport?: BleTransport, options: RuntimeOptions 
   const { AppState, Platform }: typeof import('react-native') = require('react-native');
   const appConfig: { expo: { version: string } } = require('../../app.json');
   const phone = Platform.OS === 'android' ? { model: Platform.constants.Model, android: Platform.constants.Release } : undefined;
+  // Default selection is experimental in dev only. Production still uses the existing gates.
+  const spatialPreview: RuntimeOptions['spatialPreview'] = __DEV__
+    ? require('./spatialPreviewModels.generated') : undefined;
   return new Runtime(new NativeBleTransport(), onBackground => {
     const listener = AppState.addEventListener('change', state => {
       if (state === 'background') onBackground();
@@ -42,6 +45,7 @@ export function createRuntime(transport?: BleTransport, options: RuntimeOptions 
     return () => listener.remove();
   }, {
     ...options,
+    spatialPreview,
     sessionStorage: options.sessionStorage ?? createSessionStorage(),
     roomStorage: options.roomStorage ?? createRoomStorage(),
     audio: options.audio !== undefined ? options.audio : createAudio(),

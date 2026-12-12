@@ -323,12 +323,20 @@ refitting calibration or changing model gates:
 When resuming policy training, keep all training flags and the exact map directory from the original
 command and add `--resume`. Policy trainer contract v2 gives the frozen BC regularizer its own
 recurrent history rather than reusing the PPO actor's history. The trainers replace completed
-checkpoints atomically. Logs report PPO advantages, value explained variance, and the number of
+checkpoints atomically. Use `--val-patience` to stop after repeated validation checks
+without either a new best checkpoint or a curriculum advance; this does not relax any gate. Logs report PPO advantages, value explained variance, and the number of
 decisions where each action type was legal as well as the selection counts.
+
+To test transfer, add `--init-v1 tools/ml/artifacts/map-completer` to a fresh map run.
+The shared backbone and wall head are copied from the verified Phase 9 artifact, and the new
+refinement layer starts as an identity. The six remaining output channels still learn from scratch.
+The checkpoint and manifest record the source hash; resuming requires the identical source.
 
 Compare frozen Map v2, Phase 9 and the line extrapolator on identical dense held-out shards with
 `bun tools/ml/map-completion/evaluate.ts --split test --data DATA --phase10-map MODEL --out REPORT`
-and repeat without `--phase10-map` for Phase 9. Map v2 compares its frozen threshold and calibration
+and repeat without `--phase10-map` for Phase 9. You can first run Map v2 with
+`--split val --select-threshold` and pass the chosen threshold explicitly on test. This leaves the
+Phase 9 extrapolator configuration untouched. Map v2 compares its frozen threshold and calibration
 against the same extrapolator; this does not grant a gate or activate either model.
 
 ## 7. Limitations and open items

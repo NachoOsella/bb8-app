@@ -15,6 +15,7 @@ Example commands (from repository root; see docs/24-training.md):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import platform
@@ -441,6 +442,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--export-dir', default=str(REPO_ROOT / 'tools/ml/artifacts/map-completer-v2'))
     p.add_argument('--model-version', default='2.0.0')
     p.add_argument('--no-export', action='store_true')
+    p.add_argument('--init-v1', type=Path, help='start from the verified Phase 9 geometry backbone')
     p.add_argument('--resume', nargs='?', const='last', default=None)
 
     p.add_argument('--epochs', type=int, default=25)
@@ -471,6 +473,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--max-samples', type=int, default=None)
     p.add_argument('--max-val-samples', type=int, default=None)
     return p.parse_args(argv)
+
+
+def initialize_from_v1(model: MapCompleterV2, artifact: Path) -> str:
+    """Transfer the shared backbone and wall head, initializing the extra refinement as identity."""
+    manifest = json.loads((artifact / 'manifest.json').read_text())
+    payload = (artifact / 'weights.bin').read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    if (manifest.get('architecture') != 'map-completer-unet-v1'
+            or manifest.get('featureVersion') != 1
+            or manifest.get('metadata', {}).get('untrained', False)
+            or manifest['weights']['sha256'] != digest
+            or manifest['weights']['byteLength'] != len(payload)):
+        raise ValueError('Expected verified, trained Phase 9 map weights')
+    specs = {spec['name']: spec for spec in manifest['tensors']}
+    with torch.no_grad():
+        for name, view in model.export_tensors():
+            if name.startswith('head_refine.'):
+                continue
+            spec = specs[name]
+            shape = tuple(spec['shape'])
+            target = view[..., :1] if name.startswith('head.') else view
+            if shape != tuple(target.shape) or spec['dtype'] != 'float32':
+                raise ValueError(f'Incompatible Phase 9 tensor: {name}')
+            data = np.frombuffer(payload, '<f4', count=math.prod(shape), offset=spec['offsetBytes']).copy()
+            if not np.isfinite(data).all():
+                raise ValueError(f'Non-finite Phase 9 tensor: {name}')
+            target.copy_(torch.from_numpy(data.reshape(shape)))
+        refine = model.head_refine
+        refine.dw.weight.zero_()
+        refine.dw.weight[:, 0, 1, 1] = 1
+        refine.dw.bias.zero_()
+        refine.pw.weight.copy_(torch.eye(refine.pw.in_channels)[:, :, None, None])
+        refine.pw.bias.zero_()
+    return digest
 
 
 def train(args: argparse.Namespace) -> None:
@@ -513,6 +549,9 @@ def train(args: argparse.Namespace) -> None:
     run_dir = Path(args.runs_dir) / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     model = MapCompleterV2()
+    init_hash = initialize_from_v1(model, args.init_v1) if args.init_v1 else None
+    if init_hash:
+        print(f'initialized shared weights from Phase 9: sha256={init_hash}', flush=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     steps_per_epoch = math.ceil(len(train_data) / args.batch_size)
     total_steps = steps_per_epoch * args.epochs
@@ -524,6 +563,8 @@ def train(args: argparse.Namespace) -> None:
     if args.resume:
         ckpt_path = run_dir / 'last.pt' if args.resume == 'last' else Path(args.resume)
         ckpt = torch.load(ckpt_path, map_location='cpu', weights_only=False)
+        if ckpt.get('initV1Sha256') != init_hash:
+            raise ValueError('Resume with the original --init-v1 artifact')
         model.load_state_dict(ckpt['model'])
         optimizer.load_state_dict(ckpt['optimizer'])
         start_epoch = int(ckpt['epoch']) + 1
@@ -617,13 +658,14 @@ def train(args: argparse.Namespace) -> None:
             'best': best,
             'calibration': calibration_meta,
             'wallSeconds': wall_s,
-            'args': vars(args),
+            'initV1Sha256': init_hash,
+            'args': {**vars(args), 'init_v1': str(args.init_v1) if args.init_v1 else None},
         }
         save_checkpoint(ckpt, run_dir / 'last.pt')
         if improved:
             save_checkpoint(ckpt, run_dir / 'best.pt')
         (run_dir / 'log.json').write_text(json.dumps({
-            'args': vars(args),
+            'args': {**vars(args), 'init_v1': str(args.init_v1) if args.init_v1 else None},
             'train': train_info,
             'val': val_info,
             'history': history,
@@ -656,6 +698,7 @@ def train(args: argparse.Namespace) -> None:
         'sparseAugProb': args.sparse_aug_prob,
         'seed': args.seed,
         'bestEpoch': best['epoch'],
+        'initV1Sha256': init_hash,
         'bestValLoss': best['valLoss'],
         'calibration': best['calibration'],
         'parameters': params,

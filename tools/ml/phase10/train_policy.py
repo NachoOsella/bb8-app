@@ -811,6 +811,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--hard-ratio', type=float, default=0.15)
     p.add_argument('--hard-pool-capacity', type=int, default=256)
     p.add_argument('--val-every', type=int, default=5)
+    p.add_argument('--val-patience', type=int, default=0,
+                   help='stop after this many held-out checks with no new best or stage advance (0 disables)')
     p.add_argument('--stage-val-episodes', type=int, default=12, help='held-out val episodes for stage advancement')
     p.add_argument('--full-val-episodes-per-stage', type=int, default=4, help='held-out val episodes per stage for best.pt')
     return p.parse_args(argv)
@@ -827,6 +829,9 @@ def train(args: argparse.Namespace) -> None:
             raise ValueError('Map v2 weights do not match the manifest')
     contract = {'mapV2Sha256': map_hash, 'rewardVersion': 2, 'bridgeVersion': 1, 'trainerVersion': 2,
                 'featureVersion': POLICY_FEATURE_VERSION, 'actionSetVersion': POLICY_ACTION_SET_VERSION}
+    if args.val_patience < 0 or (args.val_patience and args.val_every <= 0):
+        raise ValueError('--val-patience requires a positive --val-every')
+    started = time.perf_counter()
     torch.set_num_threads(args.threads)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
@@ -854,6 +859,9 @@ def train(args: argparse.Namespace) -> None:
     start_iter = 1
     best: dict[str, Any] = {'score': None, 'iteration': None, 'val': None}
     bc_summary: dict[str, Any] | None = None
+    stale_checks = 0
+    stop_reason = 'iteration_limit'
+    wall_before = 0.0
 
     last_ckpt = run_dir / 'last.pt'
     if args.resume and not last_ckpt.exists():
@@ -873,6 +881,8 @@ def train(args: argparse.Namespace) -> None:
         start_iter = int(state['iteration']) + 1
         best = state['best']
         bc_summary = state.get('bc')
+        stale_checks = int(state.get('staleChecks', 0))
+        wall_before = float(state.get('wallSeconds', 0.0))
         if (run_dir / 'bc.pt').exists() and args.bc_kl_coef > 0.0:
             bc_anchor = Phase10PolicyGRU()
             bc_anchor.load_state_dict(torch.load(run_dir / 'bc.pt', map_location='cpu', weights_only=False)['actor'])
@@ -892,6 +902,7 @@ def train(args: argparse.Namespace) -> None:
         }
         (run_dir / 'config.json').write_text(json.dumps(config_info, indent=2) + '\n')
 
+    iteration = start_iter - 1
     with BridgePool(args.workers, bun_bin=args.bun, repo_root=REPO_ROOT, timeout_sec=args.bridge_timeout) as pool:
         # Phase 1: Behavior Cloning warm start
         if start_iter == 1 and args.bc_episodes > 0:
@@ -954,6 +965,7 @@ def train(args: argparse.Namespace) -> None:
                 stage_val_specs = curriculum.stage_val_specs(curriculum.stage, args.stage_val_episodes)
                 stage_val_eps = collect_episodes(pool, stage_val_specs, actor, mode='argmax', gen=gen)
                 stage_val_summary = summarize_episodes(stage_val_eps)
+                previous_stage = curriculum.stage
                 advance_decision = curriculum.maybe_advance(stage_val_summary, iteration)
 
                 full_val_specs = curriculum.full_val_specs(args.full_val_episodes_per_stage)
@@ -965,7 +977,9 @@ def train(args: argparse.Namespace) -> None:
                 entry['curriculumDecision'] = advance_decision
                 entry['fullVal'] = {**full_val_summary, 'compositeScore': val_score, 'seconds': round(time.perf_counter() - t_val, 2)}
 
-                if best['score'] is None or val_score > best['score']:
+                improved = best['score'] is None or val_score > best['score']
+                stale_checks = 0 if improved or previous_stage != curriculum.stage else stale_checks + 1
+                if improved:
                     best = {'score': val_score, 'iteration': iteration, 'stage': curriculum.stage, 'val': entry['fullVal']}
                     save_checkpoint({
                         'actor': actor.state_dict(),
@@ -999,6 +1013,8 @@ def train(args: argparse.Namespace) -> None:
                 'iteration': iteration,
                 'best': best,
                 'bc': bc_summary,
+                'staleChecks': stale_checks,
+                'wallSeconds': wall_before + time.perf_counter() - started,
             }, last_ckpt)
 
             val_msg = ''
@@ -1014,10 +1030,17 @@ def train(args: argparse.Namespace) -> None:
                 f"pool={hard_stats['poolSize']} ({rollout_s:.1f}s+{update_s:.1f}s){val_msg}",
                 flush=True,
             )
+            if 'fullVal' in entry and args.val_patience and stale_checks >= args.val_patience:
+                stop_reason = 'validation_plateau'
+                print(f'stopping after {stale_checks} checks without a better score or a stage advance', flush=True)
+                break
 
     summary = {
         'runName': args.run_name,
-        'iterations': args.iterations,
+        'iterations': iteration,
+        'iterationLimit': args.iterations,
+        'stopReason': stop_reason,
+        'wallSeconds': round(wall_before + time.perf_counter() - started, 1),
         'finalStage': curriculum.stage,
         'advancementLog': curriculum.advancement_log,
         'best': best,

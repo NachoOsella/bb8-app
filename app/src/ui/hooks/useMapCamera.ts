@@ -29,10 +29,15 @@ type Options = {
   /** Both must be stable. A spot in the room, in meters from home. */
   onTap: (x: number, y: number) => void;
   onLongPress: (x: number, y: number) => void;
+  /** Room in dp to keep clear at each edge when fitting, overlays and margin included; it must be stable. */
+  fitInsets?: FitInsets;
 };
 
+export type FitInsets = Readonly<{ top: number; right: number; bottom: number; left: number }>;
+const NO_INSETS: FitInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
 /** Where the map is seen from. Everything that moves with a finger or the robot stays on the UI thread. */
-export function useMapCamera({ width, height, robot, following, onPan, onTap, onLongPress }: Options) {
+export function useMapCamera({ width, height, robot, following, onPan, onTap, onLongPress, fitInsets = NO_INSETS }: Options) {
   const runtime = useRuntime();
   const meter = useSharedValue(100);
   // The point at the center of the view, in meters from home, or from the robot while following.
@@ -81,14 +86,20 @@ export function useMapCamera({ width, height, robot, following, onPan, onTap, on
       bottom = Math.min(bottom, cy * side);
       top = Math.max(top, (cy + 1) * side);
     }
+    const inset = fitInsets;
+    const edge = inset === NO_INSETS ? FIT_EDGE_DP : 0; // given insets include their own margin
+    const meter = Math.max(MIN_METER, Math.min(
+      CLOSEST_FIT,
+      (width - inset.left - inset.right - 2 * edge) / (right - left),
+      (height - inset.top - inset.bottom - 2 * edge) / (top - bottom),
+    ));
+    // The middle of the room left by the overlays, not of the view, shows the map's middle.
     return {
-      x: (left + right) / 2,
-      y: (bottom + top) / 2,
-      meter: Math.max(MIN_METER, Math.min(
-        CLOSEST_FIT, (width - 2 * FIT_EDGE_DP) / (right - left), (height - 2 * FIT_EDGE_DP) / (top - bottom),
-      )),
+      x: (left + right) / 2 - (inset.left - inset.right) / 2 / meter,
+      y: (bottom + top) / 2 + (inset.top - inset.bottom) / 2 / meter,
+      meter,
     };
-  }, [runtime, width, height]);
+  }, [runtime, width, height, fitInsets]);
 
   const fit = useCallback(() => {
     const view = measureFit();

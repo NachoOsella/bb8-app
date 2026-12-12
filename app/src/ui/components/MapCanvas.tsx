@@ -4,7 +4,7 @@ import { GestureDetector } from 'react-native-gesture-handler';
 import { Easing, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { Canvas, Fill, Group, useCanvasSize, type Transforms3d } from 'react-native-skia';
 import { wrapRad } from '../../shared';
-import { useMapCamera } from '../hooks/useMapCamera';
+import { useMapCamera, type FitInsets } from '../hooks/useMapCamera';
 import { useMapChunks } from '../hooks/useMapChunks';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { colors } from '../theme';
@@ -28,14 +28,16 @@ type Props = {
   onLongPress: (x: number, y: number) => void;
   /** A spot to mark while asking whether to go there. */
   asking: readonly [x: number, y: number] | null;
+  /** Room the overlays take at each edge, kept clear by Fit. Must be stable. */
+  fitInsets?: FitInsets;
   ref?: Ref<MapHandle>;
 };
 
 /** The live map: drag to pan, pinch to zoom, tap or hold a spot. */
-export function MapCanvas({ layers, following, onPan, onTap, onLongPress, asking, ref }: Props) {
+export function MapCanvas({ layers, following, onPan, onTap, onLongPress, asking, fitInsets, ref }: Props) {
   const { size, onLayout } = useCanvasSize();
   const robot = useDrawnPose();
-  const { transform, meter, gesture, fit } = useMapCamera({ ...size, robot, following, onPan, onTap, onLongPress });
+  const { transform, meter, gesture, fit } = useMapCamera({ ...size, robot, following, onPan, onTap, onLongPress, fitInsets });
   useImperativeHandle(ref, () => ({ fit }), [fit]);
 
   return (

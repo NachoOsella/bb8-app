@@ -11,7 +11,7 @@ import { MARK_CAPTION_HEIGHT, MARK_KEYS_HEIGHT, MarkRow } from '../components/Ma
 import { Notice } from '../components/Notice';
 import { Segmented, type SegmentOption } from '../components/Segmented';
 import { TASK_CARD_HEIGHT, TASK_CARD_MIN_HEIGHT, TaskCard } from '../components/TaskCard';
-import { TopBar } from '../components/TopBar';
+import { MenuButton, TopBar } from '../components/TopBar';
 import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
@@ -204,15 +204,7 @@ function DriveTopBar({ onOpen }: { onOpen: (sheet: SheetName) => void }) {
     <TopBar
       title={aiming ? 'Aim BB-8' : device?.name ?? 'BB-8'}
       size={aiming ? 'title' : 'heading'}
-      trailing={aiming ? undefined : (
-        <Button
-          variant="quiet"
-          label="Menu"
-          accessibilityLabel="Open the menu"
-          onPress={() => onOpen('setup')}
-          style={styles.menu}
-        />
-      )}
+      trailing={aiming ? undefined : <MenuButton onPress={() => onOpen('setup')} />}
     />
   );
 }
@@ -221,6 +213,4 @@ const styles = StyleSheet.create({
   stage: { flex: 1, paddingHorizontal: EDGE },
   top: { flex: 1, minHeight: 0, overflow: 'hidden' },
   half: { flex: 1 },
-  // The quiet button's own padding would push its label off the 20 dp margin.
-  menu: { marginRight: -12 },
 });

@@ -4,7 +4,7 @@ import type { ConnectionState } from '../../runtime';
 import { Button } from '../components/Button';
 import { Faceplate } from '../components/Faceplate';
 import { Scope } from '../components/Scope';
-import { TopBar } from '../components/TopBar';
+import { MenuButton, TopBar } from '../components/TopBar';
 import { Body } from '../components/Type';
 import { connectionStatus } from '../format';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
@@ -41,15 +41,7 @@ export function ConnectScreen({ onOpen }: { onOpen: (sheet: SheetName) => void }
       topBar={(
         <TopBar
           title="Find your BB-8"
-          trailing={(
-            <Button
-              variant="quiet"
-              label="Menu"
-              accessibilityLabel="Open the menu"
-              onPress={() => onOpen('setup')}
-              style={styles.menu}
-            />
-          )}
+          trailing={<MenuButton onPress={() => onOpen('setup')} />}
         />
       )}
       deck={{
@@ -108,8 +100,6 @@ function statusLine(connection: ConnectionState, scanning: boolean, reconnecting
 
 const styles = StyleSheet.create({
   status: { paddingHorizontal: EDGE, paddingTop: space.md },
-  // The quiet button's own padding would push its label off the 20 dp margin.
-  menu: { marginRight: -12 },
   dock: { flexDirection: 'row', gap: space.sm },
   scan: { minWidth: 112 },
   wide: { flex: 1 },

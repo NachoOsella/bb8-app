@@ -12,7 +12,7 @@ type Props = {
   size?: 'title' | 'heading';
   /** One line the person should know now. A string, or a node for a live readout. */
   subtitle?: ReactNode;
-  /** ONE button: Menu on Drive and Connect, CloseButton on a top sheet, BackButton on a child sheet. */
+  /** ONE button: MenuButton on Drive and Connect, CloseButton on a top sheet, BackButton on a child sheet. */
   trailing?: ReactNode;
   /** The gamepad indicator's slot; see StatusCluster. */
   gamepad?: ReactNode;
@@ -41,6 +41,11 @@ export function TopBar({ title, size = 'title', subtitle, trailing, gamepad }: P
       </View>
     </View>
   );
+}
+
+/** The quiet Menu of Drive and Connect. It works while driving, like every Button. */
+export function MenuButton({ onPress }: { onPress: () => void }) {
+  return <Button variant="quiet" label="Menu" accessibilityLabel="Open the menu" onPress={onPress} style={styles.edge} />;
 }
 
 /** The `×` of a top-level sheet. */

@@ -1,0 +1,60 @@
+{
+  "runName": "transfer-v1",
+  "epochs": 12,
+  "batchSize": 64,
+  "sparseAugProb": 0.5,
+  "seed": 0,
+  "bestEpoch": 11,
+  "initV1Sha256": "da80e189a60a2a4fe7c114e77ac3ae9a1d6ddfa0450ff0f5f90c9b69e9bd944f",
+  "bestValLoss": 0.5874449842505984,
+  "calibration": {
+    "wallTemperature": 0.9992,
+    "denseEceBefore": 0.011580612240244061,
+    "denseEceAfter": 0.011519086153675936,
+    "denseBrier": 0.033096311247829954,
+    "denseNll": 0.1333299387903178,
+    "sparseWallTol1At05": {
+      "precision": 0.865898902457876,
+      "recall": 0.35484125108327425,
+      "fpr": 0.003306632514012689
+    },
+    "orientationMaeDeg": 31.23641940843229,
+    "uncertaintyErrorAuroc": 0.8275506470354226
+  },
+  "parameters": 32149,
+  "wallSeconds": 237.7,
+  "torchVersion": "2.15.0+cpu",
+  "numThreads": 3,
+  "cpu": "AMD EPYC 9V45 96-Core Processor",
+  "gitRevision": "f7dd70893170b5e8a2ce2d6e5b9ef74c707bd4c0",
+  "trainData": {
+    "samples": 1937,
+    "shards": 15,
+    "layouts": 120,
+    "categories": {
+      "corridor": 775,
+      "l-shape": 237,
+      "cluttered": 237,
+      "table-legs": 187,
+      "empty": 260,
+      "box": 241
+    },
+    "layoutSeedMin": 0,
+    "layoutSeedMax": 119
+  },
+  "valData": {
+    "samples": 562,
+    "shards": 5,
+    "layouts": 36,
+    "categories": {
+      "corridor": 205,
+      "empty": 74,
+      "box": 52,
+      "l-shape": 68,
+      "cluttered": 91,
+      "table-legs": 72
+    },
+    "layoutSeedMin": 1000000,
+    "layoutSeedMax": 1000035
+  }
+}

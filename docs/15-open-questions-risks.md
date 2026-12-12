@@ -30,6 +30,12 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q23 | Can CPU training and pure-TypeScript inference meet the size, workspace, and latency budgets on the actual PC/phone? | docs 12 and 18 | Measure CPU training, exported artifact bytes, workspace, and phone latency; GPU is optional | 9 |
 | Q26 | Do inferred openings, connected zones and estimated arrivals correspond to physical rooms? | docs 23–25 | Compare marked doorway crossings and taped home distances with matched Classic sessions, including 5–15° simulated direction noise. | 10 |
 | Q27 | Does the GRU outperform deterministic candidate ranking with the same corrected mapper? | docs 24–25 | Freeze the model and compare paired held-out seeds, tail errors and real sessions. Keep learned inference inactive until verified. | 10 |
+| Q28 | Does the Phase 11 planner (`heuristic`) beat `heuristic-legacy` and the pre-Phase-11 planner (`ee3f506`) on true return, useful zones and contacts? | docs 23, 25; ADR-034–039 | Paired validation benchmark on stages 1–18 with funnel and failure taxonomy, then frozen test seeds | 11 |
+| Q29 | Are the effective return speeds (0.20 m/s, π/2 rad/s) and the 1.35 ETA multiplier right on real floors? | doc 23 §10.1, ADR-034 | Phase 13A sessions A and C: real return time vs `HomePlan` estimate | 13A |
+| Q30 | Do `PassageTracker` crossings and `ZoneGraph` zones match physical doorways and rooms? | doc 23 §10.3, ADR-036 | Phase 13A session D with marked crossing times | 13A |
+| Q31 | What real evidence promotes an experimental behavior to default (number of homes, floors, sessions, interventions)? | docs 13, 25 | Write the promotion ADR before the first promotion decision | 13 |
+| Q32 | Should loop closure ever correct the pose, and through which layer (`brain/slam/` or the corrector)? | doc 23 §10.4, ADR-037 | Measure diagnostic proposals in sim stress and real sessions; design with independent review | 11D |
+| Q33 | How long do a Phase 11 decision (pool, A* per target, lookahead) and spatial v2 inference take on the phone with Hermes? | docs 23, 24 | Instrument decision time outside the pure layers on the phone | 13 |
 | Q24 | Are there enough paired real Classic/RL sessions to support an activation decision despite battery limits? | doc 18 | Run paired sessions from home with matched charge and report uncertainty | 9 |
 
 ## Risks
@@ -51,6 +57,8 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Synthetic room distribution does not transfer to the real home | High | High | Hold out layouts; evaluate on surveyed real rooms; keep the model disabled if it fails (doc 18) |
 | 9A invents walls or creates planner detours | Medium | High | Distinct prediction layer; precision gate; predictions only add soft cost and never block A* |
 | Battery limits real ML evaluation | High | Medium | Paired short sessions, same initial charge/procedure, report uncertainty; do not enable on inconclusive evidence |
+| Phase 11 tuned only in simulation overfits simulator physics | High | High | Calibrate with Phase 13A sessions before tuning weights; keep Classic default |
+| Evidence-point hint path diverges from the legacy path used on the phone (ADR-038) | Medium | Medium | Wire `applyWithEvidence` into runtime and `mission.ts` before retraining map v2 |
 | CPU training/inference exceeds practical resources | Medium | Medium | CPU is the required baseline; measure and reduce the model; Intel Arc is optional, not assumed |
 
 ## Resolved

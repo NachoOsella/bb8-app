@@ -13,7 +13,7 @@ tooling, and pure-TypeScript runtime inference for:
    calibrated uncertainty.
 
 > **Status:** Code, schemas, parity tests, and runnable CPU PyTorch tooling are implemented.
-> **No Phase 10 training run has been executed, no Phase 10 weights are generated or bundled, and
+> **No Phase 10 training run has been executed, no trained Phase 10 weights are bundled, and
 > nothing has run on the real BB-8 or phone.** Shipped Phase 9 v1 models and artifacts remain
 > unchanged.
 
@@ -23,7 +23,7 @@ tooling, and pure-TypeScript runtime inference for:
   - Pure deterministic TypeScript only; imports only `app/src/shared/` (`phase10.ts`, `result.ts`,
     `sha256.ts`) and `./ops.ts`. No Python, PyTorch, ONNX, TFLite, or external dependencies.
   - All workspace buffers are allocated once at model construction (`createPhase10Policy`,
-    `createPhase10MapCompleter`). Inference performs **zero heap allocations**.
+    `createPhase10MapCompleter`). Tensor workspaces are reused at each step.
   - **Fail closed:** schema/version mismatch, tensor shape mismatch, corrupted weights (SHA-256),
     non-finite weights/inputs/outputs, empty candidate mask, `untrained: true`, or unpassed
     simulator/real gates (`pending`/`failed`/missing when required) refuse activation or return
@@ -107,7 +107,7 @@ Mirrored between `tools/ml/phase10/models.py` (`Phase10PolicyGRU`) and
 | Candidate scorer | Shared `Linear(32 + 64 → 32) + ReLU → Linear(32 → 1)` per valid slot; masked slots set to `-1e9` | 3,137 |
 
 - **Total exported actor size:** **34,081 Float32 parameters** (**136,324 bytes**, ~133 KB).
-- **Preallocated TS workspace:** **4,464 bytes** (~4.4 KB), zero allocations per step.
+- **Preallocated TS workspace:** **4,948 bytes** reported by the TypeScript verifier.
 - **Session state:** `policy.reset()` zeroes the 64-element hidden state at session/episode start
   or map reset/re-anchor. On any invalid input (`NaN`, empty mask, non-finite output), `step()`
   and `decide()` fail closed **before** committing the next hidden state.
@@ -209,14 +209,14 @@ const policy = policyRes.value;
 policy.reset(); // call at the start of every episode / session
 const decide: Phase10Decide = policy.decide; // returns 0..11 or -1 fail-closed
 
-// Production app loading (fail closed unless simulator gate passed):
+// Production app loading (fail closed unless both gates passed):
 const gatedRes = loadPhase10Policy(manifestJson, weightsBytes, {
   requireSimGate: true,
-  requireRealGate: false, // set true before enabling as default
+  requireRealGate: true,
 });
 
 // Map Completer v2 (NHWC [64,64,3] -> NHWC [64,64,7]):
-const mapRes = loadPhase10MapCompleter(mapManifest, mapWeights, { requireSimGate: true });
+const mapRes = loadPhase10MapCompleter(mapManifest, mapWeights, { requireSimGate: true, requireRealGate: true });
 ```
 
 ## 6. Exact runnable commands (CPU PyTorch + Bun)
@@ -230,6 +230,15 @@ python3 -m venv .venv-ml
 ```
 
 ### 6.1 Phase 10 policy training, export, and verification
+
+For joint use, first train and verify the map in §6.2. Set
+`export BB8_PHASE10_MAP="$PWD/tools/ml/artifacts/map-completer-v2"` before starting or resuming
+the policy. Without the variable the GRU uses only geometric features from the deterministic planner.
+The trainer records the map hash, reward v2, bridge v1 and feature/action versions in its checkpoints.
+The simulator and phone use the same `GeometryHints` adapter. The policy must match the map hash.
+See [doc 25](25-mission-evaluation.md) for paired evaluation. Run `bun tools/ml/bundle.ts` after
+changing canonical artifacts. Phone loading additionally requires corrected localization on the baseline
+mapper and both gate statuses set to passed, with supporting evidence.
 
 ```bash
 # Train BC warm start + Recurrent PPO with 10-stage curriculum (writes tools/ml/runs/phase10/policy/p10-v1/):
@@ -297,20 +306,28 @@ bun run lint
 bun run check:ml-bundle
 ```
 
+### 6.3 Frozen map evaluation
+
+Use the validation split while developing. For a frozen map, score dense and sparse test crops without
+refitting calibration or changing model gates:
+
+```sh
+.venv-ml/bin/python tools/ml/phase10/train_map_v2.py --evaluate tools/ml/artifacts/map-completer-v2 --val-split test
+```
+
 ## 7. Limitations and open items
 
 - **No training run executed yet:** Neither `phase10-policy` nor `map-completer-v2` has trained
   weights, measured simulator gate results, or real-robot evidence. Both fail closed until trained
   and gated.
-- **PyTorch runtime not installed in this checkout:** Python modules were syntax-verified with
-  `python3 -m py_compile`; full end-to-end PyTorch execution (`train_policy.py`, `train_map_v2.py`,
-  `export.py` → `check_artifacts.ts`) requires setting up `.venv-ml` per §6.
+- **Checks without optimization:** temporary randomly initialized CPU models were exported outside the
+  repository and checked against PyTorch reference vectors. Maximum reported relative errors were
+  below 1e-7 for both models. This verifies inference parity only.
 - **Synthetic label approximations for Map v2:** Corner, opening, and isolated-obstacle targets
   are derived geometrically from the 64×64 truth solid raster in v1 shards (so isolated obstacles
   larger than 196 cells or touching the crop edge are treated as room walls, and doorways wider
   than 0.95 m are not tagged as narrow openings).
-- **App bundling untouched:** `tools/ml/bundle.ts` and `app/src/runtime/mlModels.generated.ts`
-  still bundle only the shipped v1 artifacts. Phase 10 models should only be added to app bundling
-  after passing their simulator gates and measuring phone latency on Hermes.
+- **Bundling:** the optional Phase 10 exports are undefined in the current build. Phase 9 bytes
+  and gates remain unchanged.
 - **Hardware unverified:** Inference latency on the target Android phone, real-room Map v2
   calibration, and real-BB-8 policy transfer remain unmeasured.

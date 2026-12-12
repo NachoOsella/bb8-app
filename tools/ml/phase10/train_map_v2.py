@@ -33,7 +33,7 @@ REPO_ROOT = PHASE10_DIR.parents[2]
 if str(PHASE10_DIR) not in sys.path:
     sys.path.insert(0, str(PHASE10_DIR))
 
-from export import export_phase10_model, write_phase10_reference  # noqa: E402
+from export import export_phase10_model, load_exported_phase10, write_phase10_reference  # noqa: E402
 from map_v2_data import (  # noqa: E402
     MapV1ShardDataset,
     build_multitask_batch,
@@ -367,6 +367,8 @@ def evaluate_map_v2(
 
     fitted_temp = fit_wall_temperature(cal_logits, cal_targets) if fit_temp else temperature
     temp_cal = BinaryCalibrationAccumulator()
+    if not cal_logits:
+        temp_cal = wall_cal
     if cal_logits:
         for l_arr, y_arr in zip(cal_logits, cal_targets):
             p_cal = 1.0 / (1.0 + np.exp(-np.clip(l_arr / max(fitted_temp, 1e-4), -30.0, 30.0)))
@@ -432,7 +434,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument('--train-split', default='train')
     p.add_argument('--val-split', default='val')
     p.add_argument('--runs-dir', default=str(REPO_ROOT / 'tools/ml/runs/phase10/map-v2'))
-    p.add_argument('--run-name', required=True)
+    p.add_argument('--run-name')
+    p.add_argument('--evaluate', type=Path, help='evaluate an exported map on --val-split without fitting')
+
     p.add_argument('--export-dir', default=str(REPO_ROOT / 'tools/ml/artifacts/map-completer-v2'))
     p.add_argument('--model-version', default='2.0.0')
     p.add_argument('--no-export', action='store_true')
@@ -474,11 +478,7 @@ def train(args: argparse.Namespace) -> None:
     np.random.seed(args.seed)
 
     data_dir = Path(args.data_dir)
-    train_data = MapV1ShardDataset(data_dir / args.train_split, args.max_samples)
     val_data = MapV1ShardDataset(data_dir / args.val_split, args.max_val_samples)
-    train_info, val_info = train_data.describe(), val_data.describe()
-    print(f'train: {train_info}\nval:   {val_info}', flush=True)
-
     loss_kwargs = {
         'wall_pos_weight': torch.tensor([args.wall_pos_weight]) if args.wall_pos_weight != 1.0 else None,
         'corner_pos_weight': torch.tensor([args.corner_pos_weight]),
@@ -490,6 +490,24 @@ def train(args: argparse.Namespace) -> None:
         'w_isolated': args.w_isolated,
         'w_uncertainty': args.w_uncertainty,
     }
+
+    if args.evaluate:
+        model = MapCompleterV2()
+        manifest = load_exported_phase10(model, args.evaluate)
+        temperature = float(manifest.get('metadata', {}).get('calibration', {}).get('wallTemperature', 1))
+        results = {name: evaluate_map_v2(model, val_data, args.eval_batch_size, loss_kwargs,
+                                         sparse_aug_prob=prob, temperature=temperature)
+                   for name, prob in [('dense', 0.), ('sparse', 1.)]}
+        print(json.dumps({'split': args.val_split, 'dataset': val_data.describe(),
+                          'sha256': manifest['weights']['sha256'], **results}, allow_nan=False, indent=2))
+        return
+    if not args.run_name:
+        raise SystemExit('--run-name is required for training')
+    if args.train_split != 'train' or args.val_split != 'val':
+        raise SystemExit('Use train and val for fitting. Reserve test for --evaluate.')
+    train_data = MapV1ShardDataset(data_dir / args.train_split, args.max_samples)
+    train_info, val_info = train_data.describe(), val_data.describe()
+    print(f'train: {train_info}\nval:   {val_info}', flush=True)
 
     run_dir = Path(args.runs_dir) / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)

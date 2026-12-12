@@ -315,3 +315,13 @@ per escalation reduced decisions per mission from 35.3 to 28.1. Alone this raise
 0.040 [−0.012, +0.086], zones + home by 0.042 [0, +0.125], true return by 0.028
 [−0.083, +0.167] and reduced false home by 0.028 [−0.167, +0.083]. Stalls rose from 0.25
 to 0.72 with the old scoring, so this alone did not resolve the regression.
+
+Scoring v2 (ADR-035) added another 0.140 coverage [+0.032, +0.247] over recovery alone,
++0.292 zones + home [+0.167, +0.417] and zero mean change in actual and false home
+[−0.083, +0.083] each. On 1206–1217 the corresponding changes were +0.109 [+0.069, +0.154],
++0.250 [+0.146, +0.354], +0.028 [−0.069, +0.111] and −0.014 [−0.097, +0.083].
+On the original block, contact credit alone with recovery reached 0.346 coverage. Limiting
+lookahead to the remaining score range brought it to 0.407. All 36 missions now trace first.
+No interior or opening selection saturated. No trace lasted under 0.2 s, down from 33 of 99.
+First return averaged 123 s (21 no alternative, 9 selected, 6 budget). The candidate cap,
+hypotheses, home gates and safety checks did not change.

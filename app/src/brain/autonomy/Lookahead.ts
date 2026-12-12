@@ -282,7 +282,7 @@ function doorwayOutcomeProbabilities(
  * strictly from information already known to the robot, WITHOUT mutating `ChunkedGrid` or `CostMap`.
  *
  * Implements Section 4.5:
- *   valor2(a) = valor1(a) + discount * sum_s P(s | a) * bestFeasibleValue(s) - modelUncertaintyPenalty
+ *   valor2(a) = valor1(a) + (1 - valor1(a)) * discount * sum_s P(s | a) * bestFeasibleValue(s) - modelUncertaintyPenalty
  *
  * - For doorway actions (`InvestigateOpening`, `BridgeWallGap`), evaluates the 3 explicit outcomes:
  *   (1) passable -> unlocks new frontiers beyond the opening without double-counting swept cells,
@@ -461,7 +461,8 @@ export function evaluateTwoStepLookahead(
     }
 
     const score1 = a.heuristicScore;
-    const score2 = clamp01(score1 + opts.discount * expectedStep2 - uncertaintyPenalty);
+    // Spend only the remaining score range so strong first steps do not all tie at 1.
+    const score2 = clamp01(score1 + (1 - score1) * opts.discount * expectedStep2 - uncertaintyPenalty);
 
     entries.push({
       candidate: a,

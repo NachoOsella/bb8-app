@@ -240,10 +240,14 @@ capped at 12,000 nodes per leg. The speeds are simulator values pending Phase 13
 3. Score: swept-disk information gain (disk = robot radius + 3 cm, ≤ 2.5 m, each cell counted once,
    capped at 4.0 per 0.5 m block, normalized by 14), plus weighted new-zone value, uncertainty
    reduction, continuity, novelty and task closure, minus time, contact risk, repetition, extra
-   home cost and turns (`PHASE11_SCORING_WEIGHTS` v1). The active target gets +0.08 while it
-   progresses. Cells are weighted 1.0 unknown, 0.45 mixed, 0.05 confirmed.
+   home cost and turns (`PHASE11_SCORING_WEIGHTS` v2). The active target gets +0.08 while it
+   progresses. Immediate perimeter tracing while the loop is open earns an additional
+   `0.30 × novelty` for continuing along the measured wall tangent beyond the short target.
+   No bonus accrues per impact. Contact risk and repeat penalties still apply.
+   Cells are weighted 1.0 unknown, 0.45 mixed, 0.05 confirmed.
 4. With at least two non-home candidates, rescore the top 3–4 with a two-step projection that reads
-   the map only.
+   the map only. The discounted follow-up contributes
+   `(1 − score1) × discount × expectedStep2` before subtracting the uncertainty penalty.
 5. Keep 12 slots: `ReturnHome` always, then the best of each active family, then by score.
 
 The 304-float feature vector and mask of §6 are unchanged.

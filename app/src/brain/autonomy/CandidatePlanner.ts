@@ -71,7 +71,7 @@ export type Phase11ScoringWeights = Readonly<{
 }>;
 
 export const PHASE11_SCORING_WEIGHTS: Phase11ScoringWeights = {
-  version: 1,
+  version: 2,
   wInfo: 0.30,
   wNewZone: 0.22,
   wUncertaintyRed: 0.16,
@@ -1012,8 +1012,11 @@ export function planPhase10Candidates(
     // Continuity combines stage alignment and low initial heading turn
     const continuity = clamp01(0.65 * prop.stageBonus + 0.35 * (1 - turnsNorm));
 
+    // The swept disk ends at the short tangent target. A measured wall normal also
+    // lets us continue sampling beyond it, with diminishing value on revisits.
+    const traceOpportunity = prop.immediateContact && !memory.perimeterClosed ? novelty : 0;
     const benefit =
-      weights.wInfo * infoGain +
+      weights.wInfo * (infoGain + traceOpportunity) +
       weights.wNewZone * clamp01(prop.newZoneValue) +
       weights.wUncertaintyRed * clamp01(prop.uncertaintyReduction) +
       weights.wContinuity * continuity +

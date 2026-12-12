@@ -439,21 +439,24 @@ gates unchanged. See [doc 26](26-phase10-training-record.md) for the full offlin
 - **Decision:** `planPhase10Candidates` now runs four stages:
   1. Generate up to 32 raw proposals across all action families.
   2. Drop unsafe, unreachable, cooled-down, must-return and over-budget proposals before scoring (ADR-034).
-  3. Score with versioned weights (`PHASE11_SCORING_WEIGHTS` v1): swept-disk information gain
+  3. Score with versioned weights (`PHASE11_SCORING_WEIGHTS` v2): swept-disk information gain
      (robot radius + 3 cm, ≤ 2.5 m, each cell once, capped per 0.5 m block), new-zone value,
      uncertainty reduction, continuity, novelty and task closure, minus time, contact risk,
      repetition, extra home cost and turns, plus a 0.08 hysteresis bonus for the active target while it progresses.
   4. Optionally re-score the top 3–4 finalists with `Lookahead.evaluateTwoStepLookahead` (two
      steps, read-only projection, no map writes), then keep 12 slots: one reserved for `ReturnHome`,
      the best of each active family, then the rest by score.
-  The 304-float feature contract and the 10-action set are unchanged.
+  In v2 an immediate tangent trace on an open perimeter earns one additional information
+  weight times target novelty. The short projected path misses the continuation enabled by
+  the measured normal. Discounted lookahead uses the remaining score range to avoid ties at
+  one. The 304-float feature contract and the 10-action set are unchanged.
 - **Default:** on inside `Phase10Explore` (`useLookahead ?? true`); same Setup opt-in as ADR-034.
 - **Rejected alternatives:**
   - *Larger slot count:* changes the trained feature contract and every model.
   - *Always-on deeper search:* CPU cost on Hermes is unmeasured.
 - **Consequences:** The guide asked for Lookahead-2 only if `NOT_SELECTED` losses remained after the
-  pool; it was implemented and enabled before that measurement. The paired benchmark that would
-  justify the weights and the lookahead has not been run. Phone CPU time per decision is unmeasured.
+  pool; it was implemented and enabled before that measurement. Doc 25 §6.6 reports a paired validation
+  subset. The full benchmark remains open. Phone CPU time per decision is unmeasured.
 - **Affected docs:** 13, 15, 23.
 
 ## ADR-036 — Topological zone graph with several passages per zone pair

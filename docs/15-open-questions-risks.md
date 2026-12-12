@@ -28,6 +28,8 @@ Living list. When a question is resolved, move it to "Resolved" with evidence (r
 | Q21 | Do synthetic map-completion predictions transfer to the developer's home? | doc 18 | Evaluate against manually surveyed rooms not used in training | 9 |
 | Q22 | How realistic are randomized room shapes, furniture, floor slip, and collision errors? | docs 11 and 18 | Compare simulator inputs/outputs with real sessions and room surveys | 9 |
 | Q23 | Can CPU training and pure-TypeScript inference meet the size, workspace, and latency budgets on the actual PC/phone? | docs 12 and 18 | Measure CPU training, exported artifact bytes, workspace, and phone latency; GPU is optional | 9 |
+| Q26 | Do inferred openings, connected zones and estimated arrivals correspond to physical rooms? | docs 23–25 | Compare marked doorway crossings and taped home distances with matched Classic sessions, including 5–15° simulated direction noise. | 10 |
+| Q27 | Does the GRU outperform deterministic candidate ranking with the same corrected mapper? | docs 24–25 | Freeze the model and compare paired held-out seeds, tail errors and real sessions. Keep learned inference inactive until verified. | 10 |
 | Q24 | Are there enough paired real Classic/RL sessions to support an activation decision despite battery limits? | doc 18 | Run paired sessions from home with matched charge and report uncertainty | 9 |
 
 ## Risks

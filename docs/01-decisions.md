@@ -349,3 +349,27 @@ Possible statuses: `Proposed` · `Accepted` · `Superseded` · `Pending spike` (
   - *Keep the silent stop:* the user cannot tell a stop from a hang.
 - **Consequences:** The firmware motion timeout (1.5 s) stays the safety net during a freeze, as before. The root cause on the robot is not confirmed: the next recording on the phone shows `brain-late` and the stop reason. A lifted false alarm was ruled out for this report, because it shows a notice and the owner saw none.
 - **Affected docs:** 02, 13.
+
+## ADR-032 — Session memory, masked candidate selection and geometry hints
+
+- **Status:** Proposed
+- **Date:** 2026-12-12
+- **Context:** The 9B policy used a small subset of its seven options and failed its simulator gate.
+  Corrected localization improved physical returns in nominal simulation, with significant sensitivity
+  to impact direction. The perimeter experiments in doc 22a suggest a different movement pattern can
+  help. Neither result establishes a hardware benefit.
+- **Decision:** Introduce an experimental deterministic planner with bounded spatial memory, a separate
+  layer of geometric hypotheses and explicit return budgeting. Rank reachable concrete destinations.
+  An optional recurrent model may select a valid slot. An optional seven-channel map model may adjust
+  information and uncertainty features. Keep both learned models absent until trained, and require
+  both simulator and real gates for model use on the phone. Keep Classic as the default.
+- **Rejected alternatives:**
+  - *Run more iterations of the existing policy.* Its observation omits progress history and its
+    fixed action set cannot compare specific openings or return routes.
+  - *Give the learned policy direct motor control.* It would duplicate guardrails and make recovery,
+    deterministic replay and control handoff harder to verify.
+- **Consequences:** Offline simulations use one Python/Bun exchange per high-level decision, preserving
+  continuous 100 ms ticks inside Bun. The critic and teacher may use truth. Phone inference uses only
+  measured and estimated state. Training, held-out evaluation and phone acceptance remain separate work.
+  Geometric guesses never write the occupancy grid or invalidate an A* route.
+- **Affected docs:** 08, 09, 13, 15, 18, 23–25, and the Phase 10 manual test.

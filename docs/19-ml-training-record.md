@@ -15,13 +15,13 @@ in [ADR-019 and ADR-028](01-decisions.md). Commands are run from the repository 
 - **9A — map completer.** From the live baseline map (ADR-021: `BaselineMapper` is the default, SLAM is
   opt-in, so Phase 9 reads the baseline `ChunkedGrid`, ADR-028), a 64×64 crop around BB-8 goes through a
   small U-Net that predicts which unseen cells are walls or furniture. The app shows the result as a
-  hatched, display-only "Predicted walls" layer (toggle in Setup). It never blocks A*; the planned soft
+  hatched, display-only "Predicted walls" layer (toggle in Menu → Experimental). It never blocks A*; the planned soft
   cost (λ = 4) only turns on when the manifest records both `gates.sim` and `gates.real` as `passed`,
   and `gates.real` is still `pending`.
 - **9B — exploration policy.** A small network picks one of 7 high-level exploration actions (go to the
   nearest or the largest frontier, confirm a predicted wall, wall-follow left or right, relocalize at a
   known obstacle, return home) from a 15×15×3 crop and 10 scalars. The classic `Explore` stays the
-  default; the Map's Classic / RL switch appears only when both models load and the policy's manifest
+  default; the Classic / RL choice in Map options appears only when both models load and the policy's manifest
   records `gates.sim: "passed"`.
 - **Inference** is pure TypeScript in `app/src/brain/ml/` (no native code, no new npm package). The
   models are bundled as base64 in `app/src/runtime/mlModels.generated.ts`, so a JS update carries them
@@ -227,7 +227,7 @@ a gate measured without the trained completer and stores its SHA-256, which the 
 not hit walls more efficiently and it gets home less often than Classic. Neither reaches the 95 %
 return-home bar: in this simulator, ReturnHome on raw odometry fails about a third of the time even for
 Classic, so that criterion mostly measures the classic return path. The manifest records
-`gates.sim: "failed"`, and the app therefore keeps the Classic / RL switch hidden. The policy is bundled
+`gates.sim: "failed"`, and the app therefore keeps the Classic / RL choice hidden. The policy is bundled
 so the next run can compare against it; it does not change anything BB-8 does.
 
 ## 8. Export and loading in the app
@@ -241,7 +241,7 @@ so the next run can compare against it; it does not change anything BB-8 does.
 3. At runtime `app/src/runtime/ml.ts` decodes the weights, checks the sha256, shapes and versions, and
    refuses `untrained` artifacts. The map completer is used for the display layer; the policy is offered
    only with `gates.sim: "passed"`. Any load, prediction or decision failure falls back to classic
-   behaviour and shows the reason in Setup and Diagnostics; recordings log `k: 'ml'` events.
+   behaviour and shows the reason in the Menu (Experimental) and Diagnostics; recordings log `k: 'ml'` events.
 4. The one critical test, `app/src/brain/ml/forward.test.ts`, checks the TypeScript forward pass of both
    artifacts against `reference.json` (tolerance 1e-4). After retraining, regenerate `reference.json`
    (the trainers do it) and re-run `bundle.ts`.
@@ -283,4 +283,4 @@ digits of training.
   does it), more iterations, and fixing the classic ReturnHome failures in the simulator first, since
   the 95 % bar is out of reach for Classic too.
 - **Phone speed is unmeasured.** The load-time check refuses the map completer if one forward pass takes
-  more than 200 ms on the phone; then the overlay says so in Setup and Diagnostics.
+  more than 200 ms on the phone; then the overlay says so in the Menu (Experimental) and Diagnostics.

@@ -64,7 +64,7 @@ Offsets are contiguous, may not overlap or pass `byteLength`, and every tensor's
 | `simEvaluation` | explore policy | Summary written by `rl/evaluate.ts --write-gate` |
 | `untrained` | both | `true` on seeded random placeholders (`common/make_random_artifacts.py`); the app refuses such a model |
 
-The app decodes and validates a model once, on first use: schema, versions, offsets, sizes, SHA-256 (pure TypeScript, `shared/sha256.ts`), finiteness, architecture, feature version and every tensor shape (`decodeModelBundle`, `createMapCompleter`, `createExplorePolicy`). Any failure, or `untrained: true`, leaves the model unavailable: the classical map and Explore keep running, and Setup and Diagnostics → **Models** show why. Recordings carry model ID, version and weights hash (doc 11).
+The app decodes and validates a model once, on first use: schema, versions, offsets, sizes, SHA-256 (pure TypeScript, `shared/sha256.ts`), finiteness, architecture, feature version and every tensor shape (`decodeModelBundle`, `createMapCompleter`, `createExplorePolicy`). Any failure, or `untrained: true`, leaves the model unavailable: the classical map and Explore keep running, and the Menu (Experimental) and Diagnostics → **Models** show why. Recordings carry model ID, version and weights hash (doc 11).
 
 ### 2.1 TypeScript forward contract
 
@@ -129,7 +129,7 @@ Synthetic only, from `tools/ml/map-completion/generate.ts`:
 
 `app/src/runtime/runtimeMl.ts` and `app/src/runtime/ml.ts`:
 
-- The map completer loads on first use: the Setup toggle, or the Map sheet's model check. Loading times one forward pass on a blank crop; if it exceeds the **200 ms** budget the model is refused there, before any autonomy, so a slow phone never runs a first slow pass mid-drive. Predictions run only while the **Predicted walls** overlay is on or RL Explore is running: every **2 s**, and **300 ms** after a new obstacle at the earliest. They never run while a finger drives, while aiming, or while BB-8 is lifted. A forward pass over the **200 ms** budget, or any non-finite or out-of-range output, turns predictions off until the next connection and says why.
+- The map completer loads on first use: the Predicted walls switch in Menu → Experimental, or the Map sheet's model check. Loading times one forward pass on a blank crop; if it exceeds the **200 ms** budget the model is refused there, before any autonomy, so a slow phone never runs a first slow pass mid-drive. Predictions run only while the **Predicted walls** overlay is on or RL Explore is running: every **2 s**, and **300 ms** after a new obstacle at the earliest. They never run while a finger drives, while aiming, or while BB-8 is lifted. A forward pass over the **200 ms** budget, or any non-finite or out-of-range output, turns predictions off until the next connection and says why.
 - Predictions live in `brain/map/predicted/` (`PredictedLayer`): only the latest crop, with model ID, version, hash and time. It never reads or writes the `ChunkedGrid`. A re-anchor, room load, map reset or disconnect clears it.
 - The overlay draws the cells at or above `decisionThreshold`, hatched and faint, distinct from confirmed walls (doc 09).
 - **Predictions never block A*.** The soft cost is `cost += 4 · p` on cells the live grid still has unobserved; it cannot block a cell, remove a route, or change a known-free cell. It applies only when the manifest says `gates.sim === 'passed'` **and** `gates.real === 'passed'` (ADR-028). The real gate needs the real-room evaluation below, which has not happened, so **the soft cost is off in this release** and predictions are display only.
@@ -280,7 +280,7 @@ No extrapolator setting reaches 0.90 precision on validation, so its recall at t
 | Final wall coverage | 0.655 | 0.702 | ≥ 0.95× | yes |
 | Return home before the battery runs out | 63.3% | 43.3% | ≥ 95% | no |
 
-**`gates.sim: failed`**, so the Classic / RL switch stays hidden in this release. Nothing has run on the real robot.
+**`gates.sim: failed`**, so the Classic / RL choice (Map options) stays hidden in this release. Nothing has run on the real robot.
 
 ## 5. CPU, optional Intel Arc, and performance
 

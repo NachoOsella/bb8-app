@@ -1,9 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, Text, View } from 'react-native';
+import { PanResponder, StyleSheet, View } from 'react-native';
 import type { Rgb } from '../../runtime';
-import { colors, EDGE, fonts, touchTarget } from '../theme';
-import { Hex } from './Hex';
-import { Label } from './Type';
+import { colors, EDGE, radius, space, stroke, touchTarget } from '../theme';
+import { Body } from './Type';
 
 const SWATCHES: readonly { name: string; rgb: Rgb }[] = [
   { name: 'Orange', rgb: { r: 255, g: 80, b: 0 } },
@@ -22,7 +21,7 @@ type Props = {
   onChange: (rgb: Rgb) => Promise<void>;
 };
 
-/** One touch target as wide as the panel: tap a dot or slide to it; lifting the finger sends the color. */
+/** The name and the chosen color, then one touch target as wide as the column: tap a dot or slide to it; lifting the finger sends the color. */
 export function ColorPicker({ value, onChange }: Props) {
   const [preview, setPreview] = useState<number | null>(null);
   const width = useRef(1);
@@ -60,14 +59,14 @@ export function ColorPicker({ value, onChange }: Props) {
   return (
     <View style={styles.picker}>
       <View style={styles.labels}>
-        <Text maxFontSizeMultiplier={1.2} style={styles.title}>Light</Text>
-        <Label>{name}</Label>
+        <Body color={colors.textPrimary}>LED color</Body>
+        <Body numberOfLines={1}>{name}</Body>
       </View>
       <View
         {...responder.panHandlers}
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel="Light color"
+        accessibilityLabel="LED color"
         accessibilityValue={{ text: name }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={({ nativeEvent }) => {
@@ -79,13 +78,9 @@ export function ColorPicker({ value, onChange }: Props) {
         {/* Swatches ignore touches so locationX is always relative to the rail. */}
         {SWATCHES.map(({ name: swatch, rgb }, index) => (
           <View key={swatch} pointerEvents="none" style={styles.slot}>
-            <Hex size={32} fill={colors.space} stroke={index === selected ? colors.white : colors.space} strokeWidth={2}>
-              <Hex
-                size={22}
-                fill={swatch === 'Off' ? colors.space : css(rgb)}
-                stroke={swatch === 'Off' ? colors.line : undefined}
-              />
-            </Hex>
+            <View style={[styles.ring, index === selected && styles.ringOn]}>
+              <View style={[styles.swatch, swatch === 'Off' ? styles.off : { backgroundColor: css(rgb) }]} />
+            </View>
           </View>
         ))}
       </View>
@@ -96,10 +91,20 @@ export function ColorPicker({ value, onChange }: Props) {
 const css = ({ r, g, b }: Rgb) => `rgb(${r}, ${g}, ${b})`;
 const clampIndex = (index: number) => Math.min(SWATCHES.length - 1, Math.max(0, index));
 
+const SWATCH = 24;
+const RING = SWATCH + 2 * (stroke.focus + 3);
+
 const styles = StyleSheet.create({
-  picker: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: EDGE },
-  labels: { width: 72 },
-  title: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
-  rail: { flex: 1, flexDirection: 'row', height: touchTarget },
+  picker: { paddingHorizontal: EDGE, gap: space.xs },
+  labels: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md },
+  rail: { flexDirection: 'row', height: touchTarget },
   slot: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  // A light is a round thing: circles. The chosen one gets a 2 dp ring a little way out.
+  ring: {
+    width: RING, height: RING, borderRadius: radius.round, alignItems: 'center', justifyContent: 'center',
+    borderWidth: stroke.focus, borderColor: 'transparent',
+  },
+  ringOn: { borderColor: colors.textPrimary },
+  swatch: { width: SWATCH, height: SWATCH, borderRadius: radius.round },
+  off: { borderWidth: 1, borderColor: colors.stroke },
 });

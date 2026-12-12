@@ -100,7 +100,7 @@ The Drive stage has fixed slots, so nothing shifts when something appears: the r
 | Manual | **Explore** (primary) · **Patrol** · **Go home** |
 | Exploring, following a wall, finding its place | **Stop exploring** (lit) · Go home |
 | Patrolling | **Stop patrol** (lit) · Go home |
-| Going to a spot | **Cancel go-to** (lit) · Go home |
+| Going to a spot | **Stop going there** (lit) · Go home |
 | Returning home | **Stop going home** (lit) |
 | A question | its two answers |
 
@@ -257,12 +257,12 @@ The app **does not** run in a browser (ADR-015). To view maps, trajectories, col
 
 BB-8 seen from above, in the middle of the dial: put a finger anywhere on the dial and drag the way it should go. Where the finger lands is the center; landing moves nothing. `components/Dial.tsx` draws it and `useFacing` turns it, from `headingDeg` and `frameDeg` ([doc 06](06-controller.md#manual-mode-joystick)).
 
-- **The front is always marked:** the cream arc, nose and the word *Front*, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
+- **The front is always marked:** the cream arc and nose, and the eye on BB-8 itself. The **blue dot is BB-8's back light**, where you see it on the robot.
 - **The white square at the top is where pushing up goes.** It never moves while driving.
 - **Steer from Me** (default, ADR-023): up is always the same way, and the front turns around the dial. Until BB-8 is aimed, up is the way it faced on connecting; the notice slot says so and the Aim key is outlined. This matches Sphero's own apps. Once aimed, with the optional **Follow my phone** on (off by default, ADR-025), up turns as the driver turns with the phone, so it keeps meaning away from them; the dial's frame turns with it while no finger is down.
 - **Steer from BB-8:** the front is up whenever the dial is at rest. While dragging, BB-8 turns under the finger; on release its front turns back up.
 - A coral disc behind BB-8 grows with the push.
-- The face keeps only marks that mean something: the twelve 30° ticks and the white square at the top (both turn with the ring while aiming), the front arc, nose and *Front*, BB-8's eye and its blue back light. The well is a flat `sunk` circle with a hairline rim; the decorative hexagons, the line to the nose and the 5° ticks are gone. The nose sits below the up square, so the two never touch when the front is up.
+- The face keeps only marks that mean something: the twelve 30° ticks and the white square at the top (both turn with the ring while aiming), the front arc and nose, BB-8's eye and its blue back light. The well is a flat `sunk` circle with a hairline rim; the decorative hexagons, the line to the nose and the 5° ticks are gone. The nose sits below the up square, so the two never touch when the front is up.
 - The dial has two sizes, full on Drive and 168 dp under a sheet; a size change re-measures it without remounting, so a drag in progress and Patrol go on.
 - **Aim** uses the same dial. It turns BB-8 by as much as the finger goes around, so touching it turns nothing. Only the ring turns: BB-8 is drawn as it should end up, with its blue light toward you.
 

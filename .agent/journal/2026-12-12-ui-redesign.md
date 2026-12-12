@@ -70,8 +70,10 @@ harness is part of the project.
   (DECISIONS) chose Follow / Fit / More plus Explore · Patrol · Go home, so the budget is written as built.
 - Motion tokens for sheet and notice entrances and the segment slide exist but nothing uses them yet;
   doc 09 says so rather than describing animations that do not run.
-- Unused old components (`Key`, `Rail`, `HeaderLink`, `Hex`) may still be in the tree while the
-  polish agent finishes; the docs no longer mention them.
+- The independent review deleted the unused old components (`Key`, `Rail`, `HeaderLink`, `Hex`,
+  `RecordingClock`'s component, `StatusLine`), dropped the word Front from the dial, made each
+  banner's Dismiss clear only its own error (`clearError(kind)`), and made Back close a panel inside a
+  sheet (Map options, an opened recording) before the sheet.
 
 ## Next steps
 

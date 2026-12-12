@@ -12,6 +12,9 @@ tooling, and pure-TypeScript runtime inference for:
    wall probability, wall tangent orientation, corners, openings, isolated obstacles, and
    calibrated uncertainty.
 
+> **Phase 12A/12B (ADR-040):** the spatial policy v2 contract, its inference, DAgger and PPO
+> diagnostics are in §8. They are tooling only; no v2 or DAgger model has been trained.
+
 > **Status:** [Offline training and results](26-phase10-training-record.md). Research weights were
 > trained and checked for parity, but are not bundled for use. No Phase 10 hardware or Android
 > inference run has been measured. Shipped Phase 9 models and artifacts remain unchanged.
@@ -398,3 +401,71 @@ against the same extrapolator; this does not grant a gate or activate either mod
   and gates remain unchanged.
 - **Hardware unverified:** Inference latency on the target Android phone, real-room Map v2
   calibration, and real-BB-8 policy transfer remain unmeasured.
+
+## 8. Phase 12A/12B: spatial policy v2, DAgger and PPO diagnostics (ADR-040)
+
+Nothing in this section is trained, bundled or loaded by the app. Rule 9 holds: inference is
+pure TypeScript in `brain/ml/`, training stays in `tools/ml/phase10/`.
+
+### 8.1 Spatial policy v2 contract (`featureVersion: 2`, `actionSetVersion: 2`)
+
+Defined in `app/src/shared/phase10.ts` next to v1, which is unchanged.
+
+| Input | Shape | Content |
+|---|---|---|
+| Spatial patch | 32 × 32 × 8, NHWC, 0.10 m cells (3.2 m) | observed occupied, observed free, unknown or out of crop, visit recency, trusted trail, opening support, repeat contacts/failures, reliable references; `world` or `robot` orientation |
+| Globals | 16 | same as v1 (doc 23 §6.1) |
+| Candidates | 12 × 32 | 10-way action one-hot + 22 scalars: radial distance, route length, route cost, turn count, bearing sin/cos, expected area, info gain, segment uncertainty, `etaLog` = `log(1+eta)/log(1+180 s)` with saturation and uncertainty bits, return risk, pending work behind, side failures, uncertainty reduction, attempts, visits, confidence, novelty, heuristic score, evidence support |
+| Graph | 4 × 8 + 4 | per neighbour zone: cost, bearing sin/cos, utility, unexplored behind, traversable confidence, failures, `etaLog`; summary: distant pending zones, distant pending work, min distant return `etaLog`, connectivity |
+
+`SpatialPolicyNetV2` (S1 with `use_graph=False`, G1 with the graph): Conv 3×3 s2 (8→12), two separable
+convs (→16, →24), 2×2 quadrant pooling, linear to 32; shared candidate MLP (32→32→32) with masked mean
+and max; graph MLP (8→16→16); GRUCell(64); shared per-slot scoring head. 45,037 float32 parameters
+(180,148 bytes) against a 500 KB budget. `LinearPolicyNet` (L1) and `MlpPolicyNet` (M1) are memoryless
+ablations. `PrivilegedCriticV2` is training-only and shares no parameters with the actor.
+`brain/ml/phase10SpatialPolicy.ts` mirrors the actor (`loadPhase10SpatialPolicy`,
+`stepPhase10SpatialPolicy`, `extractSpatialPatchV2`); its critical tests check a float64 reference,
+bit-identical repeats, reset between missions, slot-permutation equivariance and fail-closed loading.
+
+Export a checkpoint and check it:
+
+```bash
+"$PYTHON" tools/ml/phase10/export.py export-spatial-policy-v2 --checkpoint CKPT.pt \
+  --out tools/ml/artifacts/phase10-spatial-policy-v2 --model-version 0.1.0
+"$PYTHON" tools/ml/phase10/export.py verify tools/ml/artifacts/phase10-spatial-policy-v2
+```
+
+Pending: `train_policy.py` does not train v2 yet, no app code builds the v2 patch, candidate or graph
+features from `Phase10Explore`, and `evaluate.ts` has no v2 variant.
+
+### 8.2 Sequence-preserving DAgger (`dagger.py`)
+
+```bash
+"$PYTHON" tools/ml/phase10/dagger.py --run-dir tools/ml/runs/phase10/dagger/<name> \
+  --rounds 4 --schedule 0.5,0.25,0.1,0.0 --episodes-per-round 24 --epochs-per-round 6 --seed 12
+```
+
+Each round runs the student through the Bun bridge on curriculum stages 1–10. At every decision it
+records the student choice, the tutor choice and the executed one; the tutor is executed with the
+round's probability. Tutor targets are masked to legal slots before normalising, and near ties are not
+penalised. Training replays whole sequences with warm-up prefixes so the GRU state is never zeroed
+mid-episode. After each round the student is validated without intervention; `best_dagger.pt` keeps the
+best round that passes the safety screen (false-home rate ≤ 5%, true-home rate ≥ 60%), ranked by
+success, coverage, true home and precision minus contacts and false homes. The buffer and checkpoints
+are tagged `dagger_off_policy` and `ppoOnPolicyEligible: false`; `assert_not_ppo_on_policy` refuses them
+as PPO rollouts. `dagger_report.json` has the per-round history.
+
+Limits of the current code: the actor is the v1 `Phase10PolicyGRU`, initialised from scratch (no BC
+warm start is loaded); collection uses only the first bridge worker; the tutor is the default
+ray-cast tutor of `mission.ts` (selective branching needs the lookahead teacher).
+
+### 8.3 PPO diagnostics
+
+```bash
+"$PYTHON" tools/ml/phase10/check_training.py --diagnostics-only
+```
+
+Runs without PyTorch. It checks relative policy entropy (`H / log(legal count)`, excluding forced
+single-option states), per-stage p10/p50/p90 and share of each reward component, the split between
+guided-prefix, padding, forced and genuine autonomous steps, and the DAgger invariants above. Without
+`--diagnostics-only` it also runs the existing PyTorch checks.

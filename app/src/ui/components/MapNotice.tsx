@@ -7,8 +7,6 @@ import { Notice } from './Notice';
 const SHOWN_MS = 2000;
 const JUMP_M = 0.1;
 
-type Shown = { text: string; shownMs: number };
-
 /** An answer to what the person just did on the map: a tap, a long press, a start that did not take. */
 export type MapReply = { text: string; severity?: Severity };
 
@@ -24,7 +22,7 @@ export function MapNotice({ reply }: { reply: MapReply | null }) {
   const reanchoredAtMs = useRuntimeSnapshot(snapshot => snapshot.lastReanchorAtMs);
   const localization = useRuntimeSnapshot(snapshot => snapshot.lastLocalizationEvent);
   const autonomy = useRuntimeSnapshot(snapshot => snapshot.autonomyNotice);
-  const [notice, setNotice] = useState<Shown>();
+  const [notice, setNotice] = useState<string>();
   const last = useRef({ pose, reanchoredAtMs, localization, autonomy, atMs: 0 });
 
   useEffect(() => {
@@ -33,15 +31,15 @@ export function MapNotice({ reply }: { reply: MapReply | null }) {
     last.current = { pose, reanchoredAtMs, localization, autonomy, atMs };
     // Most telling first: going home also recovers the position, and recovering it also moves the marker.
     if (reanchoredAtMs !== null && reanchoredAtMs !== previous.reanchoredAtMs) {
-      setNotice({ text: 'Position set to home', shownMs: SHOWN_MS });
+      setNotice('Position set to home');
       return;
     }
     if (autonomy && autonomy !== previous.autonomy && autonomyNoticeKind(autonomy.text) === 'arrived') {
-      setNotice({ text: 'Arrived home', shownMs: SHOWN_MS });
+      setNotice('Arrived home');
       return;
     }
     if (localization && localization !== previous.localization && localization.kind !== 'Lost') {
-      setNotice({ text: 'Position recovered', shownMs: SHOWN_MS });
+      setNotice('Position recovered');
       return;
     }
     const { latestSample, mapPath, slamLost } = runtime.getSnapshot();
@@ -51,16 +49,16 @@ export function MapNotice({ reply }: { reply: MapReply | null }) {
     const speed = Math.hypot(latestSample?.vx ?? 0, latestSample?.vy ?? 0) / 1000;
     const rolled = 1.5 * speed * (atMs - previous.atMs) / 1000;
     if (Math.hypot(pose.x - previous.pose.x, pose.y - previous.pose.y) > JUMP_M + rolled) {
-      setNotice(current => current ?? { text: 'Position corrected', shownMs: SHOWN_MS });
+      setNotice(current => current ?? 'Position corrected');
     }
   }, [pose, reanchoredAtMs, localization, autonomy, runtime]);
 
   useEffect(() => {
     if (!notice) return;
-    const timer = setTimeout(() => setNotice(undefined), notice.shownMs);
+    const timer = setTimeout(() => setNotice(undefined), SHOWN_MS);
     return () => clearTimeout(timer);
   }, [notice]);
 
   if (reply) return <Notice compact severity={reply.severity ?? 'info'} text={reply.text} />;
-  return notice ? <Notice compact severity="info" text={notice.text} /> : null;
+  return notice ? <Notice compact severity="info" text={notice} /> : null;
 }

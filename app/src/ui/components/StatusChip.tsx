@@ -1,6 +1,5 @@
 import { StyleSheet, View } from 'react-native';
 import { colors, control, radius, space } from '../theme';
-import { Button } from './Button';
 import { Label } from './Type';
 
 export type StatusVariant = 'ok' | 'warning' | 'danger' | 'neutral' | 'recording' | 'running';
@@ -27,28 +26,9 @@ export function StatusChip({ variant, text, accessibilityLabel }: ChipProps) {
   );
 }
 
-type LineProps = {
-  /** "Patrolling", "Exploring". */
-  text: string;
-  /** The one way out: "End patrol". */
-  end?: { label: string; onPress: () => void; accessibilityLabel?: string };
-  variant?: StatusVariant;
-};
-
-/** A running mode as one line with its single exit, instead of a lit key among idle ones. */
-export function StatusLine({ text, end, variant = 'running' }: LineProps) {
-  return (
-    <View accessibilityLiveRegion="polite" style={styles.line}>
-      <StatusChip variant={variant} text={text} />
-      {end && <Button variant="quiet" label={end.label} accessibilityLabel={end.accessibilityLabel} onPress={end.onPress} />}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   chip: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minHeight: 24 },
   mark: { width: control.statusMark, height: control.statusMark },
   dot: { borderRadius: radius.round },
   tabular: { fontVariant: ['tabular-nums'] },
-  line: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: control.height, gap: space.md },
 });

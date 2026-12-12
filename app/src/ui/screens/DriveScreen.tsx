@@ -14,6 +14,7 @@ import { RecordingPanel } from '../components/RecordingPanel';
 import { SpeedSwitch } from '../components/SpeedSwitch';
 import { Label, Reading, Title } from '../components/Type';
 import { measure, MODES, powerStatus } from '../format';
+import { useGamepad } from '../hooks/useGamepad';
 import { usePhoneHeading } from '../hooks/usePhoneHeading';
 import { useRuntime, useRuntimeSnapshot } from '../hooks/useRuntime';
 import { SheetBody, SheetHeader, type SheetName } from '../sheets/Sheet';
@@ -36,6 +37,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
   const unaimed = useRuntimeSnapshot(({ steering, aligned, mode }) => steering === 'room' && !aligned && mode === 'manual');
   const well = useRef<DragHandle>(null);
   usePhoneHeading();
+  const pad = useGamepad();
 
   const drive = useCallback((x: number, y: number) => runtime.setJoystick(x, y), [runtime]);
   const release = useCallback(() => void runtime.releaseJoystick(), [runtime]);
@@ -79,6 +81,7 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
           {aiming ? <AimPanel compact={compact} /> : (
             <>
               <DriveReadout />
+              {pad && <PadLine name={pad} />}
               {unaimed && <AimCue />}
               {recording && <RecordingPanel />}
               <SpeedSwitch value={maxSpeed} onChange={speed => runtime.setMaxSpeed(speed)} />
@@ -93,6 +96,15 @@ export function DriveScreen({ sheet, onOpen, onClose }: Props) {
         </View>
       )}
     </Faceplate>
+  );
+}
+
+/** The connected gamepad, so the driver knows its buttons are live (ADR-047). */
+function PadLine({ name }: { name: string }) {
+  return (
+    <View accessible accessibilityLabel={`Gamepad connected: ${name}`} style={styles.pad}>
+      <Label numberOfLines={1}>{`Gamepad · ${name}`}</Label>
+    </View>
   );
 }
 
@@ -163,6 +175,7 @@ const styles = StyleSheet.create({
   panelsCompact: { gap: 12, paddingVertical: 6 },
   readout: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingHorizontal: EDGE },
   metric: { flex: 1 },
+  pad: { paddingHorizontal: EDGE },
   metricValue: { fontSize: 24, lineHeight: 29 },
   modeSlot: { alignItems: 'flex-end' },
   modePill: {

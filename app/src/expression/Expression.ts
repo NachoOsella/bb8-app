@@ -17,7 +17,14 @@ export type ExpressionEvent =
   | { kind: 'goalReached' }
   | { kind: 'explorationDone' }
   | { kind: 'autonomyFailed' }
-  | { kind: 'lowBattery' };
+  | { kind: 'lowBattery' }
+  /** Phase 10 autonomy meaningful transitions (reusing synthesized cues/colors/safe gestures). */
+  | { kind: 'phase10Discovery' }
+  | { kind: 'phase10Confirmed' }
+  | { kind: 'phase10Uncertain' }
+  | { kind: 'phase10ReturnHome' }
+  | { kind: 'phase10HomeEvidence' }
+  | { kind: 'phase10HomeEstimated' };
 
 export type Reaction = {
   sound?: { recipe: RecipeName; score: Score };
@@ -56,6 +63,12 @@ function plan(event: ExpressionEvent): Plan {
     case 'explorationDone': return { recipe: 'chirpHappy', flash: COLORS.happy, flashMs: 800, mood: event };
     case 'autonomyFailed': return { recipe: 'confused', flash: COLORS.confused, flashMs: 600, gesture: 'shakeNo' };
     case 'lowBattery': return { recipe: 'sleepy', flash: COLORS.sleepy, flashMs: 800, mood: event };
+    case 'phase10Discovery': return { recipe: 'curious', flash: COLORS.curious, flashMs: 350, mood: { kind: 'newObstacle' } };
+    case 'phase10Confirmed': return { recipe: 'relief', flash: COLORS.relief, flashMs: 450, mood: { kind: 'relocalized' } };
+    case 'phase10Uncertain': return { recipe: 'confused', flash: COLORS.confused, flashMs: 500, mood: { kind: 'lost' } };
+    case 'phase10ReturnHome': return { recipe: 'curious', flash: COLORS.relief, flashMs: 400 };
+    case 'phase10HomeEvidence': return { recipe: 'chirpHappy', flash: COLORS.happy, flashMs: 700, gesture: 'nod', mood: { kind: 'explorationDone' } };
+    case 'phase10HomeEstimated': return { recipe: 'relief', flash: COLORS.relief, flashMs: 500, mood: { kind: 'goalReached' } };
   }
 }
 

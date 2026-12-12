@@ -1,5 +1,7 @@
 # 09 — UI and live map
 
+> The [experimental autonomy HUD](23-autonomy.md) reports the current intent, target, pending zones and confidence. An estimated arrival does not confirm charging.
+
 The UI communicates only with `Runtime` (doc 02): it reads **snapshots** and sends **intents**. It never imports `protocol/`, `transport/`, or `brain/`.
 
 ## Screens

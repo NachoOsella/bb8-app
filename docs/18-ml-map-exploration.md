@@ -1,5 +1,7 @@
 # 18 — ML for map completion and exploration
 
+> [Phase 10 training](24-training.md) and [mission evaluation](25-mission-evaluation.md) use separate model identifiers, recurrent state and candidate features under ADR-032. The Phase 9 artifacts and gates remain unchanged.
+
 This document describes Phase 9 as built. Phase 9 was re-planned by **ADR-028**: Phase 5 kept `BaselineMapper` as the live mapper (ADR-021), so both models read the live map of whichever mapper is running, the baseline by default, and all training data, rollouts and evaluations use `BaselineMapper`. Code, training tools and the one critical test exist; trained models, their measured results and every real-robot check are still open (doc 13).
 
 **Core rule:** every model stays inactive unless it beats its classical alternative on measured simulator results **and** real-session evaluation. A model never replaces the confirmed map or the classical safety mechanisms. In this release both models ship bundled but inactive: the 9A prediction is a display-only overlay, and RL Explore is an opt-in experiment behind a switch.

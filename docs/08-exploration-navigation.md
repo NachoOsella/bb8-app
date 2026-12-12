@@ -1,5 +1,7 @@
 # 08 — Exploration, navigation, and behaviors
 
+> [Experimental Phase 10](23-autonomy.md) adds session memory, perimeter tracing, candidate selection and return planning behind an opt-in. Classic remains the default.
+
 Lives in `brain/planning/` and `brain/behaviors/`. Like SLAM, it is pure, deterministic, and tested with the simulator.
 
 > **Revision 2 (2026-12-09).** Fixes issues found in an external review: A* inflation leaving the robot "inside" obstacles (P5), wall-following geometry (P5), frontiers with invalid centroids and no blacklist (P15), critical battery, angle normalization, and lifted-robot detection (P19).

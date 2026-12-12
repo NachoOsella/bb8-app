@@ -19,6 +19,8 @@ An **Android** app built with **React Native + Expo (development build)** to con
 
 Phases 0–8 are implemented in code and pass typecheck, lint, `check:sim`, `check:replay` and the critical tests (CI runs them on every push: `.github/workflows/checks.yml`). Phase 9 code and offline tools are in place (ADR-028: on the baseline map, models bundled but inactive); both models are trained on the PC: the map completer passed its simulator gate (overlay available), the exploration policy failed its own (RL hidden); every real-robot check is open ([`docs/19-ml-training-record.md`](docs/19-ml-training-record.md)). After it: **Better localization & return home** passed its simulator gate and is a Setup switch, off by default (ADR-030); assisted driving failed its gate and ships hidden (ADR-029); the brain loop survives a frozen phone and never stops autonomy silently (ADR-031) ([`docs/22-rl-experience.md`](docs/22-rl-experience.md)). Phase 1A and Aim are verified on the phone and `BB-533B`; the other phone tests are open. The full status, with what is verified and what is pending, is in [`docs/13-roadmap.md`](docs/13-roadmap.md#current-status).
 
+Phase 10 experimental autonomy is off by default. No Phase 10 model has been trained or activated. See [robot behavior](docs/23-autonomy.md), [training](docs/24-training.md) and [simulator missions](docs/25-mission-evaluation.md). Run `bun run check:phase10` for bridge determinism.
+
 ## At the start of each session
 
 1. Read this file.

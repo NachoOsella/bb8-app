@@ -155,19 +155,24 @@ The return reserve and low-battery/manual return override still apply independen
 
 ## 7. Public APIs
 
-- **Brain**: `AutonomyController.startExplore({ phase10: true, phase10Decide?, phase10BudgetMs? })`, `controller.phase10Status`, `controller.phase10Stats`.
+- **Brain**: `AutonomyController.startExplore({ phase10: true, phase10Decide?, phase10GeometryHints?, phase10BudgetMs? })`, `controller.phase10Status`, `controller.phase10Stats`. `runtime/phase10Models.ts` returns `{ decide, geometryHints? }`; the hints are applied by `Phase10Explore` at each candidate's evidence point (§10.5), never inside `decide`.
+- **Status** (`Phase10Status`, read-only, never fed back into decisions): `stage`, `intent`, `nextTarget`, `pendingZones`, `confidence`, `arrivalConfidence`, `returnRouteMode`, `budgetReserve`, `loopRecoveries`, `usedPolicy`, `hypotheses` (W/C/O counts), `returnReason`, `frameEpoch`, `activeZoneId`, `recoveryLevel`, and from 13B:
+  - `intentSummary`: one HUD line (what and why), e.g. `Returning home — ETA 42 s (battery low)`.
+  - `topCandidates`: the 3 best kept candidates plus the first dropped one with its drop reason, each with score, information gain, travel time, home cost, return margin and risk.
+  - `homeEtaS`: the last decision's conservative return ETA counted down since that decision (s), or `null`.
+  - `home`: the home route as last planned (`routeMode`, `routeId`, raw and upper ETA, reserve, remaining time).
+  - `hypothesisGeometry`: flat wall, opening and gap geometry for the Map's dashed `guess` layer, rebuilt only when the hypotheses change (`revision`).
+  - `recovering`: true while a recovery-ladder level > 0 drives the robot (the cue gate stays quiet).
+- **Brain events**: `Phase10Cue` (personality, below) and, only in `boundedCorrection` mode, `PoseCorrection` (`dx`, `dy` in m, ≤ 0.15 m), which the runtime applies through the wall-line localization path and logs as `diag loop-closure-correction` (§10.4).
 - **Runtime**: `runtime.setPhase10Autonomy(on: boolean)`, `RuntimeSnapshot.phase10Autonomy`, `RuntimeSnapshot.phase10`.
 - **HUD**:
   - **Setup**: `Phase 10 autonomy (Exp)` toggle (default off).
   - **Map**: compact HUD strip showing current intent (plus `(direct)` / `(breadcrumbs)` during return), confidence %, pending zones, target coordinates, and arrival support (`Home · evidence` vs `Home · estimated`); `MapCanvas` renders `phase10.nextTarget` when active.
   - **Diagnostics**: `Phase 10 autonomy` block showing stage, intent, confidence, budget reserve, pending zones, arrival confidence, loop recoveries, and W/C/O hypothesis counts.
-- **Personality cues** (`Expression.ts` / `Personality`): reuses existing synthesized recipes, LED flashes, and safe `nod` gesture (enforcing `idle()` and `roomToMove()`):
-  - Opening discovered → `curious` + amber flash
-  - Corner confirmed / loop closed / localization recovered → `relief` + blue flash
-  - Localization degraded / loop recovery → `confused` + violet flash
-  - Proactive return home → `curious` + blue flash
-  - Arrived home (`evidence`) → `chirpHappy` + green flash + safe `nod`
-  - Arrived home (`estimated`) → `relief` + blue flash (no celebratory `nod`, honestly reflecting lower certainty)
+- **Personality cues** (`Phase10Cue`, kinds in `shared/phase10.ts` `PHASE10_CUE_KINDS`): every cue goes through the 13B `AutonomyCueGate` (`expression/autonomyCues.ts`, ADR-042; rules and sounds in doc 10 §13B), which may keep it quiet. The brain emits:
+  - `openingDiscovered` when a crossing enters a zone with ≤ 2 visit samples or an `InvestigateOpening` crossing records a new zone; `cornerConfirmed` after a corner touch; `loopClosed` when a perimeter trace closes its loop (not the loop-closure engine of §10.4); `localizationDegraded` / `localizationRecovered` (confidence below 0.48 / back above the recovered threshold), `loopRecovery` (loop detector or ladder level 3), `returnHomeStarted`, and `arrivedHomeEvidence` / `arrivedHomeEstimated` from the arrival classification.
+  - New in 13B: `openingSelected` the first time a decision picks `InvestigateOpening` for a given opening hypothesis; `obstacleProbed` when an `InspectObstacle` probe completes; `recoveryResolved` when the ladder level returns to 0; `goalsExhausted` once per mission when the return reason is `complete`.
+  - Only `arrivalConfidence === 'evidence'` with the robot stopped can celebrate with the `nod`; anything else is the soft "I think I'm home".
 
 ## 8. Safety Invariants
 
@@ -190,16 +195,22 @@ All independent protections remain upstream of Phase 10:
 
 All modules are pure and deterministic, bounded in memory, and never write `ChunkedGrid`, `CostMap`
 or SLAM state. They run only inside `Phase10Explore`, so they inherit the Setup opt-in (off by
-default). `AutonomyController.startExplore` passes only `decide` and `budgetMs`; the other
-`Phase10ExploreOptions` keep their defaults on the phone.
+default). `AutonomyController.startExplore` passes `decide`, `geometryHints` and `budgetMs`; the
+other `Phase10ExploreOptions` keep their defaults on the phone.
 
 | Option | Default | Effect when changed (offline only) |
 |---|---|---|
 | `useUnifiedHomePlan` | `true` | `false` restores the legacy reserve formula (evaluator variant `heuristic-legacy`) |
-| `useLookahead` | `true` | `false` skips the depth-2 rescoring |
-| `useEvidencePoints` | `true` | Only matters when a `geometryHints` instance is passed (§10.5) |
-| `loopClosureMode` | `'diagnostic'` | `'boundedCorrection'` lets an accepted closure bump the frame epoch |
+| `useLookahead` | `true` | `false` skips the depth-2 rescoring (`heuristic-lookahead`) |
+| `useZoneGraphRouting` | `true` | `false` aims `ReturnToZone` at the zone anchor and drops home Route C (`heuristic-zonegraph`) |
+| `useRecoveryLadder` | `true` | `false` ignores ladder directives and approach cooldowns; the stale-telemetry halt stays (`heuristic-recovery`) |
+| `useEvidencePoints` | `true` | `false` samples hints at the route-cost reconstruction (§10.5) |
+| `geometryHints` | none | Map-completer hints; the phone passes one only with a bundled model |
+| `loopClosureMode` | `'diagnostic'` | `'boundedCorrection'` applies a capped translation on an accepted closure (§10.4) |
 | `onDecision` | none | Receives one `DecisionTrace` per decision (used by `tools/ml/phase10/mission.ts`) |
+
+The pre-Phase-11 planner itself is not reachable through these switches (the 11B pool and scoring
+are a rewrite); the evaluator runs a frozen copy of it as `heuristic-p10` (ADR-043, doc 25).
 
 ### 10.1 Unified home plan (`HomeRoutePlan.ts`, ADR-034)
 
@@ -253,10 +264,24 @@ Keyframes are recorded every 0.55 m of travel, at the origin, at portals and at 
 (≤ 96, origin never evicted). Landmarks are confirmed corners and wall segments within 1.8 m. A
 closure is proposed after ≥ 2.2 m since the last reference. Association needs independent
 evidence (≥ 0.14 m separation, ≥ 25° maneuver or ≥ 0.35 m travel, 400 ms bounce guard), a ratio
-test (second/best < 0.80, margin ≥ 0.10) and a well-conditioned normal matrix. Corrections are
-bounded to 0.80 m and 35°. In the default `diagnostic` mode nothing outside the engine changes; in
-`boundedCorrection` an accepted closure only increments the frame epoch (plans, routes and hint
-caches are rebuilt). No mode moves the pose or the map.
+test (second/best < 0.80, margin ≥ 0.10) and a well-conditioned normal matrix. Fits beyond 0.80 m
+or 35° are rejected. In the default `diagnostic` mode nothing outside the engine changes.
+
+In `boundedCorrection` (offline only, ADR-037) an accepted closure goes through `boundedPoseCorrection`:
+
+| Rule | Value |
+|---|---|
+| Translation applied per closure | ≤ 0.15 m (larger fits are scaled down, same direction) |
+| Heading | never applied; refused if the fit's heading residual > 6° |
+| Independent evidence | held-out residual must drop by ≥ 2 cm |
+| Ambiguity | refused if any of the last 8 proposals was rejected as ambiguous |
+
+The brain emits a `PoseCorrection` event; the runtime (and `tools/ml/rl/env.ts`) adds it to
+`CorrectedOdometry`'s output and calls the baseline mapper's `setPose`, so no free space is painted
+across the jump. Without the wall-line corrector (raw odometry, particle filter) it is ignored. The
+frame epoch increments, so plans, routes and hint caches rebuild. The map already drawn is not
+moved. In the simulator no closure has been applied yet: on 24 validation missions every proposal
+lacked held-out evidence.
 
 ### 10.5 Robust structure and geometry evidence points (`StructureHypotheses.ts`, `GeometryHints.ts`, ADR-038)
 
@@ -267,10 +292,11 @@ the gap, so a doorway is not merged into one wall. Each kept candidate carries a
 samples the map-v2 crop at the evidence point with `max` or distance-weighted 5×5 pooling and
 invalidates its cache on epoch change or when the pose leaves the crop margin.
 
-**Gap:** the phone (`runtime/phase10Models.ts`) and `tools/ml/phase10/mission.ts` apply geometry
-hints through the legacy `GeometryHints.apply` inside the decide callback and do not pass
-`geometryHints` to `Phase10Explore`, so the evidence-point path is currently exercised only by tests.
-No geometry model is bundled.
+`Phase10Explore.chooseAndRun` is the only place hints are applied, on the phone and in
+`mission.ts`: the runtime passes the geometry model next to the policy, and the policy receives the
+already-hinted features. If inference fails or exceeds 200 ms on the phone, the policy is skipped
+for the rest of the session (deterministic ranking) so it never sees unhinted features. Hints only
+rescore a feature copy; they never change occupancy, the cost map or A*. No geometry model is bundled.
 
 ### 10.6 Recovery ladder (`RecoveryLadder.ts`, ADR-039)
 
@@ -282,7 +308,7 @@ No geometry model is bundled.
 | `boxedIn` | Contacts from ≥ 3 directions 55° apart within 0.55 m in 12 s |
 | `uncertainLocalization` | An unexpected contact in 12 s with confidence < 0.48, or two with confidence < 0.62 |
 | `transientObstacle` | Contact on a previously verified free leg within 6 s while confidence ≥ 0.48 |
-| `staleTelemetry` | Telemetry older than 1.5 s (not fired on the robot: `Phase10Explore` passes age 0) |
+| `staleTelemetry` | Telemetry older than 1.5 s (`BehaviorContext.telemetryAgeMs`, measured by the caller on the brain clock) |
 
 Intentional turns, braking, pauses and stopped inspections never count as stalls. Levels escalate
 every 3 s without 15 cm of progress:

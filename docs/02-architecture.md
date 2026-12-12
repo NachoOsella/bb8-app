@@ -116,7 +116,7 @@ Bun workers run the TypeScript simulator, the live `BaselineMapper` and the same
 
 `app/eslint.config.mjs` checks static imports and re-exports with ESLint's `no-restricted-imports`. Use normalized relative imports in app code. Controller tests ending in `.test.ts` may import `transport/testing`; production code may not.
 
-`brain/autonomy/` is part of the pure `brain` core. Its modules read `ChunkedGrid` and `CostMap` but never write them, never write SLAM state, and return high-level directives; motor commands still come only from the guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`) through `AutonomyController` (ADR-034–ADR-039). `Phase10Explore` may call an injected `Phase10Decide` callback; model loading stays in `runtime/phase10Models.ts`.
+`brain/autonomy/` is part of the pure `brain` core. Its modules read `ChunkedGrid` and `CostMap` but never write them, never write SLAM state, and return high-level directives; motor commands still come only from the guarded behaviors (`GoTo`, `SawtoothTrace`, `ReturnHome`) through `AutonomyController` (ADR-034–ADR-039). `Phase10Explore` may call an injected `Phase10Decide` callback and applies injected `GeometryHints` itself; model loading stays in `runtime/phase10Models.ts`. A loop-closure pose correction leaves the brain as a `PoseCorrection` event that the runtime applies through `LiveMap` (ADR-037). `tools/ml/phase10/p10/` is a frozen tools-only copy of the pre-Phase-11 planner for evaluation (ADR-043).
 
 ## Purity and determinism
 

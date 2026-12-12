@@ -27,6 +27,8 @@ export const colors = {
   mapUnknown: '#17161A',
   mapFree: '#31545F',
   mapWall: '#A9E6E6',
+  // A guess: structure hypotheses (13B) only, always dashed, never like a confirmed wall
+  guess: '#B8A4F0',
   // STOP, and nothing else
   red: '#E8202F',
   redPressed: '#A8101C',

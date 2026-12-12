@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { PacketTrace } from '../../runtime';
+import type { PacketTrace, Phase10TopCandidateSummary } from '../../runtime';
 import { Key } from '../components/Key';
 import { Rail } from '../components/Rail';
 import { SpeedTrace, type Trace } from '../components/SpeedTrace';
@@ -174,7 +174,27 @@ function Localization() {
   );
 }
 
-/** Phase 10 autonomy diagnostics (doc 23): stage, intent, confidence, arrival support, and hypotheses. */
+const seconds = (value: number | null | undefined) => (value == null || !Number.isFinite(value) ? '–' : measure(value));
+
+/** One scored alternative of the latest decision and its parts (13B): why it won or lost. */
+function Candidate({ rank, candidate: c }: { rank: number; candidate: Phase10TopCandidateSummary }) {
+  const dropped = c.dropReason && c.dropReason !== 'kept';
+  const parts = [
+    `gain ${c.infoGain === undefined ? '–' : measure(c.infoGain, 2)}`,
+    `cost ${seconds(c.travelTimeS)} s`,
+    `home ${seconds(c.homeCostS)} s`,
+    `margin ${seconds(c.returnMarginS)} s`,
+    `risk ${c.risk === undefined ? '–' : measure(c.risk, 2)}`,
+  ].join(' · ');
+  return (
+    <View accessible accessibilityLabel={`${dropped ? `Dropped, ${c.dropReason}` : `Option ${rank}`}: ${c.action}, score ${measure(c.score, 2)}, ${parts}`}>
+      <Reading name={dropped ? `✕ ${c.action} (${c.dropReason})` : `${rank}. ${c.action}`} values={[measure(c.score, 2)]} unit="score" />
+      <Text maxFontSizeMultiplier={1.15} style={[styles.muted, styles.parts]}>{parts}</Text>
+    </View>
+  );
+}
+
+/** Phase 10 autonomy diagnostics (doc 23, 13B in doc 09): intent, confidence, recovery, return plan and the top alternatives. */
 function Phase10() {
   const on = useRuntimeSnapshot(snapshot => snapshot.phase10Autonomy);
   const state = useRuntimeSnapshot(snapshot => snapshot.phase10);
@@ -186,7 +206,9 @@ function Phase10() {
         <Text style={styles.muted}>{on ? (state ? `${state.stage} · ${state.intent}` : 'Ready (starts on Explore)') : 'Off'}</Text>
         {state && (
           <>
+            {state.intentSummary && <Text style={styles.muted}>{state.intentSummary}</Text>}
             <Reading name="Confidence" values={[measure(state.confidence * 100)]} unit="%" />
+            <Reading name="Recovery level" values={[state.recoveryLevel ? `L${state.recoveryLevel}` : 'none']} unit="" />
             <Reading name="Budget reserve" values={[measure(state.budgetReserve * 100)]} unit="%" />
             <Reading name="Pending zones" values={[String(state.pendingZones)]} unit="" />
             <Reading name="Arrival" values={[state.arrivalConfidence]} unit="" />
@@ -196,6 +218,22 @@ function Phase10() {
               values={[String(state.hypotheses.walls), String(state.hypotheses.corners), String(state.hypotheses.openings)]}
               unit=""
             />
+            {state.home && (
+              <>
+                <Text style={[styles.ink, styles.sub]}>Return plan</Text>
+                <Reading name={`Route (${state.home.routeMode})`} values={[seconds(state.home.etaRawS), seconds(state.home.etaUpperS)]} unit="s ETA" />
+                <Reading name="Left / reserve" values={[seconds(state.home.remainingS), seconds(state.home.reserveS)]} unit="s" />
+                {state.returnReason && <Text style={styles.muted}>Return reason: {state.returnReason}</Text>}
+              </>
+            )}
+            {(state.topCandidates?.length ?? 0) > 0 && (
+              <>
+                <Text style={[styles.ink, styles.sub]}>Last decision</Text>
+                {state.topCandidates?.map((candidate, i) => (
+                  <Candidate key={`${i}-${candidate.action}`} rank={i + 1} candidate={candidate} />
+                ))}
+              </>
+            )}
           </>
         )}
       </View>
@@ -248,6 +286,8 @@ const styles = StyleSheet.create({
   block: { paddingHorizontal: EDGE, paddingVertical: 12 },
   muted: { color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20, fontVariant: ['tabular-nums'] },
   note: { marginBottom: space.sm },
+  sub: { marginTop: space.sm, fontSize: 14, lineHeight: 20 },
+  parts: { fontSize: 12, lineHeight: 16, marginBottom: space.xs },
   ink: { color: colors.white, fontFamily: fonts.medium, fontSize: 16, lineHeight: 22 },
   row: { flexDirection: 'row', alignItems: 'baseline', paddingVertical: 4 },
   name: { flex: 1, color: colors.muted, fontFamily: fonts.regular, fontSize: 14, lineHeight: 20 },

@@ -24,6 +24,15 @@ are not activated. See [training results](docs/26-phase10-training-record.md),
 [robot behavior](docs/23-autonomy.md), and [simulator missions](docs/25-mission-evaluation.md).
 Run `bun run check:phase10` for bridge determinism.
 
+Phases 11–12 are in code: the Phase 11 planner modules (unified home plan, information-gain
+candidates with Lookahead-2, zone graph, diagnostic loop closure, robust structure fits, recovery
+ladder; ADR-034–ADR-039) run only inside the Phase 10 opt-in. The Phase 12 spatial policy v2,
+DAgger and the 12C polygon-truth scenarios are offline tooling with no trained weights (ADR-040,
+ADR-041; `bun tools/ml/phase10/check_phase12c.ts`). No paired benchmark or robot session has been
+run; the Phase 13A calibration protocol is in
+[docs/manual-tests/phase-13a-calibration.md](docs/manual-tests/phase-13a-calibration.md)
+([roadmap](docs/13-roadmap.md#phases-1113--explore-understand-and-return)).
+
 ## At the start of each session
 
 1. Read this file.

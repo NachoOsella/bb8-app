@@ -83,12 +83,13 @@ export class Personality {
     this.expression.tick(nowMs, spreadM);
   }
 
-  react(event: ExpressionEvent): void {
+  /** `gesture: false` keeps the lights and sound but never moves BB-8 (13B cue gate). */
+  react(event: ExpressionEvent, options: { gesture?: boolean } = {}): void {
     const nowMs = this.ports.scheduler.now();
     const reaction = this.expression.react(event, nowMs);
     if (reaction.sound) this.play(reaction.sound.recipe, reaction.sound.score);
     if (reaction.flash && !this.running) this.flash(reaction.flash.rgb, reaction.flash.ms);
-    if (reaction.gesture && this.settingsValue.gestures) this.queueGesture(reaction.gesture);
+    if (reaction.gesture && this.settingsValue.gestures && options.gesture !== false) this.queueGesture(reaction.gesture);
   }
 
   /** A sound from the Expression sheet. */

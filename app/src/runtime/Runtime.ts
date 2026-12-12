@@ -1,6 +1,6 @@
 import {
   AutonomyController, BATTERY_LOW, PatrolBehavior, PATROL_MAX_DURATION_MS,
-  type AutonomyMode, type BehaviorCommand, type Phase10CueKind, type Phase10Status,
+  type AutonomyMode, type BehaviorCommand, type Phase10Status,
 } from '../brain/behaviors';
 import { relativeImpactRad, type CorrectorState } from '../brain/localization';
 import { MAP_PARAMS, type Pose } from '../brain/map/params';
@@ -10,7 +10,7 @@ import {
   Bb8Controller, systemScheduler, type CollisionEvent, type ConnectionState, type ControllerError, type PowerState,
   type Rgb, type Scheduler, type SensorSample, type TimerHandle,
 } from '../controller';
-import type { ExpressionEvent, GestureName, Mood, RecipeName, Rgb3 } from '../expression';
+import { AutonomyCueGate, type ExpressionEvent, type GestureName, type Mood, type RecipeName, type Rgb3 } from '../expression';
 import { DEFAULT_COLLISION, DEFAULT_STREAMING, NAME_PREFIX, POWER_CRITICAL } from '../protocol';
 import type { SessionEvent, SessionStats, SessionStopReason, SessionSummary } from '../recorder/schema';
 import { norm360, wrapDeg } from '../shared/angles';
@@ -106,12 +106,14 @@ type LiveMapState = {
   phase10: Phase10Status | null;
   lifted: boolean;
   autonomyNotice: Readonly<{ text: string; atMs: number }> | null;
+  /** 13B: the last autonomy cue BB-8 showed, as a short HUD line (doc 09). */
+  autonomyCue: Readonly<{ text: string; atMs: number }> | null;
 } & NavigationOverlay;
 
 const NO_MAP: Readonly<LiveMapState> = {
   pose: null, mapDelta: null, mapPath: [], mapCollisions: [], lastReanchorAtMs: null,
   mapConfidence: null, mapSpread: null, mapParticles: null, slamLost: false, lastLocalizationEvent: null,
-  localization: null, phase10: null, ...NO_ROUTE, ...NOT_LIFTED,
+  localization: null, phase10: null, autonomyCue: null, ...NO_ROUTE, ...NOT_LIFTED,
 };
 
 export type RuntimeMode = 'manual' | 'patrol' | Exclude<AutonomyMode, 'idle'>;
@@ -210,6 +212,7 @@ export class Runtime {
   private readonly ml: RuntimeMl;
   private readonly assist: RuntimeAssist;
   private lastPhase10Status: Phase10Status | null = null;
+  private readonly cueGate = new AutonomyCueGate();
   private snapshot: RuntimeSnapshot = {
     bluetoothReady: false,
     scanning: false,
@@ -1148,6 +1151,7 @@ export class Runtime {
         if (this.snapshot.phase10Autonomy) {
           phase10 = true;
           this.lastPhase10Status = null;
+          this.cueGate.reset();
           const decide = this.snapshot.betterLocalization && this.liveMap.localizationState
             ? phase10Models(this.liveMap, () => this.scheduler.now(), mlNotice => this.update({ mlNotice }))
             : undefined;
@@ -1229,7 +1233,9 @@ export class Runtime {
     }
 
     const mode = this.navigationMode(controller);
+    const phase10Status = nav.phase10 ? controller.phase10Status : undefined;
     const events: unknown[] = [...(result.events ?? [])];
+    let cueText: string | undefined;
     let lifted = false;
     let reanchor = false;
     let failureText: string | undefined;
@@ -1265,14 +1271,26 @@ export class Runtime {
           if (event.arrivalConfidence === 'evidence') arrivalText = 'Arrived home (evidence-supported)';
           else if (event.arrivalConfidence === 'estimated') arrivalText = 'Arrived home (estimated — verify spot)';
           break;
-        case 'Phase10Cue':
-          this.expressPhase10Cue(event.cue);
+        case 'Phase10Cue': {
+          const power = this.controller.powerState?.state;
+          const reaction = this.cueGate.admit(event.cue, event.t, nowMs, {
+            // The mode before this step: an arrival ends autonomy, which must not silence it.
+            manual: this.snapshot.mode === 'manual',
+            recovering: phase10Status?.recovering === true,
+            speedMps: this.liveMap.getCommandedSpeedMps(nowMs),
+            batteryGuard: power === BATTERY_LOW || power === POWER_CRITICAL,
+            arrivalEvidence: phase10Status?.arrivalConfidence === 'evidence',
+          });
+          this.log({ k: 'diag', what: 'phase10-cue', detail: { cue: event.cue, shown: reaction !== null } }, nowMs);
+          if (reaction) {
+            this.personality.react(reaction.event, { gesture: reaction.gesture });
+            cueText = reaction.hud;
+          }
           break;
+        }
       }
     }
-    if (nav.phase10 && controller.phase10Status) {
-      this.lastPhase10Status = controller.phase10Status;
-    }
+    if (phase10Status) this.lastPhase10Status = phase10Status;
     if (events.length) this.logBrain(events, nowMs, mode);
     this.applyBrainCommand(mode === 'manual' ? { kind: 'stop' } : result.command, nowMs, nav);
     if (this.autonomy !== nav) return;
@@ -1284,9 +1302,10 @@ export class Runtime {
     const notice = lifted ? { text: 'BB-8 lifted \u2014 place at home', atMs: nowMs }
       : failureText ? { text: failureText, atMs: nowMs }
       : arrivalText ? { text: arrivalText, atMs: nowMs } : undefined;
-    if (mode !== this.snapshot.mode || notice) this.update({
+    if (mode !== this.snapshot.mode || notice || cueText) this.update({
       mode, ...this.navigationOverlay(),
-      phase10: nav.phase10 ? (controller.phase10Status ?? this.lastPhase10Status) : this.snapshot.phase10,
+      phase10: nav.phase10 ? (phase10Status ?? this.lastPhase10Status) : this.snapshot.phase10,
+      ...(cueText && { autonomyCue: { text: cueText, atMs: nowMs } }),
       ...(lifted && { lifted: true }),
       ...(notice && { autonomyNotice: notice }),
     });
@@ -1494,32 +1513,6 @@ export class Runtime {
     }, TELEMETRY_INTERVAL_MS);
   }
 
-  private expressPhase10Cue(cue: Phase10CueKind): void {
-    switch (cue) {
-      case 'openingDiscovered':
-        this.personality.react({ kind: 'phase10Discovery' });
-        break;
-      case 'cornerConfirmed':
-      case 'loopClosed':
-      case 'localizationRecovered':
-        this.personality.react({ kind: 'phase10Confirmed' });
-        break;
-      case 'localizationDegraded':
-      case 'loopRecovery':
-        this.personality.react({ kind: 'phase10Uncertain' });
-        break;
-      case 'returnHomeStarted':
-        this.personality.react({ kind: 'phase10ReturnHome' });
-        break;
-      case 'arrivedHomeEvidence':
-        this.personality.react({ kind: 'phase10HomeEvidence' });
-        break;
-      case 'arrivedHomeEstimated':
-        this.personality.react({ kind: 'phase10HomeEstimated' });
-        break;
-    }
-  }
-
   /** Drops a map kept for reconnecting; the next connection starts a fresh one. */
   private forgetMap(): void {
     this.keptMapDeviceId = undefined;
@@ -1529,7 +1522,7 @@ export class Runtime {
     this.update({ room: null, phase10: null });
   }
 
-  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice'> {
+  private liveMapState(): Omit<LiveMapState, 'lastReanchorAtMs' | 'lifted' | 'autonomyNotice' | 'autonomyCue'> {
     const activePhase10 = this.autonomy?.phase10 ? this.autonomy.controller.phase10Status ?? null : null;
     return {
       ...this.navigationOverlay(),

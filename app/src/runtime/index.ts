@@ -8,6 +8,9 @@ export { Runtime, type RuntimeMode, type RuntimeOptions, type RuntimeSnapshot, t
 export type {
   ArrivalConfidence, Phase10Action, Phase10Decide, Phase10Stage, Phase10Status, ReturnRouteMode,
 } from '../brain/behaviors';
+export type {
+  Phase10HomeSummary, Phase10HypothesisGeometry, Phase10TopCandidateSummary,
+} from '../brain/autonomy';
 export type { ExplorePolicy, PredictedWalls } from './ml';
 export type { CellInspection, LiveMapDelta, LiveMapperKind, LocalizationEvent, MapCollision, MapSpread } from './liveMap';
 export { CHUNK_SIZE, type ChunkKey, type ChunkSnapshot, type MapSnapshot } from '../brain/map/ChunkedGrid';

@@ -114,20 +114,28 @@ export function boundedPoseCorrection(
   proposal: LoopClosureProposal,
   recent: readonly LoopClosureProposal[],
   params: BoundedCorrectionParams = BOUNDED_CORRECTION_PARAMS,
+  applied = { dx: 0, dy: 0, distanceM: 0 },
 ): BoundedPoseCorrection {
   if (proposal.diagnosticOnly) return { apply: false, reason: 'diagnostic' };
   if (!proposal.accepted || proposal.rejectedReason !== undefined) return { apply: false, reason: 'rejected' };
-  const { dx, dy, dTheta, heldOutResidualBeforeM: before, heldOutResidualAfterM: after } = proposal;
-  if (![dx, dy, dTheta, before, after].every(Number.isFinite)) return { apply: false, reason: 'non_finite' };
+  const { dTheta, heldOutResidualBeforeM: before, heldOutResidualAfterM: after } = proposal;
+  // Hypotheses stay in map coordinates. Only the residual fit can move the pose.
+  const dx = proposal.dx - applied.dx;
+  const dy = proposal.dy - applied.dy;
+  if (![dx, dy, dTheta, before, after, applied.distanceM].every(Number.isFinite)) return { apply: false, reason: 'non_finite' };
   const lookback = Math.max(0, Math.floor(params.ambiguityLookback));
-  if (recent.slice(-lookback).some(p => p.rejectedReason !== undefined && AMBIGUOUS_REASONS.has(p.rejectedReason))) {
+  if (proposal.sawAmbiguity || (lookback > 0 && recent.slice(-lookback).some(p =>
+    p.sawAmbiguity || (p.rejectedReason !== undefined && AMBIGUOUS_REASONS.has(p.rejectedReason))))) {
     return { apply: false, reason: 'recent_ambiguity' };
   }
   if (before - after < params.minHeldOutImprovementM) return { apply: false, reason: 'no_held_out_improvement' };
   if (Math.abs(wrapRad(dTheta)) > params.maxHeadingResidualRad) return { apply: false, reason: 'heading_residual' };
   const norm = Math.hypot(dx, dy);
   if (norm < 1e-6) return { apply: false, reason: 'negligible' };
-  const scale = Math.min(1, params.maxStepTranslationM / norm);
+  const remaining = Math.min(Math.hypot(proposal.dx, proposal.dy),
+    LOOP_CLOSURE_PARAMS.maxTranslationCorrectionM) - applied.distanceM;
+  if (remaining < 1e-6) return { apply: false, reason: 'budget_exhausted' };
+  const scale = Math.min(1, params.maxStepTranslationM / norm, remaining / norm);
   return { apply: true, dx: dx * scale, dy: dy * scale, clamped: scale < 1 };
 }
 
@@ -218,6 +226,7 @@ export type MatchLandmarkOptions = Readonly<{
 
 /** Proposal produced by `LoopClosureEngine` (diagnostic read-only or bounded correction). */
 export type LoopClosureProposal = Readonly<{
+  sawAmbiguity?: boolean;
   accepted: boolean;
   diagnosticOnly: boolean;
   fromPoseIndex: number;
@@ -1234,7 +1243,10 @@ export class LoopClosureEngine {
    * Evaluates a rigid 2D loop closure proposal against temporally distant keyframes using
    * well-conditioned independent correspondences and held-out landmark validation.
    */
+  private sawAmbiguity = false;
+
   proposeClosure(input: ProposeClosureInput): LoopClosureProposal {
+    this.sawAmbiguity = false;
     const diagnosticOnly = this.modeValue === 'diagnostic';
     if (this.keyframeList.length === 0) {
       return this.recordProposal(this.rejectedProposal(0, 0, diagnosticOnly, 'no_keyframes'));
@@ -1369,12 +1381,14 @@ export class LoopClosureEngine {
       // Check map-wide ambiguity first: if two symmetric landmarks exist in the drift window, ratio test catches it
       const globalMatch = matchLandmarkObservation(obs, globalRefPool, input.driftWindow, { params: this.params });
       if (globalMatch.ambiguous) {
+        this.sawAmbiguity = true;
         sawAmbiguous = true;
         continue;
       }
 
       const localMatch = matchLandmarkObservation(obs, toKf.landmarks, input.driftWindow, { params: this.params });
       if (localMatch.ambiguous) {
+        this.sawAmbiguity = true;
         sawAmbiguous = true;
         continue;
       }
@@ -1781,6 +1795,7 @@ export class LoopClosureEngine {
   }
 
   private recordProposal(proposal: LoopClosureProposal): LoopClosureProposal {
+    if (this.sawAmbiguity) proposal = { ...proposal, sawAmbiguity: true };
     this.proposalHistory.push(proposal);
     if (this.proposalHistory.length > this.params.maxProposals) {
       this.proposalHistory.shift();

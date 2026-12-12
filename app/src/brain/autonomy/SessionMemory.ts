@@ -135,6 +135,17 @@ export class SessionMemory {
   private perimeterClosedFlag = false;
   private lastCorrectorReanchors = 0;
   private frameEpochValue = 0;
+  private poseEpochValue = 0;
+
+  get poseEpoch(): number {
+    return this.poseEpochValue;
+  }
+
+  acknowledgePoseCorrection(): void {
+    this.poseEpochValue++;
+    this.lastDistanceAtReferenceM = this.traveledM;
+    this.lastPose = undefined;
+  }
 
   constructor(readonly params: Phase10Params = PHASE10_PARAMS) {
     this.zoneGraph = new ZoneGraph({ maxZones: this.params.maxZones });
@@ -172,11 +183,12 @@ export class SessionMemory {
     this.perimeterClosedFlag = false;
     this.lastCorrectorReanchors = 0;
     this.frameEpochValue = 0;
+    this.poseEpochValue = 0;
     this.zoneGraph.reset(nowMs, 0);
     this.initBaseline(nowMs);
   }
 
-  /** Monotonic coordinate-frame epoch incremented on SLAM/wall-line re-anchoring or loop corrections. */
+  /** Monotonic coordinate-frame epoch incremented on SLAM/wall-line re-anchoring. */
   get frameEpoch(): number {
     return this.frameEpochValue;
   }

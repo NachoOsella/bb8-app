@@ -274,12 +274,14 @@ In `boundedCorrection` (offline only, ADR-037) an accepted closure goes through 
 | Translation applied per closure | ≤ 0.15 m (larger fits are scaled down, same direction) |
 | Heading | never applied; refused if the fit's heading residual > 6° |
 | Independent evidence | held-out residual must drop by ≥ 2 cm |
-| Ambiguity | refused if any of the last 8 proposals was rejected as ambiguous |
+| Ambiguity | any ambiguous target in this call or the preceding 8 blocks a shift |
 
-The brain emits a `PoseCorrection` event; the runtime (and `tools/ml/rl/env.ts`) adds it to
-`CorrectedOdometry`'s output and calls the baseline mapper's `setPose`, so no free space is painted
-across the jump. Without the wall-line corrector (raw odometry, particle filter) it is ignored. The
-frame epoch increments, so plans, routes and hint caches rebuild. The map already drawn is not
+Each fit subtracts the shifts already applied since re-anchor. Their cumulative length is
+limited to the fit magnitude and 0.80 m. The brain emits a `PoseCorrection` request. The runtime
+and simulator update the shared wall offset and call the baseline mapper's `setPose`, so no free space is painted
+across the jump. Without the wall-line corrector (raw odometry, particle filter) it is ignored. Only the next tick's
+acknowledgement increments the count and pose epoch, drops the active route and resets reference
+distance. The jump contributes no travel or calibration. The zone graph survives. The map already drawn is not
 moved. In the simulator no closure has been applied yet: on 24 validation missions every proposal
 lacked held-out evidence.
 

@@ -61,6 +61,8 @@ export type BehaviorContext = {
    * Omitted means fresh (the simulators step on every sample). Phase 10's RecoveryLadder halts when stale.
    */
   telemetryAgeMs?: number;
+  /** Timestamp of the preceding tick's successfully applied pose correction. */
+  poseCorrectionAck?: number;
   /** Optional WallLineCorrector state (doc 21) consumed by Phase 10 autonomy when active. */
   localization?: Phase10LocalizationInput;
 };

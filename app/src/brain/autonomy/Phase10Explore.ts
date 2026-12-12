@@ -240,7 +240,9 @@ export class Phase10Explore implements Behavior {
   private finished = false;
   private geometryHintsFailedValue = false;
   private appliedPoseCorrections = 0;
-  private skipCalibrationStep = false;
+  private pendingCorrection?: { t: number; index: number; dx: number; dy: number };
+  private appliedShift = { dx: 0, dy: 0, distanceM: 0 };
+  private routePoseEpoch = 0;
   // 13B visibility state (read-only views; never feeds back into decisions)
   private lastNowMs = 0;
   private homeSummaryValue: Phase10HomeSummary | null = null;
@@ -299,7 +301,7 @@ export class Phase10Explore implements Behavior {
     return this.maskBuf;
   }
 
-  /** Loop-closure pose corrections emitted this session (always 0 in the default diagnostic mode). */
+  /** Loop-closure pose corrections acknowledged this session (always 0 in the default diagnostic mode). */
   get poseCorrections(): number {
     return this.appliedPoseCorrections;
   }
@@ -397,7 +399,8 @@ export class Phase10Explore implements Behavior {
     this.finished = false;
     this.geometryHintsFailedValue = false;
     this.appliedPoseCorrections = 0;
-    this.skipCalibrationStep = false;
+    this.pendingCorrection = undefined;
+    this.appliedShift = { dx: 0, dy: 0, distanceM: 0 };
     this.lastNowMs = nowMs;
     this.homeSummaryValue = null;
     this.homeSummaryAtMs = nowMs;
@@ -423,6 +426,8 @@ export class Phase10Explore implements Behavior {
       this.hypotheses.reset();
       this.recovery.reset();
       this.loopClosure.reset();
+      this.pendingCorrection = undefined;
+      this.appliedShift = { dx: 0, dy: 0, distanceM: 0 };
       this.geometryHints?.invalidateCache();
       this.calibration = createConfidenceCalibrationState();
       this.blacklist.clear();
@@ -434,10 +439,27 @@ export class Phase10Explore implements Behavior {
       this.lastRecoveryDirective = undefined;
     }
 
+    const pending = this.pendingCorrection;
+    this.pendingCorrection = undefined;
+    if (pending && pending.t === ctx.poseCorrectionAck &&
+        this.loopClosure.applyCorrection(pending.index, pending.dx, pending.dy)) {
+      this.appliedPoseCorrections++;
+      this.appliedShift.dx += pending.dx;
+      this.appliedShift.dy += pending.dy;
+      this.appliedShift.distanceM += Math.hypot(pending.dx, pending.dy);
+      this.memory.acknowledgePoseCorrection();
+      this.lastPose = undefined;
+    }
+    if (this.routePoseEpoch !== this.memory.poseEpoch) {
+      this.task = undefined;
+      this.routePoseEpoch = this.memory.poseEpoch;
+    }
+
     // Track coordinate-frame re-anchoring so ZoneGraph, HomePlan, and GeometryHints invalidate cleanly
     if (ctx.localization && ctx.localization.reanchors > this.lastReanchors) {
       this.lastReanchors = ctx.localization.reanchors;
       this.memory.incrementFrameEpoch(ctx.nowMs);
+      this.appliedShift = { dx: 0, dy: 0, distanceM: 0 };
     }
 
     // Battery-low and manual return orders latch permanently and never revert to exploration
@@ -460,9 +482,7 @@ export class Phase10Explore implements Behavior {
     const touching = ctx.collision && !ctx.duringAnimation;
 
     // Update anisotropic calibration from incremental pose motion (not across a loop-closure jump)
-    if (this.lastPose && this.skipCalibrationStep) {
-      this.skipCalibrationStep = false;
-    } else if (this.lastPose) {
+    if (this.lastPose) {
       const stepDist = distance(this.lastPose, ctx.pose);
       const turnRad = Math.abs(wrapRad(ctx.pose.theta - this.lastPose.theta));
       if (stepDist < 0.6) {
@@ -729,12 +749,10 @@ export class Phase10Explore implements Behavior {
       });
       // boundedCorrection (ADR-037): a capped translation, applied by the localization path that owns
       // the pose (CorrectedOdometry -> mapper.setPose). Diagnostic mode never reaches this.
-      const correction = boundedPoseCorrection(proposal, this.loopClosure.proposals.slice(0, -1));
-      if (correction.apply && this.loopClosure.applyCorrection(proposal.fromPoseIndex, correction.dx, correction.dy)) {
+      const correction = boundedPoseCorrection(proposal, this.loopClosure.proposals.slice(0, -1), undefined, this.appliedShift);
+      if (correction.apply) {
+        this.pendingCorrection = { t: ctx.nowMs, index: proposal.fromPoseIndex, dx: correction.dx, dy: correction.dy };
         events.push({ kind: 'PoseCorrection', source: 'loopClosure', dx: correction.dx, dy: correction.dy, t: ctx.nowMs });
-        this.appliedPoseCorrections++;
-        this.skipCalibrationStep = true;
-        this.memory.incrementFrameEpoch(ctx.nowMs);
       }
     }
   }

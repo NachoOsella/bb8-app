@@ -232,6 +232,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
   // SimAutonomy-equivalent sensor bookkeeping (tools/sim/autonomy.ts).
   let lastSample: SensorSample | undefined;
   let lastSampleAtMs = 0;
+  let poseCorrectionAck: number | undefined;
   let lastOdometry: { x: number; y: number; theta: number } | undefined;
   let initialYaw: number | undefined;
   let impactDirRad: number | undefined;
@@ -283,7 +284,7 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     contactThisTick = impactDirRad !== undefined;
     const fromWallFollow = controller.wallFollowSide !== undefined;
     const result = controller.step({
-      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap, telemetryAgeMs: t - lastSampleAtMs,
+      nowMs: t, pose: mapper.pose, grid: mapper.grid, costMap, poseCorrectionAck, telemetryAgeMs: t - lastSampleAtMs,
       confidence: 1, lost: false, collision: impactDirRad !== undefined,
       impactDirRad: impactDirRad ?? mapper.pose.theta,
       measuredSpeedMps: Math.hypot(vx ?? 0, vy ?? 0) / 1000, commandedSpeedMps,
@@ -295,9 +296,13 @@ export function runEpisode(options: EpisodeOptions): EpisodeResult {
     if (returnStartMs === undefined && (controller.mode === 'returnHome' || controller.phase10Status?.stage === 'return')) returnStartMs = t;
     impactDirRad = undefined;
     newObstacle = false;
+    poseCorrectionAck = undefined;
     for (const event of result.events ?? []) {
       // Bounded loop-closure translation (ADR-037), applied as the runtime does: corrector, then mapper.
-      if (event.kind === 'PoseCorrection' && corrected) mapper.setPose(corrected.shift(event.dx, event.dy), t);
+      if (event.kind === 'PoseCorrection' && corrected) {
+        mapper.setPose(corrected.shift(event.dx, event.dy), t);
+        poseCorrectionAck = event.t;
+      }
     }
     if (result.events?.some(event => event.kind === 'SoftCollision')) {
       softContacts++;

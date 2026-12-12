@@ -333,6 +333,17 @@ test('well-conditioned revisit recovers bounded (dx, dy, dTheta) and rejects par
   expect(engine.applyCorrection(applied.fromPoseIndex, correction.dx, correction.dy)).toBe(true);
   expect(engine.frameEpoch).toBe(1);
   expect(engine.appliedCorrections).toBe(1);
+  expect(boundedPoseCorrection({ ...applied, sawAmbiguity: true }, []).apply).toBe(false);
+  const total = { dx: 0, dy: 0, distanceM: 0 };
+  for (let i = 0; i < 6; i++) {
+    const next = boundedPoseCorrection({ ...applied, dx: 0.22, dy: 0 }, [], undefined, total);
+    if (!next.apply) continue;
+    total.dx += next.dx;
+    total.dy += next.dy;
+    total.distanceM += Math.hypot(next.dx, next.dy);
+  }
+  expect(total.distanceM).toBeCloseTo(0.22, 8);
+  expect(total.distanceM).toBeLessThanOrEqual(0.22);
 });
 
 test('repeated bounces are not independent evidence, arrival honesty never promotes none, and corridor calibration separates axes', () => {

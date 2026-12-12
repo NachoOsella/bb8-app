@@ -20,9 +20,6 @@ export class CorrectedOdometry {
   readonly corrector: WallLineCorrector;
   private lastRaw?: Readonly<Pose>;
   private lastPose: Readonly<Pose> = HOME;
-  /** Bounded loop-closure translation (m) added on top of the corrector's frame (ADR-037). */
-  private ox = 0;
-  private oy = 0;
 
   constructor(params: WallLineParams = WALL_LINE_PARAMS) {
     this.corrector = new WallLineCorrector(params);
@@ -44,7 +41,7 @@ export class CorrectedOdometry {
       tMs, dx: raw.x - previous.x, dy: raw.y - previous.y, dPsi: wrapRad(raw.theta - previous.theta),
     });
     const before = this.lastPose;
-    const pose = { x: corrected.x + this.ox, y: corrected.y + this.oy, theta: corrected.theta };
+    const pose = { x: corrected.x, y: corrected.y, theta: corrected.theta };
     this.lastPose = pose;
     if (corrected.jumped) return { kind: 'set', pose, reanchorM: corrected.reanchorM };
     return {
@@ -60,8 +57,7 @@ export class CorrectedOdometry {
    */
   shift(dx: number, dy: number): Readonly<Pose> {
     if (!Number.isFinite(dx) || !Number.isFinite(dy)) return this.lastPose;
-    this.ox += dx;
-    this.oy += dy;
+    this.corrector.shift(dx, dy);
     this.lastPose = { ...this.lastPose, x: this.lastPose.x + dx, y: this.lastPose.y + dy };
     return this.lastPose;
   }
@@ -70,8 +66,6 @@ export class CorrectedOdometry {
   reanchor(): void {
     this.corrector.reset();
     this.lastPose = HOME;
-    this.ox = 0;
-    this.oy = 0;
   }
 
   /** The robot's locator and heading restarted (reconnect): the next sample is a new baseline. */

@@ -77,6 +77,7 @@ type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: n
   | { kind: 'returnHome' };
 type Patrol = { behavior: PatrolBehavior; collision: boolean };
 type Navigation = {
+  poseCorrectionAck?: number;
   controller: AutonomyController;
   intent: AutonomyIntent['kind'];
   /** An Explore whose next step comes from the RL policy (doc 18 §4). */
@@ -1212,7 +1213,7 @@ export class Runtime {
     costMap.penalty = this.ml.penalty(this.liveMap.grid);
     const locState = this.liveMap.localizationState;
     const result = controller.step({
-      nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle,
+      nowMs, pose, costMap, grid: this.liveMap.grid, newObstacle, poseCorrectionAck: nav.poseCorrectionAck,
       telemetryAgeMs: nowMs - (this.telemetry.lastSampleAtMs ?? nowMs),
       ...(nav.rl && { predicted: this.ml.predicted() }),
       confidence: this.liveMap.confidence ?? 1, lost: this.liveMap.lost,
@@ -1225,6 +1226,7 @@ export class Runtime {
       ...(locState && { localization: locState }),
       ...(nav.phase10 && this.liveMap.spread && { spread: this.liveMap.spread.posM }),
     });
+    nav.poseCorrectionAck = undefined;
     if (!acceptOutput()) return;
     const rlFailure = nav.rl ? this.ml.takeRlFailure() : null;
     if (rlFailure) {
@@ -1274,6 +1276,7 @@ export class Runtime {
           break;
         case 'PoseCorrection': {
           const applied = this.liveMap.applyPoseCorrection(event.dx, event.dy, nowMs);
+          if (applied) nav.poseCorrectionAck = event.t;
           this.log({ k: 'diag', what: 'loop-closure-correction', detail: { dx: event.dx, dy: event.dy, applied } }, nowMs);
           break;
         }

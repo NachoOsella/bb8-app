@@ -6,8 +6,7 @@ name=${2:?Choose a fresh run name}
 [[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 out="$PWD/tools/ml/runs/phase10/$name"
 py=${PYTHON:-.venv-ml/bin/python}
-workers=${WORKERS:-4}
-threads=${THREADS:-2}
+source tools/ml/phase10/resources.sh
 ml=tools/ml/phase10
 old=tools/ml/reports/phase10
 export BB8_PHASE10_MAP="$out/map"
@@ -26,7 +25,7 @@ generate() {
 compare() {
   local report=$1
   shift
-  bun "$ml/evaluate.ts" --policy "$out/policy" --map "$out/map" --v1 \
+  bun "$ml/evaluate.ts" --workers "$workers" --policy "$out/policy" --map "$out/map" --v1 \
     --previous-policy "$old/phase10-policy" --previous-map "$old/map-completer-v2" \
     "$@" --out "$out/$report.json"
   for ref in heuristic previous; do
@@ -35,15 +34,15 @@ compare() {
 }
 
 if [[ $phase != test ]]; then
-  generate train 0:480
-  generate val 0:104
+  generate train "0:${TRAIN_LAYOUTS:-480}"
+  generate val "0:${VAL_LAYOUTS:-104}"
   # The preflight runs before map export and never reads a stale model.
   env -u BB8_PHASE10_MAP "$py" "$ml/check_training.py" --data-dir "$out/data"
   if [[ ! -f $out/map-ready ]]; then
     resume=()
     if [[ -f $out/runs/map/last.pt ]]; then resume=(--resume last); fi
     "$py" "$ml/train_map_v2.py" --run-name map --runs-dir "$out/runs" --data-dir "$out/data" \
-      --epochs 32 --threads "$threads" --model-version 2.1.0 --export-dir "$out/map" "${resume[@]}"
+      --device "$device" --loader-workers "${LOADER_WORKERS:-0}" --balanced-heads --epochs "${MAP_EPOCHS:-32}" --threads "$threads" --model-version 2.1.0 --export-dir "$out/map" "${resume[@]}"
     bun "$ml/check_artifacts.ts" "$out/map"
     bun tools/ml/map-completion/evaluate.ts --split val --data "$out/data" --phase10-map "$out/map" \
       --select-threshold --out "$out/geometry-val.json"
@@ -51,15 +50,16 @@ if [[ $phase != test ]]; then
   fi
   if [[ ! -f $out/policy-ready ]]; then
     resume=()
-    if [[ -f $out/runs/policy/last.pt ]]; then resume=(--resume); fi
+    if [[ -f $out/runs/policy/last.pt || -f $out/runs/policy/bc.pt || -f $out/runs/policy/dagger.pt ]]; then resume=(--resume); fi
+    read -r -a extra <<< "${TRAIN_ARGS:-}"
     "$py" "$ml/train_policy.py" --run-name policy --runs-dir "$out/runs" --workers "$workers" \
-      --threads "$threads" --bc-episodes 160 --bc-epochs 12 --no-bc-lookahead --episodes-per-iter 24 \
+      --threads "$threads" --device "$device" --final-lr-ratio 0.25 --stage-val-episodes 24 --bc-episodes 160 --bc-epochs 12 --no-bc-lookahead --episodes-per-iter 24 \
       --iterations 200 --val-every 5 --val-patience 10 --full-val-episodes-per-stage 6 \
-      --model-version 2.1.0 --export-dir "$out/policy" "${resume[@]}"
+      --model-version 2.1.0 --export-dir "$out/policy" "${resume[@]}" "${extra[@]}"
     bun "$ml/check_artifacts.ts" "$out/map" "$out/policy"
     touch "$out/policy-ready"
   fi
-  compare validation --episodes 6 --seed-start 300 --ablate map,memory
+  compare validation --episodes "${VAL_EPISODES:-6}" --seed-start 300 --ablate map,memory
   (cd "$out" && sha256sum {map,policy}/{manifest.json,weights.bin} geometry-val.json > frozen.sha256)
 else
   # New indices disjoint from record 26. Only inspect after freezing the pair.

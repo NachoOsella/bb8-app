@@ -22,22 +22,37 @@ tooling, and pure-TypeScript runtime inference for:
 
 ## Next run on Linux (trainer v5)
 
-Use a new name. This recipe trains both models from scratch in an ignored directory under
-`tools/ml/runs/phase10/<name>/`. The previous research pair is read only for paired evaluation.
-Use an existing compatible Python environment or create one outside the checkout.
+Run from the repository root with a fresh name. This trains the map and GRU first,
+then spatial v2 against the same frozen map. Both runs stop after validation.
 
 ```bash
 bun install --cwd app --frozen-lockfile
-python3 -m venv "$HOME/.venvs/bb8-phase10"
-export PYTHON="$HOME/.venvs/bb8-phase10/bin/python"
-"$PYTHON" -m pip install --extra-index-url https://download.pytorch.org/whl/cpu -r tools/ml/requirements.txt
-export WORKERS=4 THREADS=2
-bash tools/ml/phase10/retrain.sh train rooms-v3
-# Only after an interruption, with the same environment and run name
-# bash tools/ml/phase10/retrain.sh resume rooms-v3
-# Once validation is reviewed and the candidate is frozen
-bash tools/ml/phase10/retrain.sh test rooms-v3
+python3 -m venv .venv-ml
+.venv-ml/bin/python -m pip install -r tools/ml/requirements.txt
+DEVICE=cpu bash tools/ml/phase10/retrain_all.sh train rooms-v5
+# After interruption, repeat the same settings and name
+DEVICE=cpu bash tools/ml/phase10/retrain_all.sh resume rooms-v5
 ```
+
+On a CUDA rig with a compatible PyTorch wheel use `DEVICE=cuda` for both commands.
+`WORKERS` defaults to `nproc` minus torch threads, clamped to 1–16 to bound Bun heaps.
+`THREADS` defaults to 1 below four cores, 2 below sixteen cores and 4 otherwise.
+Override these variables before starting a run. Set `PYTHON` for another environment.
+The combined report is `tools/ml/runs/phase10-v2/<name>/combined-summary.json`. Resume
+checks hashes of completed stages and resumes the unfinished recipe. Keep the same code,
+settings and worker count. Use separate names for smoke and production runs.
+
+For a small CPU smoke run, prefix the train command with the following settings.
+
+```bash
+TRAIN_LAYOUTS=4 VAL_LAYOUTS=4 MAP_EPOCHS=2 VAL_EPISODES=1 WORKERS=4 THREADS=2 \
+TRAIN_ARGS="--bc-episodes 4 --bc-epochs 1 --iterations 1 --episodes-per-iter 4 --stage-val-episodes 2 --full-val-episodes-per-stage 1 --val-every 1 --dagger-episodes-per-round 4 --dagger-epochs 1 --dagger-val-episodes-per-stage 1 --value-clip 1" \
+bash tools/ml/phase10/retrain_all.sh train smoke-v5
+```
+
+Only after reviewing validation and freezing candidates, run the individual one-shot
+`retrain.sh test <name>` and `retrain_v2.sh test <name>` commands. The combined script
+has no test mode.
 
 The recipe generates 480 training and 104 validation layouts with simulator-labelled doors,
 checks the rollout and crop invariants, trains Map v2 for 32 epochs, and freezes its hash for
@@ -65,7 +80,7 @@ The per-tool examples in §6 also support legacy datasets. Doc 26 describes the 
   - Predictions never modify the confirmed `ChunkedGrid` or block A*; the policy selects high-level
     macro-action candidates only and never issues motor commands (doc 18 §1).
 - **Offline training (`tools/ml/phase10/`):**
-  - Runs on CPU-only Linux using the pinned `torch` + `numpy` environment in
+  - Runs on Linux with CPU or optional CUDA using the pinned `torch` + `numpy` environment in
     `tools/ml/requirements.txt` (doc 19 §2). No extra Python packages (such as `scipy` or `cv2`)
     are required.
   - Simulator execution stays exclusively in TypeScript/Bun (`tools/ml/phase10/bridge.ts`,
@@ -528,7 +543,7 @@ pair `tools/ml/reports/phase10/{map-completer-v2,phase10-policy}`. Everything go
 `tools/ml/runs/phase10-v2/<name>/`: copied `map/` (and `gru/`), `runs/policy/` checkpoints and logs,
 `policy/` artifact, `validation*.json`, `frozen.sha256` (map, policy and GRU hashes) and, after `test`,
 `test*.json`. Defaults: 160 BC episodes, 4 DAgger rounds of 24 episodes, up to 200 PPO iterations of
-24 episodes, validation every 5 with patience 10, `WORKERS=4`, `THREADS=2`. Validation pairs
+24 episodes, validation every 5 with patience 10 and automatic worker sizing. Validation pairs
 `heuristic`, `gru` (when the v1 policy is available) and `spatial-v2` on seeds 300–305 and is
 summarized against both `heuristic` and `gru`; `test` uses seeds 400–423.
 

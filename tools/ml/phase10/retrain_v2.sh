@@ -14,8 +14,7 @@ name=${2:?Choose a fresh run name}
 [[ $name =~ ^[a-zA-Z0-9_-]+$ ]] || exit 2
 out="$PWD/tools/ml/runs/phase10-v2/$name"
 py=${PYTHON:-.venv-ml/bin/python}
-workers=${WORKERS:-4}
-threads=${THREADS:-2}
+source tools/ml/phase10/resources.sh
 ml=tools/ml/phase10
 case "$phase" in
   train)
@@ -38,7 +37,7 @@ compare() {
   shift
   local variants=heuristic,spatial-v2 gru=()
   if [[ -d $out/gru ]]; then variants=heuristic,gru,spatial-v2; gru=(--policy "$out/gru"); fi
-  bun "$ml/evaluate.ts" --spatial-policy "$out/policy" --map "$out/map" "${gru[@]}" \
+  bun "$ml/evaluate.ts" --workers "$workers" --spatial-policy "$out/policy" --map "$out/map" "${gru[@]}" \
     --variants "$variants" "$@" --out "$out/$report.json"
   "$py" "$ml/summarize.py" "$out/$report.json" --reference heuristic --out "$out/$report-vs-heuristic.json"
   if [[ -d $out/gru ]]; then
@@ -50,13 +49,14 @@ if [[ $phase != test ]]; then
   bun "$ml/check_artifacts.ts" "$out/map"
   if [[ ! -f $out/policy-ready ]]; then
     resume=()
-    if compgen -G "$out/runs/policy/*.pt" > /dev/null; then resume=(--resume); fi
+    if [[ -f $out/runs/policy/last.pt || -f $out/runs/policy/bc.pt || -f $out/runs/policy/dagger.pt ]]; then resume=(--resume); fi
+    read -r -a extra <<< "${TRAIN_ARGS:-}"
     "$py" "$ml/train_policy.py" --policy-version 2 --run-name policy --runs-dir "$out/runs" \
-      --workers "$workers" --threads "$threads" --bc-episodes 160 --bc-epochs 12 --no-bc-lookahead \
-      --dagger-rounds 4 --dagger-episodes-per-round 24 --dagger-epochs 6 \
+      --workers "$workers" --threads "$threads" --device "$device" --final-lr-ratio 0.25 --stage-val-episodes 24 --bc-episodes 160 --bc-epochs 12 --no-bc-lookahead \
+      --dagger-lookahead --dagger-rounds 4 --dagger-episodes-per-round 24 --dagger-epochs 6 \
       --episodes-per-iter 24 --iterations 200 --val-every 5 --val-patience 10 \
       --full-val-episodes-per-stage 6 --model-version 3.0.0 --export-dir "$out/policy" "${resume[@]}" \
-      ${TRAIN_ARGS:-}
+      "${extra[@]}"
     bun "$ml/check_artifacts.ts" "$out/map" "$out/policy"
     touch "$out/policy-ready"
   fi

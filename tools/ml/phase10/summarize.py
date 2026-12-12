@@ -296,7 +296,7 @@ def main() -> None:
     documents = [json.loads(path.read_text()) for path in args.reports]
     provenance_keys = (
         'rewardVersion', 'previousPolicyHash', 'previousMapHash', 'split',
-        'policyHash', 'mapHash', 'impactNoiseDeg', 'maxDurationMs',
+        'policyHash', 'spatialPolicyHash', 'mapHash', 'impactNoiseDeg', 'maxDurationMs',
         'batteryRuntimeMs', 'falseContactRate',
     )
     settings = {key: documents[0].get(key) for key in provenance_keys}

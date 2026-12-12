@@ -341,9 +341,9 @@ function Loading() {
   return <Small style={styles.footnote}>Loading recordings…</Small>;
 }
 
+/** "Dec 6", as Rooms and Sessions write days: "6/12" reads as June 12 in an English UI. */
 function shortDay(ms: number): string {
-  const date = new Date(ms);
-  return `${date.getDate()}/${date.getMonth() + 1}`;
+  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 const styles = StyleSheet.create({

@@ -25,6 +25,8 @@ type Props = {
   disabled?: boolean;
   /** Label color, for a quiet button in a notice (the severity's color). */
   color?: string;
+  /** The label is one glyph (`×`): drawn at 24 sp in a 48 dp square. Give it an accessibilityLabel. */
+  glyph?: boolean;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   /** Layout only (flex, margins, alignSelf). */
@@ -38,7 +40,7 @@ type Props = {
  * so rows in a ScrollView use ListRow or ToggleRow, which are Pressables.
  */
 export function Button({
-  label, onPress, variant = 'secondary', size = 'default', suggested, selected, disabled, color, style, ...accessibility
+  label, onPress, variant = 'secondary', size = 'default', suggested, selected, disabled, color, glyph, style, ...accessibility
 }: Props) {
   const { gesture, pressed, button } = useTap(onPress, { enabled: !disabled });
   const look = LOOKS[variant];
@@ -52,6 +54,7 @@ export function Button({
         style={[
           styles.button,
           size === 'large' && styles.large,
+          glyph && styles.glyph,
           look.face,
           pressed && !disabled && look.pressed,
           suggested && styles.suggested,
@@ -62,7 +65,7 @@ export function Button({
         <Text
           maxFontSizeMultiplier={maxFontSize.button}
           numberOfLines={1}
-          style={[type.button, { color: disabled ? colors.textDisabled : color ?? look.label }]}
+          style={[type.button, glyph && styles.glyphLabel, { color: disabled ? colors.textDisabled : color ?? look.label }]}
         >
           {label}
         </Text>
@@ -101,6 +104,8 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderRadius: radius.control,
   },
   large: { minHeight: control.heightLarge },
+  glyph: { minWidth: control.height, paddingHorizontal: 0 },
+  glyphLabel: { fontSize: 24, lineHeight: 28 },
   // Two dp, with one dp less padding, so the label does not move.
   suggested: { borderWidth: 2, borderColor: colors.cream, paddingHorizontal: control.paddingX - 1 },
   disabled: { borderColor: colors.hairline },

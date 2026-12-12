@@ -680,6 +680,11 @@ export class SessionMemory {
     return this.references;
   }
 
+  /** Visit cells in insertion order (deterministic); read-only view for the v2 observation. */
+  get visitRecords(): Iterable<Readonly<VisitRecord>> {
+    return this.visits.values();
+  }
+
   get visitedCellCount(): number {
     return this.visits.size;
   }

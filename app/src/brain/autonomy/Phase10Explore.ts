@@ -16,6 +16,7 @@ import {
   candidateApproachTargetKey,
   planPhase10Candidates,
   type ActiveTargetContext,
+  type CandidatePlanOutput,
 } from './CandidatePlanner';
 import { buildPhase10Features, selectPhase10Candidate } from './features';
 import type { EvidencePointMeta, GeometryHints } from './GeometryHints';
@@ -144,6 +145,15 @@ export function formatIntentSummary(
   return `${labels[action]}${suffix}`;
 }
 
+/** Inputs of the latest candidate decision, exposed read-only for the v2 observation builder. */
+export type Phase10DecisionContext = Readonly<{
+  plan: CandidatePlanOutput;
+  costMapRes: number;
+  pose: Readonly<Pose>;
+  nowMs: number;
+  grid: BehaviorContext['grid'];
+}>;
+
 /**
  * Full Phase 10 / 11 autonomy behavior:
  * - Bounded pure deterministic SessionMemory backed by ZoneGraph & PassageTracker
@@ -221,6 +231,7 @@ export class Phase10Explore implements Behavior {
   private returnRouteModeValue: ReturnRouteMode | null = null;
   private budgetReserveValue = 1;
   private usedPolicyFlag = false;
+  private lastPlanValue?: Phase10DecisionContext;
   private lastDecisionMs = -Infinity;
   private lastConfidenceLow = false;
   private finished = false;
@@ -269,6 +280,11 @@ export class Phase10Explore implements Behavior {
 
   get lastFeatures(): Readonly<Float32Array> {
     return this.featuresBuf;
+  }
+
+  /** Plan and inputs behind the latest decision (set before `decide` runs); read by the v2 observation builder. */
+  get lastDecisionContext(): Phase10DecisionContext | undefined {
+    return this.lastPlanValue;
   }
 
   get lastMask(): Readonly<Uint8Array> {
@@ -807,6 +823,7 @@ export class Phase10Explore implements Behavior {
     this.budgetReserveValue = plan.reserveRatio;
     this.lastReserveS = plan.reserveS;
     this.lastEvidencePointsValue = plan.evidencePoints;
+    this.lastPlanValue = { plan, costMapRes: ctx.costMap.res, pose: { ...ctx.pose }, nowMs: ctx.nowMs, grid: ctx.grid };
 
     // Build exact 16 + 12*24 feature vector and 12-slot mask, even when no trained weights are attached
     buildPhase10Features(this.featuresBuf, this.maskBuf, {

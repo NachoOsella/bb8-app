@@ -1,4 +1,5 @@
 import { wrapRad } from '../../shared/angles';
+import { ASSUMED_WALL_PARAMS, assumeWall, sameWall, touchPoint, type Touch } from './assumedWalls';
 import { PLANNING_PARAMS, type Waypoint } from '../planning';
 import { distance, distanceAlong, roll } from '../behaviors/motion';
 import { isScraping } from '../behaviors/safety';
@@ -91,6 +92,9 @@ export class SawtoothTrace implements Behavior {
   private netWindingRad = 0;
   private contactCount = 1;
   private knownContacts = 0;
+  private lastTouch?: Touch;
+  private strideM: number = SAWTOOTH_PARAMS.awayM;
+  private approachMaxM: number = SAWTOOTH_PARAMS.approachMaxM;
   private closedLoopFlag = false;
 
   constructor(
@@ -106,6 +110,7 @@ export class SawtoothTrace implements Behavior {
     this.maxTraceM = options.maxTraceM ?? SAWTOOTH_PARAMS.maxTraceM;
     this.maxContacts = options.maxContacts ?? 80;
     this.maxKnownContacts = options.maxKnownContacts ?? SAWTOOTH_PARAMS.maxKnownContacts;
+    if (Number.isFinite(ctx.impactDirRad)) this.lastTouch = touchPoint(ctx.pose, ctx.impactDirRad);
     this.onContact(ctx, true);
   }
 
@@ -158,6 +163,15 @@ export class SawtoothTrace implements Behavior {
         this.closedLoopFlag = true;
         return { command: { kind: 'stop' }, status: 'succeeded', wallFollowSide: side };
       }
+      if (ASSUMED_WALL_PARAMS.enabled && Number.isFinite(ctx.impactDirRad)) {
+        // Two touches on one straight wall: assume the rest of it and let the planner go elsewhere.
+        const touch = touchPoint(ctx.pose, ctx.impactDirRad);
+        const prev = this.lastTouch;
+        this.lastTouch = touch;
+        if (prev && sameWall(prev, touch) && assumeWall(ctx.grid, prev, touch, ctx.nowMs)) {
+          return { command: { kind: 'stop' }, status: 'succeeded', wallFollowSide: side };
+        }
+      }
       if (this.knownContacts >= this.maxKnownContacts) {
         return { command: { kind: 'stop' }, status: 'succeeded', wallFollowSide: side };
       }
@@ -178,7 +192,13 @@ export class SawtoothTrace implements Behavior {
     // Away leg: move forward slightly away from wall (no full 90 deg stop-and-spin)
     if (this.phase === 'away') {
       const moved = distance(this.phaseOrigin, ctx.pose);
-      if (moved < SAWTOOTH_PARAMS.awayM && ctx.nowMs < this.phaseDeadline) {
+      if (touching && this.strideM > SAWTOOTH_PARAMS.awayM && moved > 0.03) {
+        // The wall came closer than assumed while striding: take this touch as the next contact.
+        this.contactCount++;
+        this.onContact(ctx, false);
+        return { command: { kind: 'stop' }, status: 'running', wallFollowSide: side };
+      }
+      if (moved < this.strideM && ctx.nowMs < this.phaseDeadline) {
         return { command: roll(SAWTOOTH_PARAMS.speed, this.awayHeading), status: 'running', wallFollowSide: side };
       }
       this.phase = 'approach';
@@ -189,7 +209,7 @@ export class SawtoothTrace implements Behavior {
 
     // Approach leg: angle gently back into wall to take the next spaced contact
     if (this.phase === 'approach') {
-      if (this.noContactM >= SAWTOOTH_PARAMS.approachMaxM) {
+      if (this.noContactM >= this.approachMaxM) {
         this.phase = 'search';
         this.phaseOrigin = { x: ctx.pose.x, y: ctx.pose.y };
         const wallSign = side === 'left' ? 1 : -1;
@@ -232,10 +252,21 @@ export class SawtoothTrace implements Behavior {
     this.contactPose = { x: ctx.pose.x, y: ctx.pose.y };
     this.lastImpactRad = impact;
     this.tangentHeading = wrapRad(impact + awaySign * (Math.PI / 2));
-    this.awayHeading = wrapRad(this.tangentHeading + awaySign * SAWTOOTH_PARAMS.betaRad);
     this.approachHeading = wrapRad(this.tangentHeading - awaySign * SAWTOOTH_PARAMS.alphaRad);
     this.noContactM = 0;
     this.searchTurnRad = 0;
+
+    // With assumed walls every touch either starts a new wall (a long step to the second touch)
+    // or ends the trace, so the robot never touches one wall every 10 to 20 cm.
+    this.strideM = ASSUMED_WALL_PARAMS.enabled && !concave ? ASSUMED_WALL_PARAMS.firstStrideM : SAWTOOTH_PARAMS.awayM;
+    const striding = this.strideM > SAWTOOTH_PARAMS.awayM;
+    const beta = striding ? ASSUMED_WALL_PARAMS.strideBetaRad : SAWTOOTH_PARAMS.betaRad;
+    this.awayHeading = wrapRad(this.tangentHeading + awaySign * beta);
+    const offsetM = this.strideM * Math.sin(beta);
+    this.approachMaxM = striding
+      ? Math.max(SAWTOOTH_PARAMS.approachMaxM, offsetM / Math.sin(SAWTOOTH_PARAMS.alphaRad) + 0.15)
+      : SAWTOOTH_PARAMS.approachMaxM;
+    const awayMs = SAWTOOTH_PARAMS.awayMaxMs * Math.max(1, this.strideM / SAWTOOTH_PARAMS.awayM);
 
     if (concave) {
       this.reverseHeading = wrapRad(impact + Math.PI - turn / 2);
@@ -245,7 +276,7 @@ export class SawtoothTrace implements Behavior {
     } else {
       this.phase = 'away';
       this.phaseOrigin = { x: ctx.pose.x, y: ctx.pose.y };
-      this.phaseDeadline = ctx.nowMs + SAWTOOTH_PARAMS.awayMaxMs;
+      this.phaseDeadline = ctx.nowMs + awayMs;
     }
   }
 }

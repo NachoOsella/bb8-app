@@ -1,3 +1,4 @@
+import { ASSUMED_WALL_PARAMS, blockedByAssumed, mappedAheadFraction, routeStart } from './assumedWalls';
 import type { ChunkedGrid } from '../map/ChunkedGrid';
 import type { Pose } from '../map/params';
 import {
@@ -402,8 +403,9 @@ export function planPhase10Candidates(
   const mustReturnHome = forceReturn || remainingMarginS <= 0;
 
   // Determine current multi-stage autonomy phase
-  const needsLocalization = memory.localizationConfidence < params.lowConfidenceThreshold ||
-    (memory.referenceAgeS >= params.maxReferenceAgeS && memory.traveledDistanceM >= params.closeLoopMinTravelM);
+  // With assumed walls the robot skips the deliberate "touch a known wall again" stage (ADR-050).
+  const needsLocalization = !ASSUMED_WALL_PARAMS.enabled && (memory.localizationConfidence < params.lowConfidenceThreshold ||
+    (memory.referenceAgeS >= params.maxReferenceAgeS && memory.traveledDistanceM >= params.closeLoopMinTravelM));
   const stage: Phase10Stage = mustReturnHome
     ? 'return'
     : needsLocalization
@@ -437,6 +439,12 @@ export function planPhase10Candidates(
     if (proposal.action !== 'ReturnHome' && rawProposals.length >= MAX_RAW_PROPOSALS - 1) {
       return;
     }
+    // A target on an assumed wall, or past one, would only touch that wall again.
+    if (proposal.action !== 'ReturnHome' && proposal.action !== 'ReturnToZone' &&
+        blockedByAssumed(grid, pose, proposal.target)) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, proposal.action, proposal.target, 'unreachable', proposal));
+      return;
+    }
     const duplicate = usedTargets.some(
       u => u.action === proposal.action && distance(u.target, proposal.target) <= 0.25,
     );
@@ -450,11 +458,25 @@ export function planPhase10Candidates(
 
   // 1. TracePerimeter (up to 4 proposals)
   if (atContact) {
-    const side: WallFollowSide = chooseWallFollowSide(pose, impactDirRad, frontiers);
+    let side: WallFollowSide = chooseWallFollowSide(pose, impactDirRad, frontiers);
+    let skipKnown = false;
+    if (ASSUMED_WALL_PARAMS.enabled) {
+      // Trace toward the side the map does not hold yet; skip the trace when both sides are known.
+      const tangentFor = (s: WallFollowSide) => impactDirRad + (s === 'left' ? -1 : 1) * (Math.PI / 2);
+      const known = (s: WallFollowSide) =>
+        mappedAheadFraction(grid, pose, impactDirRad, tangentFor(s)) >= ASSUMED_WALL_PARAMS.knownAheadFraction;
+      if (known(side)) {
+        const other: WallFollowSide = side === 'left' ? 'right' : 'left';
+        if (!known(other)) side = other;
+        else skipKnown = true;
+      }
+    }
     const awaySign = side === 'left' ? -1 : 1;
     const tangent = impactDirRad + awaySign * (Math.PI / 2);
     const lookTarget: Waypoint = { x: pose.x + 0.6 * Math.cos(tangent), y: pose.y + 0.6 * Math.sin(tangent) };
-    if (!isCoolingDown('TracePerimeter', pose, side)) {
+    if (skipKnown) {
+      droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', lookTarget, 'duplicate'));
+    } else if (!isCoolingDown('TracePerimeter', pose, side)) {
       pushProposal({
         action: 'TracePerimeter',
         target: lookTarget,
@@ -483,7 +505,7 @@ export function planPhase10Candidates(
         droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', wt.endpoint, 'cooldown', { hypothesisId: wt.segmentId }));
         continue;
       }
-      const route = planRoute(costMap, pose, wt.approach);
+      const route = planRoute(costMap, routeStart(costMap, pose), wt.approach);
       if (!route.ok) {
         droppedBeforeScoring.push(makeRejectedTrace(pose, 'TracePerimeter', wt.endpoint, 'unreachable', { hypothesisId: wt.segmentId }));
         continue;
@@ -539,7 +561,7 @@ export function planPhase10Candidates(
     let target: Waypoint | undefined;
     let route: ReturnType<typeof planRoute> | undefined;
     for (const point of probes) {
-      const attempt = planRoute(costMap, pose, point);
+      const attempt = planRoute(costMap, routeStart(costMap, pose), point);
       if (!attempt.ok) continue;
       target = point;
       route = attempt;
@@ -590,7 +612,7 @@ export function planPhase10Candidates(
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ConfirmCorner', corner, 'unreachable', { hypothesisId: corner.id }));
       continue;
     }
-    const route = planRoute(costMap, pose, standoff);
+    const route = planRoute(costMap, routeStart(costMap, pose), standoff);
     if (!route.ok) {
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ConfirmCorner', corner, 'unreachable', { hypothesisId: corner.id }));
       continue;
@@ -630,7 +652,7 @@ export function planPhase10Candidates(
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'BridgeWallGap', gap, 'unreachable', { hypothesisId: gap.id }));
       continue;
     }
-    const route = planRoute(costMap, pose, standoff);
+    const route = planRoute(costMap, routeStart(costMap, pose), standoff);
     if (!route.ok) {
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'BridgeWallGap', gap, 'unreachable', { hypothesisId: gap.id }));
       continue;
@@ -673,7 +695,7 @@ export function planPhase10Candidates(
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'cooldown'));
       continue;
     }
-    const route = planRoute(costMap, pose, f.target);
+    const route = planRoute(costMap, routeStart(costMap, pose), f.target);
     if (!route.ok) {
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ExploreInterior', f.target, 'unreachable'));
       continue;
@@ -714,7 +736,7 @@ export function planPhase10Candidates(
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'InspectObstacle', obs, 'unreachable', { hypothesisId: obs.id }));
       continue;
     }
-    const route = planRoute(costMap, pose, approach);
+    const route = planRoute(costMap, routeStart(costMap, pose), approach);
     if (!route.ok) {
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'InspectObstacle', obs, 'unreachable', { hypothesisId: obs.id }));
       continue;
@@ -756,7 +778,7 @@ export function planPhase10Candidates(
       }
       const approach = findApproachAround(costMap, loopRef, pose, 0.22);
       if (!approach) continue;
-      const route = planRoute(costMap, pose, approach);
+      const route = planRoute(costMap, routeStart(costMap, pose), approach);
       if (!route.ok) continue;
 
       const locScore = evaluateReferenceUtility(
@@ -802,7 +824,7 @@ export function planPhase10Candidates(
       }
       const approach = findApproachAround(costMap, ref, pose, 0.22);
       if (!approach) continue;
-      const route = planRoute(costMap, pose, approach);
+      const route = planRoute(costMap, routeStart(costMap, pose), approach);
       if (!route.ok) continue;
 
       const locScore = evaluateReferenceUtility(
@@ -865,7 +887,7 @@ export function planPhase10Candidates(
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ReturnToZone', rawDest, 'unreachable', { zoneId: node.id }));
       continue;
     }
-    const route = planRoute(costMap, pose, target);
+    const route = planRoute(costMap, routeStart(costMap, pose), target);
     if (!route.ok) {
       droppedBeforeScoring.push(makeRejectedTrace(pose, 'ReturnToZone', target, 'unreachable', { zoneId: node.id }));
       continue;
@@ -1376,11 +1398,11 @@ function evaluateReturnHomeLegacy(
   let anyRoute: PlanSuccess | undefined;
   for (const target of approachTargets) {
     if (!safeRoute) {
-      const r = planRoute(costMap, pose, target, { safeRoute: true });
+      const r = planRoute(costMap, routeStart(costMap, pose), target, { safeRoute: true });
       if (r.ok) safeRoute = r;
     }
     if (!anyRoute) {
-      const r = planRoute(costMap, pose, target, { safeRoute: false });
+      const r = planRoute(costMap, routeStart(costMap, pose), target, { safeRoute: false });
       if (r.ok) anyRoute = r;
     }
     if (safeRoute) break;

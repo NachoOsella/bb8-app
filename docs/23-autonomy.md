@@ -73,6 +73,17 @@ Implements the doc 22a (E2/E4) perimeter-first low-rotation gait:
 | `closureMinM` / `closureWindingRad` | 1.2 m / 330° | m / ° | Marks perimeter closed on lap return (≤ 0.22 m from entry) or winding completion |
 | `speed` | 47 (`vMapping`) | 0–255 | Capped by `ctx.maxSpeed` in `AutonomyController` |
 
+### 4.1 Assumed walls (ADR-050)
+
+`assumedWalls.ts` (`ASSUMED_WALL_PARAMS`, on whenever Phase 10 runs) changes the gait above on straight walls:
+
+- The first stride after a new touch is `firstStrideM` 0.4 m at `strideBetaRad` 7° (convex corners keep `awayM`), so the second touch lands well along the wall.
+- Two touches that look like one wall (`sameWall`: 0.08–1.6 m apart, impact directions within 25°, chord along the wall) make `assumeWall` write a straight wall through them into occupancy, two cells thick at log-odds 0.75, extended up to 1.2 m past each touch until a driven-over cell or another wall. The trace then ends as succeeded. One pass of the robot over free floor clears an assumed cell.
+- `CandidatePlanner` drops targets on or behind an assumed wall (`blockedByAssumed`, as `unreachable`), traces the other way or not at all when 30 % or more of the wall ahead is already mapped (`mappedAheadFraction`), skips `needsLocalization`, and starts every route from `routeStart` (the nearest passable cell when the pose cell became a wall).
+- Unlike the structure hypotheses (§3), assumed walls are occupancy, because frontiers, trace targets and A* read occupancy.
+
+Simulated, 12 seeds of a 3 × 3 m room with a table and chairs: bumps 50.4 → 28.5 per mission, gap between touches 0.30 → 0.70 m, coverage 38 % → 64 %, home 12/12 → 11/12. Not checked on the robot.
+
 ## 5. Multi-Stage Execution, Candidate Ranking, and Return Home
 
 ### 5.1 Multi-stage progression

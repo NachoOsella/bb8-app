@@ -31,6 +31,7 @@ type BehaviorResult = {
 | `WallFollow` | Follows the touched obstacle with intermittent contacts (§3) | See §3 | 6 |
 | `GoTo(target)` | Plans with A* and follows the route; replans after collisions | Reaches < 15 cm or no route exists | 6 |
 | `ReturnHome` | `GoTo(approach point)` + slow final approach until it touches the home walls | Touches home (re-anchor, doc 07 §5.5) | 6 |
+| `Tour` | Drives around floor already mapped: picks spots on known free floor (fewest visits first), plans a safe route with a wall margin, straightens it and drives it with `GoTo`; then `ReturnHome` (ADR-050) | 90 s, three empty picks, or **Go home** (then home) | after 13 |
 | `Relocalize` | On `Lost`: goes toward the nearest known obstacle and touches it | `Relocalized` or timeout | 6 |
 | `Dance(id)` | Plays an animation (doc 10) | Animation ends | later |
 

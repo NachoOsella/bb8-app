@@ -11,6 +11,7 @@ import type { SpatialObservationV2Source } from '../autonomy/spatialObservationV
 import type { Waypoint } from '../planning';
 import { Explore } from './Explore';
 import { GoTo } from './GoTo';
+import { Tour, type TourOptions } from './Tour';
 import { Relocalize } from './Relocalize';
 import { RlExplore, type ExploreDecider, type RlExploreStats } from './RlExplore';
 import { ReturnHome } from './ReturnHome';
@@ -25,11 +26,12 @@ const MODES = {
   Phase10Explore: 'explore',
   WallFollow: 'wallFollow',
   GoTo: 'goTo',
+  Tour: 'tour',
   ReturnHome: 'returnHome',
   Relocalize: 'relocalize',
 } as const;
 
-type Navigation = Explore | RlExplore | Phase10Explore | GoTo | ReturnHome;
+type Navigation = Explore | RlExplore | Phase10Explore | GoTo | Tour | ReturnHome;
 type ActiveBehavior = Navigation | Relocalize | WallFollow;
 type ActiveWallFollower = WallFollow | SawtoothTrace;
 type Transition = Omit<Extract<BrainEvent, { kind: 'BehaviorChanged' }>, 't'>;
@@ -49,6 +51,7 @@ export class AutonomyController {
 
   get mode(): AutonomyMode {
     if (!this.active) return 'idle';
+    if (this.active.name === 'Tour' && this.active.returning) return 'returnHome';
     if (this.active.name === 'Phase10Explore') {
       if (this.active.status.stage === 'return') return 'returnHome';
       if (this.active.activeTrace) return 'wallFollow';
@@ -157,7 +160,21 @@ export class AutonomyController {
     this.start(new GoTo(target, { safeRoute }));
   }
 
+  /** Drives around on already explored floor, then goes home (see Tour). */
+  startTour(options?: TourOptions): void {
+    this.start(new Tour(options));
+  }
+
+  /** The active tour, if any (HUD). */
+  get tour(): Tour | undefined {
+    return this.active?.name === 'Tour' ? this.active : undefined;
+  }
+
   startReturnHome(): void {
+    if (this.active?.name === 'Tour') {
+      this.active.requestReturn();
+      return;
+    }
     if (this.active?.name === 'Phase10Explore') {
       this.active.requestReturn();
       return;

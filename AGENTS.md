@@ -26,6 +26,8 @@ Phase 10 experimental autonomy is off by default. The trained research weights a
 are not activated. See [training results](docs/26-phase10-training-record.md),
 [robot behavior](docs/23-autonomy.md), and [simulator missions](docs/25-mission-evaluation.md).
 Run `bun run check:phase10` for bridge determinism.
+Inside that opt-in, two touches on one straight wall draw an assumed wall into the map, and
+**Map options → Tour** drives around floor already mapped (ADR-050); simulated only, phone test open.
 
 Phases 11–12 are in code: the Phase 11 planner modules (ADR-034–ADR-039) run only inside
 the Phase 10 opt-in. The Phase 12 spatial policy v2, DAgger and 12C polygon-truth scenarios are

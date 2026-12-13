@@ -81,6 +81,7 @@ export const MODES: Readonly<Record<DrivingMode, ModeWords>> = {
   wallFollow: { label: 'Exploring', line: 'Following a wall.', stop: 'Stop exploring' },
   relocalize: { label: 'Finding its place', line: 'Looking for a known wall.', stop: 'Stop', stopAccessibility: 'Stop finding its place' },
   goTo: { label: 'Going to a spot', line: 'Heading to the spot you tapped.', stop: 'Stop going there' },
+  tour: { label: 'Touring', line: 'Driving around the floor it already knows.', stop: 'Stop tour' },
   returnHome: { label: 'Returning home', line: 'Heading home.', stop: 'Stop going home' },
 };
 

@@ -6,6 +6,12 @@ Short phases, each with a usable result and verifiable **acceptance criteria**. 
 
 ## Current status
 
+**2026-12-13 — Assumed walls and Tour in code.** Inside the Phase 10 opt-in, two touches on one
+straight wall now draw it into the map so BB-8 explores elsewhere instead of touching it every
+10–20 cm; **Map options → Tour** drives around floor already mapped for 90 s, then goes home
+(ADR-050). Simulated only (bumps per mission 50 → 29, coverage 38 % → 64 %); needs an APK rebuild;
+the [phone test](manual-tests/assumed-walls-tour.md) is open.
+
 **2026-12-12 — UI redesign, the Quiet cockpit (ADR-049).** Every screen now shares one skeleton
 (top bar with status, global notice slot, stage, at most three keys, and STOP plus the dial), safety
 banners show on every screen, the Menu replaces Setup, Patrol moved to the Map, and the HUD look

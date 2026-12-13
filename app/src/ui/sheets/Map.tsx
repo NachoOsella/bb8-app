@@ -174,6 +174,10 @@ export function MapBody({ onOpenRooms }: { onOpenRooms: () => void }) {
               closeOptions();
               runtime.reanchorHome();
             }}
+            onTour={() => {
+              closeOptions();
+              begin(() => runtime.startTour(), 'Map some floor first, then tour');
+            }}
             onClearMap={() => {
               closeOptions();
               setQuestion({ kind: 'clear' });

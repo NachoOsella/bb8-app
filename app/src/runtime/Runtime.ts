@@ -97,7 +97,7 @@ const BRAIN_STOP_TEXT: Record<BrainLoopEndReason, string> = {
 };
 
 type AutonomyIntent = { kind: 'startExplore' } | { kind: 'goTo'; x: number; y: number; safeRoute: boolean }
-  | { kind: 'returnHome' };
+  | { kind: 'tour' } | { kind: 'returnHome' };
 type Patrol = { behavior: PatrolBehavior; collision: boolean };
 type Navigation = {
   poseCorrectionAck?: number;
@@ -1177,10 +1177,18 @@ export class Runtime {
     if (Number.isFinite(x) && Number.isFinite(y)) this.startAutonomy({ kind: 'goTo', x, y, safeRoute });
   }
 
+  /** Drives around the floor already mapped, then goes home (ADR-050). */
+  startTour(): void {
+    if (this.snapshot.mapPath.length < 2) return; // nothing mapped to drive on yet
+    this.startAutonomy({ kind: 'tour' });
+  }
+
   returnHome(): void {
-    if (this.autonomy?.phase10 && this.autonomy.controller.behaviorName === 'Phase10Explore' && this.canStartBrain()) {
+    const nav = this.autonomy;
+    const name = nav?.controller.behaviorName;
+    if (nav && (name === 'Tour' || (nav.phase10 && name === 'Phase10Explore')) && this.canStartBrain()) {
       this.log({ k: 'intent', kind: 'returnHome' });
-      this.autonomy.controller.startReturnHome();
+      nav.controller.startReturnHome();
       this.brainLoop.tick();
       return;
     }
@@ -1233,6 +1241,7 @@ export class Runtime {
         break;
       }
       case 'goTo': controller.startGoTo({ x: intent.x, y: intent.y }, intent.safeRoute); break;
+      case 'tour': controller.startTour({ seed: (Math.floor(this.scheduler.now()) % 1_000_000) + 1 }); break;
       case 'returnHome': controller.startReturnHome(); break;
     }
     this.autonomy = {

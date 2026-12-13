@@ -24,17 +24,19 @@ type Props = {
   onLayer: (layer: Layer) => void;
   onRooms: () => void;
   onAtHome: () => void;
+  onTour: () => void;
   onClearMap: () => void;
   onDone: () => void;
 };
 
 /**
  * Map options, opened by More: a panel over the canvas only, so the top bar, the action row and the
- * deck stay where they are. Room (Rooms, I'm at home), Show (layers), Explore with (Classic / RL, only
- * when RL is available) and Clear map, which asks in the action row. Android's Back closes it first.
+ * deck stay where they are. Room (Rooms, I'm at home), Drive (Tour, while BB-8 is not driving itself),
+ * Show (layers), Explore with (Classic / RL, only when RL is available) and Clear map, which asks in the action row. Android's Back closes it first.
  */
-export function MapOptions({ layers, onLayer, onRooms, onAtHome, onClearMap, onDone }: Props) {
+export function MapOptions({ layers, onLayer, onRooms, onAtHome, onTour, onClearMap, onDone }: Props) {
   const room = useRuntimeSnapshot(snapshot => snapshot.room?.name ?? null);
+  const idle = useRuntimeSnapshot(snapshot => snapshot.mode === 'manual');
   const hasParticles = useRuntimeSnapshot(snapshot => snapshot.mapParticles !== null);
   const hasGuesses = useRuntimeSnapshot(snapshot => snapshot.phase10?.hypothesisGeometry !== undefined);
   // Classic / RL is for classic Explore; with smarter exploring (or the Spatial v2 preview) it does not apply.
@@ -72,6 +74,19 @@ export function MapOptions({ layers, onLayer, onRooms, onAtHome, onClearMap, onD
           chevron={false}
           onPress={onAtHome}
         />
+
+        {idle && (
+          <>
+            <Section>Drive</Section>
+            <ListRow
+              title="Tour"
+              meta="Drives around the floor it already mapped, then goes home."
+              accessibilityHint="BB-8 drives by itself for about a minute and a half"
+              chevron={false}
+              onPress={onTour}
+            />
+          </>
+        )}
 
         <Section>Show</Section>
         <View style={styles.chips}>

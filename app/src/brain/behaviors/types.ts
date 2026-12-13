@@ -4,7 +4,7 @@ import type { Pose } from '../map/params';
 import type { PredictedOccupancy } from '../map/predicted';
 import type { CostMap, Waypoint } from '../planning';
 
-export type AutonomyMode = 'idle' | 'explore' | 'wallFollow' | 'goTo' | 'returnHome' | 'relocalize';
+export type AutonomyMode = 'idle' | 'explore' | 'wallFollow' | 'goTo' | 'tour' | 'returnHome' | 'relocalize';
 export type BehaviorName =
   | 'Manual'
   | 'Patrol'
@@ -13,6 +13,7 @@ export type BehaviorName =
   | 'Phase10Explore'
   | 'WallFollow'
   | 'GoTo'
+  | 'Tour'
   | 'ReturnHome'
   | 'Relocalize';
 export type WallFollowSide = 'left' | 'right';

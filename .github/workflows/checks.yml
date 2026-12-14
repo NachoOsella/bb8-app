@@ -1,7 +1,5 @@
 name: Checks
 
-# Typecheck (app + tools), layer-boundary lint, critical tests, the bundled ML models check and simulator scenarios
-# on every push and pull request. The APK build stays in android-apk.yml.
 on:
   push:
     branches: ['**']
@@ -16,49 +14,28 @@ concurrency:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: rewrite-android
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          bun-version: '1.4.5'
+          persist-credentials: false
 
-      - name: Cache Bun packages
-        uses: actions/cache@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('app/bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-
+          distribution: temurin
+          java-version: '17'
 
-      - name: Install dependencies
-        working-directory: app
-        run: bun install --frozen-lockfile
+      - name: Ensure Android SDK 35 is available
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ||
+                ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+              "platforms;android-35" "build-tools;35.0.0"
+          fi
 
-      - name: Typecheck
-        working-directory: app
-        run: bun run typecheck && bun run typecheck:tools
-
-      - name: Lint
-        working-directory: app
-        run: bun run lint
-
-      - name: Critical tests
-        working-directory: app
-        run: bun test
-
-      - name: Bundled ML models
-        working-directory: app
-        run: bun run check:ml-bundle
-
-      - name: Simulator scenarios
-        working-directory: app
-        run: bun run check:sim
-
-      - name: Phase 10 simulator bridge
-        run: bun run check:phase10
-
-      - name: Session regression
-        working-directory: app
-        run: bun run check:replay
+      - name: Test and compile the native app
+        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:assembleDebug

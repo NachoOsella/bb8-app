@@ -1,11 +1,13 @@
-node_modules/
-.expo/
-android/
-# Local Expo modules keep their native sources (ADR-047).
-!app/modules/*/android/
-ios/
-dist/
-coverage/
-tools/ml/runs/
-__pycache__/
-tools/ml/data/
+# Workstation files and local Android output
+.DS_Store
+.idea/
+*.iml
+.gradle/
+.kotlin/
+local.properties
+build/
+captures/
+*.apk
+*.aab
+*.jks
+*.keystore

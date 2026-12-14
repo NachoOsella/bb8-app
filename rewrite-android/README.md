@@ -5,6 +5,20 @@ app anterior y no toca sus mapas. Funciona localmente, sin cuenta ni cámara.
 El primer objetivo no es un benchmark: es que puedas manejar tu robot y que
 una ruta ordenada en la pantalla ocurra de verdad en tu piso.
 
+## Mando, mapa y droide
+
+- **Manejar desde el mapa:** podés usar un DualShock 4 emparejado con Android
+  o desplegar el joystick táctil. Al manejar, el mapa sigue mostrando al robot
+  y el piso recorrido. El joystick nunca coloca un destino. STOP queda a mano.
+- **Navegación:** una ruta en vista previa es una orden aparte; cancelala para
+  usar el mando. Si tomás el control mientras hay movimiento autónomo, el primer
+  gesto frena. Soltá o centrá el mando antes de volver a moverlo.
+- **BE-08:** probá tres voces originales por el parlante del teléfono y tres
+  bailes breves. El robot solo baila después de una confirmación deliberada
+  y con sus resguardos activos. [Voces, bailes y prueba segura](docs/personality.md).
+
+[Ver las pantallas](docs/screens/README.md)
+
 ## Qué ves en el mapa
 
 - **Piso medido:** lo que cubrió el cuerpo, descontando la incertidumbre de su

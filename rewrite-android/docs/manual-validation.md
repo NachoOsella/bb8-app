@@ -33,6 +33,20 @@ y no avances al siguiente.
 4. Ya quieto, desconectá y volvé a conectar. No debe reanudar el movimiento.
    Volvé a A, alineá y repetí la prueba de STOP antes de habilitar rutas.
 
+### Mando sobre el mapa
+
+Ya alineado, probá **Mapa → Mando**. Arrastrá apenas desde el centro del stick
+virtual y soltá. El gesto no debería dejar seleccionado un destino. Arrastrá
+o acercá el mapa fuera del stick para mover sólo la vista.
+
+Para probar el DualShock 4, emparejalo antes desde los ajustes Bluetooth de
+Android. Volvé a **Mapa** con el mando virtual cerrado. Mové una vez la
+palanca izquierda y soltala, así Android registra el centro. Después movela
+un poco para probar avance y giro. **Círculo** debe frenar sin cerrar el mapa.
+Con el robot quieto, comprobá que la palanca no active movimiento en **Zonas**,
+**Parada** o con una ruta pendiente de revisión. Cuando cierres esa vista,
+no debe retomar hasta que vuelvas a centrar y mover.
+
 Si no frena, no pruebes autonomía ni provoques un corte de Bluetooth en marcha.
 Un STOP enviado desde el teléfono no garantiza el frenado si ya se perdió el enlace.
 

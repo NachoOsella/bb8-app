@@ -1,13 +1,16 @@
-# Pantallas
+# Pantallas del terminal de campo BB-8
 
-Capturas de **MainActivity con Robolectric (SDK 35) y gráficos Android nativos**. Se usaron datos del simulador y toques en las
-vistas Compose. No son fotos del POCO ni pruebas de movimiento físico.
-Los JPEG están reducidos para la revisión de la PR.
+Capturas de la `MainActivity` con Robolectric, SDK 35 y gráficos Android nativos.
+El mapa y el baile que se ven acá son del simulador, no del BB-8 físico.
 
-| Conexión | Mapa | Ruta |
+| Conexión | Mapa | Vista previa |
 | --- | --- | --- |
-| ![Conexión con el BB-8 y opción de simulador](01-conexion.jpg) | ![Mapa de práctica y evidencia separada](02-mapa.jpg) | ![Previsualización de una ruta](03-ruta.jpg) |
+| ![Conectar el BB-8 en Tatooine](01-conexion.jpg) | ![Mapa que distingue piso medido y contactos](02-mapa.jpg) | ![Ruta antes de iniciar](03-ruta.jpg) |
 
-| Mando | Sistemas |
+| Mando en el mapa | Joystick completo | Sistemas |
+| --- | --- | --- |
+| ![Joystick sobre el mapa](06-mando-en-mapa.jpg) | ![Mando de pantalla completa](04-mando.jpg) | ![Origen, seguridad, audio y zonas](05-sistemas.jpg) |
+
+| Droide | Baile simulado |
 | --- | --- |
-| ![Joystick táctil con STOP permanente](04-mando.jpg) | ![Sistemas, mapa local y diagnóstico](05-sistemas.jpg) |
+| ![BE-08 con voces y bailes](07-droide.jpg) | ![Rutina activa y botón STOP](08-baile.jpg) |

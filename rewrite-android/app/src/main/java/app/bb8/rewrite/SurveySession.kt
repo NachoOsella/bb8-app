@@ -13,6 +13,10 @@ import app.bb8.rewrite.ble.BleListener
 import app.bb8.rewrite.core.*
 import app.bb8.rewrite.mapping.EvidenceMap
 import app.bb8.rewrite.navigation.Navigator
+import app.bb8.rewrite.personality.Dance
+import app.bb8.rewrite.personality.DanceController
+import app.bb8.rewrite.personality.DanceStatus
+import app.bb8.rewrite.personality.DroidVoice
 import app.bb8.rewrite.sim.RoomSimulator
 import app.bb8.rewrite.sim.buildPracticeRoute
 import java.io.File
@@ -54,7 +58,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
                 driveReason = reason
                 if (!allowed) {
                     safety.clear()
-                    if (active || pilot.active) halt("Manejo bloqueado: $reason")
+                    if (active || isPerforming || pilot.active) halt("Manejo bloqueado: $reason")
                     state = state.copy(autonomyEnabled = false, motionReady = false)
                 }
                 publish(frame?.pose, frame?.batteryLow ?: false)
@@ -66,6 +70,8 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         private set
     private var map = EvidenceMap()
     private var navigator = Navigator()
+    private val dances = DanceController()
+    private val isPerforming: Boolean get() = dances.running
     private var sim: RoomSimulator? = null
     private var transportWanted = false
     private var driveAllowed = false
@@ -74,10 +80,14 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
     private var closed = false
     private var active = false
     private val stopKeys = mutableSetOf<Int>()
-    private val stopKeyHeld get() = stopKeys.isNotEmpty()
+    private var screenStopHeld = false
+    private val stopInterlock get() = screenStopHeld || stopKeys.isNotEmpty()
     private var manualMode = false
+    private var mapManualMode = false
+    private var windowFocused = false
     private var droveSinceLink = false
     private var lastOutput = Motion.STOP
+    private var lastRequestedDriveAt: Long? = null
     private var latestEpoch: Long? = null
     private var anchorRequested = false
     private var anchorReady = false
@@ -93,7 +103,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
             tick()
             // The simulator needs frequent steering feedback; a real drive is
             // event-driven on its own BLE worker, never dependent on this timer.
-            handler.postDelayed(this, if (manualMode) 40L else 100L)
+            handler.postDelayed(this, if (manualMode || pilot.active) 40L else 100L)
         }
     }
 
@@ -103,14 +113,19 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
     }
     fun resume() {
         safety.foreground(true)
+        updateManualSources()
         handler.removeCallbacks(timer)
         handler.post(timer)
     }
     fun suspendMotion() {
+        windowFocused = false
         safety.foreground(false)
         state = state.copy(motionReady = false, autonomyEnabled = false)
         stopKeys.clear()
+        screenStopHeld = false
         halt("Aplicación en pausa")
+        updateManualSources()
+        audio?.silence()
         handler.removeCallbacks(timer)
     }
     fun closePhysicalLinkInBackground() {
@@ -230,7 +245,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
             frame = new
             state = state.copy(motionReady = false)
             if (!new.ready) lastContactGuardMs = now()
-            if (pilot.active || active) halt("Esperando posición del robot")
+            if (pilot.active || active || isPerforming) halt("Esperando posición del robot")
             return
         }
         val newEpoch = latestEpoch != pose.epoch
@@ -275,9 +290,9 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         }
         if (new.collision) {
             lastContactGuardMs = now()
-            if (active || pilot.active) halt("Contacto. Frené; esperando evidencia de posición.")
+            if (active || isPerforming || pilot.active) halt("Contacto. Frené; esperando evidencia de posición.")
         }
-        if ((!safety.mayMove(frame, now()) || !new.ready) && (active || pilot.active)) halt("Pausa por seguridad: revisá telemetría y batería")
+        if ((!safety.mayMove(frame, now()) || !new.ready) && (active || isPerforming || pilot.active)) halt("Pausa por seguridad: revisá telemetría y batería")
         publish(p, new.batteryLow)
     }
     private fun hit(event: Impact) {
@@ -287,7 +302,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
             map.impact(event.copy(pose = event.pose.copy(epoch = mapForEpoch)))
             publish(frame?.pose, frame?.batteryLow ?: false)
         }
-        if (active || pilot.active) halt("Contacto. Frené y marqué el punto.")
+        if (active || isPerforming || pilot.active) halt("Contacto. Frené y marqué el punto.")
     }
     private fun publish(p: Pose?, batteryLow: Boolean) {
         val revision = map.revision()
@@ -295,28 +310,29 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         lastPublishedRevision = revision
         state = state.copy(pose = p, map = snapshot, batteryLow = batteryLow,
             autonomyEnabled = anchorReady && (sim != null || safety.autonomyArmed),
-            motionReady = robotReady(now()))
+            motionReady = robotReady(now()), danceReady = canDance(now()))
     }
 
     override fun setOrderKind(kind: OrderKind) {
-        if (active) return
+        if (active || isPerforming || pilot.active) return
         via = emptyList()
         state = state.copy(orderKind = kind, plan = null)
         selected?.let(::target)
     }
     override fun target(point: Point) {
-        if (active) return
+        if (active || isPerforming || pilot.active) return
         val pose = frame?.pose
         if (pose == null || !anchorReady) {
             notice("Marcá y alineá el origen antes de elegir un destino.")
             return
         }
+        invalidateManualInput()
         selected = point
         val plan = navigator.preview(map, pose, Order(state.orderKind, point, via))
         state = state.copy(plan = plan, message = plan.description)
     }
     override fun addVia(point: Point) {
-        if (active || via.size >= 4) return
+        if (active || isPerforming || pilot.active || via.size >= 4) return
         via = via + point
         selected?.let(::target) ?: notice("Parada añadida. Elegí el destino.")
     }
@@ -340,7 +356,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
     }
     override fun start() {
         val plan = state.plan ?: return
-        if (active || manualMode || pilot.active || !anchorReady || !plan.allowed || !robotReady(now()) ||
+        if (active || isPerforming || pilot.active || !anchorReady || !plan.allowed || !robotReady(now()) ||
             (sim == null && (!driveAllowed || !safety.autoValid(frame, now())))) {
             notice("Todavía no se puede iniciar esta ruta."); return
         }
@@ -353,7 +369,7 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
             state = state.copy(plan = updated, message = "La ruta cambió. Revisala antes de iniciar.")
             return
         }
-        safety.stopInput()
+        invalidateManualInput()
         active = navigator.start(updated)
         if (active) cue(DroidSound.Cue.LAUNCH)
         state = state.copy(busy = active, message = if (active) updated.description else "No se pudo iniciar")
@@ -374,44 +390,94 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         simulatedResponse.sent(Motion.STOP, now())
         lastOutput = Motion.STOP
         navigator.stop()
+        if (isPerforming || state.dance != null) audio?.silence()
+        dances.stop()
         active = false
         selected = null
         via = emptyList()
-        state = state.copy(plan = null, busy = false, message = message ?: state.message, stopGeneration = pilot.generation)
+        state = state.copy(plan = null, busy = false, manualMoving = false, dance = null, dancePhase = 0, message = message ?: state.message, stopGeneration = pilot.generation)
         if (message != null) log(message)
     }
     override fun setManualMode(enabled: Boolean) {
         if (manualMode == enabled) return
         manualMode = enabled
+        updateManualSources()
+    }
+    override fun setMapManualMode(enabled: Boolean) {
+        if (mapManualMode == enabled) return
+        mapManualMode = enabled
+        updateManualSources()
+    }
+    private fun updateManualSources() {
+        val available = !closed && windowFocused && safety.foreground
+        val interrupted = pilot.setSources(
+            touch = available && manualMode,
+            gamepad = available && (manualMode || mapManualMode),
+            uptime = SystemClock.uptimeMillis(),
+        )
+        if (interrupted) halt()
+        else if (state.stopGeneration != pilot.generation) state = state.copy(stopGeneration = pilot.generation)
+    }
+    private fun invalidateManualInput() {
+        pilot.cancel(SystemClock.uptimeMillis())
+        state = state.copy(stopGeneration = pilot.generation, manualMoving = false)
+    }
+    override fun pauseForPanel() {
         halt()
     }
-    fun controlLost() {
-        stopKeys.clear()
-        if (active || manualMode) halt("Manejo en pausa")
+    override fun stopHeld(down: Boolean) {
+        if (closed || screenStopHeld == down) return
+        if (down) {
+            if (!stopInterlock) stop()
+            screenStopHeld = windowFocused
+        } else {
+            screenStopHeld = false
+            if (!stopInterlock) invalidateManualInput()
+        }
+    }
+    fun setWindowFocused(focused: Boolean) {
+        if (windowFocused == focused) return
+        windowFocused = focused
+        if (!focused) {
+            stopKeys.clear()
+            screenStopHeld = false
+            if (active || isPerforming || pilot.active) halt("Manejo en pausa")
+            state = state.copy(motionReady = false, danceReady = false)
+        }
+        updateManualSources()
     }
     fun onGamepadLost(deviceId: Int) {
         if (stopKeys.remove(deviceId) || pilot.usesDevice(deviceId)) halt("Se desconectó el mando")
     }
     fun stopKey(deviceId: Int, down: Boolean) {
+        if (closed) return
         if (down) {
-            if (!stopKeyHeld) stop()
-            stopKeys.add(deviceId)
-        } else if (stopKeys.remove(deviceId) && !stopKeyHeld && manualMode) halt()
+            if (!stopInterlock) stop()
+            if (windowFocused) stopKeys.add(deviceId)
+        } else if (stopKeys.remove(deviceId) && !stopInterlock) invalidateManualInput()
     }
-    fun gamepad(x: Float, y: Float, deviceId: Int, eventUptimeMs: Long) =
-        steer(x, y, deviceId, pilot.generation, eventUptimeMs)
+    fun gamepad(x: Float, y: Float, deviceId: Int, eventUptimeMs: Long, axisFlat: Double = 0.0) =
+        steer(x, y, deviceId, pilot.generation, eventUptimeMs, axisFlat)
 
     override fun manual(x: Float, y: Float, generation: Long, eventUptimeMs: Long?) =
         steer(x, y, null, generation, eventUptimeMs)
 
-    private fun steer(x: Float, y: Float, device: Int?, token: Long, eventUptimeMs: Long?) {
-        if (!manualMode || stopKeyHeld || token != pilot.generation) return
+    private fun steer(x: Float, y: Float, device: Int?, token: Long, eventUptimeMs: Long?, axisFlat: Double = 0.0) {
+        val otherOwner = active || isPerforming
+        // A preview has no movement owner and is never implicitly dismissed by
+        // stick noise. A deliberate new gesture can interrupt a running action.
+        if (closed || !windowFocused || stopInterlock || state.plan != null && !otherOwner) return
         val at = now()
         when (val action = pilot.input(x, y, device, token, eventUptimeMs,
-            SystemClock.uptimeMillis(), at, frame, !active && robotReady(at))) {
+            SystemClock.uptimeMillis(), at, frame, robotReady(at), otherOwner, axisFlat)) {
             null -> Unit
             is ManualDrive.Change.Stop -> halt(centeredDevice = action.centeredDevice)
+            ManualDrive.Change.Takeover -> halt(
+                if (device == null) "Frené. Soltá y volvé a tocar para manejar."
+                else "Frené. Centrá la palanca para manejar."
+            )
             is ManualDrive.Change.Roll -> {
+                if (!state.manualMoving) state = state.copy(manualMoving = true)
                 if (sim != null) {
                     val shaped = simulatedResponse.shape(action.target, at, frame?.receivedMs ?: 0L, simulatedSpeed)
                     simulatedResponse.sent(shaped, at)
@@ -443,7 +509,33 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         clearWorld()
         aim()
     }
+    override fun speak(voice: DroidVoice) {
+        if (state.soundEnabled && safety.foreground && !isPerforming) audio?.play(voice)
+    }
+    private fun canDance(at: Long): Boolean =
+        anchorReady && !map.needsAnchor &&
+            (sim != null || state.stopTested && safety.autoValid(frame, at)) &&
+            !active && !manualMode && !pilot.active && !isPerforming && robotReady(at) &&
+            lastRequestedDriveAt?.let { at - it < 500L } != true && DanceController.canStart(frame, at)
+
+    override fun startDance(dance: Dance) {
+        val at = now()
+        val current = frame
+        if (!canDance(at) || current == null) {
+            notice("Para bailar, alineá el origen, probá mando y STOP y habilitá la autonomía en Sistemas.")
+            return
+        }
+        halt()
+        invalidateManualInput()
+        if (!dances.start(dance, current, at)) {
+            notice("El droide todavía no está listo para bailar.")
+            return
+        }
+        state = state.copy(dance = dance, danceReady = false, busy = true,
+            message = if (sim != null) "Baile en simulación. El BB-8 físico no se mueve." else "Baile en curso. STOP siempre disponible.")
+    }
     override fun setSoundEnabled(enabled: Boolean) {
+        if (!enabled) audio?.silence()
         state = state.copy(soundEnabled = enabled)
         preferences.edit().putBoolean("sounds", enabled).apply()
     }
@@ -483,17 +575,18 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
         publish(frame?.pose, frame?.batteryLow ?: false)
         notice("Mapa en vista previa. Ubicalo en la misma marca y orientación y tocá Alinear.")
     }
-    private fun setOutput(motion: Motion, manualUntil: Long? = null) {
+    private fun setOutput(motion: Motion, manualUntil: Long? = null, beatUntil: Long? = null) {
         if (sim == null && !driveAllowed && motion.speed > 0.0) return
         val bounded = if (motion.headingRad.isFinite() && motion.speed.isFinite() && motion.speed > 0.0)
             motion.copy(speed = motion.speed.coerceAtMost(0.6)) else Motion.STOP
         val wasMoving = lastOutput.speed > 0
         lastOutput = bounded
+        if (bounded.speed > 0.0) lastRequestedDriveAt = now()
         if (sim == null && transportWanted) {
-            if (bounded.speed > 0) links.roll(bounded, manualUntil) else if (wasMoving) links.stop()
+            if (bounded.speed > 0) links.roll(bounded, manualUntil, beatUntil) else if (wasMoving) links.stop()
         }
     }
-    private fun robotReady(now: Long) = !stopKeyHeld && !anchorRequested && state.connected &&
+    private fun robotReady(now: Long) = windowFocused && !stopInterlock && !anchorRequested && state.connected &&
         (sim != null || driveAllowed) && safety.mayMove(frame, now) &&
         lastContactGuardMs?.let { now - it < 650 } != true &&
         lastImpactMs?.let { now - it < 650 } != true
@@ -506,7 +599,27 @@ internal class SurveySession(context: Context, private val requestScan: () -> Un
             reading.impact?.let(::hit)
         }
         val ready = robotReady(at)
-        if (state.motionReady != ready) state = state.copy(motionReady = ready)
+        val danceReady = canDance(at)
+        if (state.motionReady != ready || state.danceReady != danceReady)
+            state = state.copy(motionReady = ready, danceReady = danceReady)
+        if (isPerforming) {
+            val current = frame
+            if (!ready || current == null || !anchorReady || map.needsAnchor ||
+                (sim == null && !safety.autoValid(current, at))) {
+                halt("Baile cancelado por seguridad")
+                return
+            }
+            val act = dances.update(map, current, at)
+            if (act.status != DanceStatus.RUNNING) {
+                halt(act.reason)
+                return
+            }
+            setOutput(act.motion, beatUntil = act.validUntilMs)
+            if (state.soundEnabled && safety.foreground) act.cue?.let { audio?.play(it) }
+            if (state.dancePhase != act.phase || state.message != act.reason)
+                state = state.copy(dancePhase = act.phase, message = act.reason)
+            return
+        }
         if (pilot.active) {
             if (!ready || !safety.manualValid(frame, at)) halt("Solté el mando por seguridad")
             // Never renew from this clock: a still finger has a real heartbeat;

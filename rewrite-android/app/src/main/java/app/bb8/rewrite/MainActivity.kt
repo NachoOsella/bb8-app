@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (::session.isInitialized) {
             getSystemService(InputManager::class.java)?.registerInputDeviceListener(pads, null)
+            session.setWindowFocused(hasWindowFocus())
             session.resume()
         }
     }
@@ -62,8 +63,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
-        if (!hasFocus && ::session.isInitialized) session.controlLost()
         super.onWindowFocusChanged(hasFocus)
+        if (::session.isInitialized) session.setWindowFocused(hasFocus)
     }
 
     override fun onStop() {
@@ -78,14 +79,14 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             if (event.action != MotionEvent.ACTION_MOVE || !hasWindowFocus()) return super.dispatchGenericMotionEvent(event)
-            val x = event.getAxisValue(MotionEvent.AXIS_X)
-            val y = -event.getAxisValue(MotionEvent.AXIS_Y)
-            val flatX = event.device?.getMotionRange(MotionEvent.AXIS_X, event.source)?.flat ?: 0.12f
-            val flatY = event.device?.getMotionRange(MotionEvent.AXIS_Y, event.source)?.flat ?: 0.12f
+            val device = event.device ?: return true
+            val x = device.getMotionRange(MotionEvent.AXIS_X, event.source) ?: return true
+            val y = device.getMotionRange(MotionEvent.AXIS_Y, event.source) ?: return true
             session.gamepad(
-                if (kotlin.math.abs(x) <= flatX) 0f else x,
-                if (kotlin.math.abs(y) <= flatY) 0f else y,
+                event.getAxisValue(MotionEvent.AXIS_X).coerceIn(-1f, 1f),
+                (-event.getAxisValue(MotionEvent.AXIS_Y)).coerceIn(-1f, 1f),
                 event.deviceId, event.eventTime,
+                maxOf(x.flat, y.flat).toDouble(),
             )
             return true
         }
@@ -93,7 +94,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (::session.isInitialized && event.isFromSource(InputDevice.SOURCE_GAMEPAD) &&
+        if (::session.isInitialized &&
+            (event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)) &&
             event.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
             if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
                 session.stopKey(event.deviceId, event.action == KeyEvent.ACTION_DOWN)

@@ -6,6 +6,24 @@ o pulsar **STOP** no espera a que baje esa rampa. **Todavía falta medir la
 respuesta del BB-8 físico**, incluida la distancia de frenado y qué pasa si
 se corta Bluetooth.
 
+## Manejar sin salir del mapa
+
+Una vez alineado el origen, **Mapa → Mando** muestra la palanca virtual sin
+cerrar el plano. El stick consume su propio gesto: no elige destinos. Fuera
+del mando se puede mover o ampliar la vista. En el mismo mapa, la palanca
+izquierda de un **DualShock 4** emparejado con Android funciona sin abrir
+Mando. Si no responde, movela una vez y soltala para que Android reporte el
+centro. Abrir o cerrar el mando virtual no frena si está manejando el DualShock.
+
+- En Zonas, al añadir una parada o al revisar una ruta sin iniciar, las
+  palancas no emiten avances. Volver al mapa no retoma una orden anterior.
+- Si ya hay una ruta en marcha, el primer gesto válido sólo frena y cancela
+  esa ruta. Soltá y volvé a tocar, o centrá y mové la palanca del DualShock
+  para empezar a manejar. No hace una transición en plena marcha.
+- **STOP** y **Círculo** frenan al presionarlos, incluso fuera del mapa.
+  Mientras cualquiera siga presionado, ambos mandos quedan bloqueados.
+  Soltar STOP no arranca el robot: hace falta otro gesto, o centrar y mover.
+
 ## Qué cambió
 
 - **Un solo mando a la vez.** El dedo manda desde el centro; al entrar en la
@@ -82,6 +100,15 @@ con el reloj BLE ofreció STOP a los 280 ms. En API 35 las 450 trazas de giro
 de este recorrido reprodujeron los percentiles de la tabla. También probé la
 demo: avanzar, doblar, soltar y quedar quieto, sin enviar avances al enlace
 físico. Estos dobles no ejecutan el render de Compose ni una radio real.
+
+La misma matriz de API también probó el gamepad con el mando virtual oculto,
+los cambios de herramientas, la vista previa y la interrupción de rutas o
+bailes. Al sostener STOP y Círculo a la vez, el segundo freno siguió activo
+al soltar el primero. Se verificaron ambas secuencias de liberación.
+En Compose sobre Robolectric (API 35) también probé los eventos del DualShock
+inyectados por la Activity: manejo sobre el mapa, bloqueo en Zonas y Sistemas,
+arrastre del mando sin crear una ruta y STOP sostenido con el gamepad conectado.
+Queda pendiente repetir esas maniobras con el DualShock y el BB-8 físicos.
 
 ## Prueba pendiente en el piso
 

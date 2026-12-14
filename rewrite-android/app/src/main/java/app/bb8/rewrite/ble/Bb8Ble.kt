@@ -166,17 +166,17 @@ class Bb8Ble(context: Context, private val listener: BleListener) : AutoCloseabl
         else worker.post(ticker)
     }
 
-    fun roll(motion: Motion, manualUntil: Long? = null) {
+    fun roll(motion: Motion, manualUntil: Long? = null, beatUntil: Long? = null) {
         if (motion.speed <= 0.0 || !motion.speed.isFinite() || !motion.headingRad.isFinite()) {
             stop()
             return
         }
         if (disposed.get()) return
-        val token = inbox.offer(motion, now(), manualUntil) ?: return
+        val token = inbox.offer(motion, now(), manualUntil, beatUntil) ?: return
         post {
             val latest = inbox.take(token) ?: return@post
             activeControl = token
-            if (!disconnecting) session?.roll(latest.motion, latest.issued, now(), latest.manualUntil)
+            if (!disconnecting) session?.roll(latest.motion, latest.issued, now(), latest.manualUntil, latest.beatUntil)
         }
     }
 

@@ -8,14 +8,14 @@ import app.bb8.rewrite.core.Motion
  * cannot replay a retained GO while a STOP is still in the Handler's message queue.
  */
 internal class MotionInbox {
-    data class Control(val motion: Motion, val issued: Long, val manualUntil: Long?)
+    data class Control(val motion: Motion, val issued: Long, val manualUntil: Long?, val beatUntil: Long?)
     private var latest: Control? = null
     private var generation = 0L
 
     /** Non-null means the caller must schedule a drain for this generation. */
-    @Synchronized fun offer(motion: Motion, issued: Long, manualUntil: Long? = null): Long? {
+    @Synchronized fun offer(motion: Motion, issued: Long, manualUntil: Long? = null, beatUntil: Long? = null): Long? {
         val schedule = latest == null
-        latest = Control(motion, issued, manualUntil)
+        latest = Control(motion, issued, manualUntil, beatUntil)
         return if (schedule) generation else null
     }
 

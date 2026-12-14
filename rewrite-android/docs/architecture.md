@@ -26,10 +26,11 @@ heading and an explicit re-anchor. Simulation and real maps never share files.
 
 ## What can issue movement
 
-Touch and gamepad feed one bounded manual lease; planned paths feed a separate,
+Touch and gamepad feed one bounded manual lease, including the map overlay; planned paths feed a separate,
 explicitly armed navigator. Android emits the most recent requested steering
 rather than treating UI updates as a queue of commands. A BLE-thread deadline
-does not depend on Compose continuing to redraw. The UI can stop navigation
+does not depend on Compose continuing to redraw. Dance pulses carry a distinct short absolute transport deadline: a late GATT callback cannot start
+an expired pulse or renew manual test evidence. The UI can stop navigation
 and manual movement from any active page. STOP takes precedence over pending
 motion, but an ATT write already in progress cannot be unsent. Reconnect,
 load, start the app, and background/foreground transitions never resume motion.

@@ -10,12 +10,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bb8.rewrite.UiActions
@@ -56,25 +60,10 @@ internal fun ManualPanel(state: UiState, actions: UiActions, stick: StickLease, 
     val held by remember(stick) { derivedStateOf { stick.vector != null } }
     // A discarded route's description is not live drive feedback.
     val entryNotice = remember { state.message }
-    // No idle refresh job. A still finger must refresh the command before the deadman expires.
-    DisposableEffect(state.stopGeneration, enabled, actions) {
-        onDispose { if (stick.cancel()) actions.manual(0f, 0f, state.stopGeneration) }
-    }
-    LaunchedEffect(held, enabled, state.stopGeneration, actions) {
-        if (enabled && held) {
-            while (stick.vector != null) {
-                delay(90)
-                // This is only a keepalive. A turn is sent in the pointer callback below.
-                // Never re-send a vector captured before a turn or release.
-                val current = stick.vector ?: break
-                actions.manual(current.x, -current.y, state.stopGeneration)
-            }
-        }
-    }
 
     // Reserve exactly the same space for the released and pressed legends. If either
     // changes the pad's centre between events a stationary finger would steer the droid.
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         val line = with(LocalDensity.current) { 20.sp.toDp() }
         val compact = maxHeight < 230.dp + line * 8
         val large = LocalDensity.current.fontScale > 1.25f
@@ -90,11 +79,19 @@ internal fun ManualPanel(state: UiState, actions: UiActions, stick: StickLease, 
         Column(
             Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (showDetail) {
+                PanelStripe(Modifier.fillMaxWidth())
+                StatusLamp("MANDO DIRECTO", enabled, Modifier.align(Alignment.Start))
+            }
             Box(Modifier.height(line * 2 + 6.dp), contentAlignment = Alignment.Center) {
                 Readout(message, color = if (enabled) White else Amber, lines = 2)
             }
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                StickFace(stick, enabled, state.stopGeneration, actions)
+            Box(
+                Modifier.fillMaxWidth().weight(1f).clip(KeyShape).background(ConsoleFace),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircuitEtching(Modifier.fillMaxSize(), tint = Rail.copy(alpha = .8f))
+                DriveStick(stick, enabled, state.stopGeneration, actions)
             }
             if (!compact) {
                 val pose = state.originPose
@@ -108,7 +105,7 @@ internal fun ManualPanel(state: UiState, actions: UiActions, stick: StickLease, 
                     }
                 }
                 if (showDetail) {
-                    Readout("Con mando físico, centrá la palanca primero.", color = Mist, lines = 2)
+                    Readout("PS4: palanca izquierda · ○ STOP", color = Mist, lines = 2)
                 }
             }
             Readout("En manual no evita obstáculos.", Modifier.padding(vertical = 6.dp), Amber, lines = 2)
@@ -132,9 +129,25 @@ internal fun ManualPanel(state: UiState, actions: UiActions, stick: StickLease, 
 }
 
 @Composable
-private fun StickFace(stick: StickLease, enabled: Boolean, generation: Long, actions: UiActions) {
+internal fun DriveStick(
+    stick: StickLease, enabled: Boolean, generation: Long, actions: UiActions,
+    modifier: Modifier = Modifier, diameter: Dp = 328.dp,
+) {
+    val held by remember(stick) { derivedStateOf { stick.vector != null } }
+    DisposableEffect(generation, enabled, actions) {
+        onDispose { if (stick.cancel()) actions.manual(0f, 0f, generation) }
+    }
+    LaunchedEffect(held, enabled, generation, actions) {
+        if (enabled && held) {
+            while (stick.vector != null) {
+                delay(90)
+                val current = stick.vector ?: break
+                actions.manual(current.x, -current.y, generation)
+            }
+        }
+    }
     Canvas(
-        Modifier.sizeIn(maxWidth = 360.dp, maxHeight = 360.dp).aspectRatio(1f)
+        modifier.sizeIn(maxWidth = diameter, maxHeight = diameter).aspectRatio(1f)
             .semantics {
                 contentDescription = "Mando manual. Arrastrá desde el centro. Soltá para frenar."
                 stateDescription = if (enabled) "Disponible" else "Bloqueado"
@@ -179,9 +192,19 @@ private fun StickFace(stick: StickLease, enabled: Boolean, generation: Long, act
         val radius = size.minDimension * .465f
         val accent = if (enabled) Copper else Rail
         val knob = center + (stick.vector ?: Offset.Zero) * (size.minDimension * .36f)
-        drawCircle(Bay, radius)
-        drawCircle(Rail, radius, style = Stroke(1.dp.toPx()))
-        drawCircle(Steel, radius * .58f, style = Stroke(1.dp.toPx()))
+        drawCircle(Hull, radius * 1.04f)
+        drawCircle(KeyEdge, radius * 1.01f, style = Stroke(1.dp.toPx()))
+        drawCircle(Brush.radialGradient(listOf(Steel, Bay), center, radius), radius)
+        drawCircle(Rail, radius * .985f, style = Stroke(1.dp.toPx()))
+        drawCircle(White.copy(alpha = .27f), radius * .58f, style = Stroke(1.dp.toPx()))
+        repeat(8) { i ->
+            drawArc(
+                if (i % 2 == 0 && enabled) Oxide else Rail, 45f * i + 4, 37f, false,
+                topLeft = center - Offset(radius * .95f, radius * .95f),
+                size = Size(radius * 1.9f, radius * 1.9f),
+                style = Stroke((if (i % 2 == 0) 1.5.dp else 1.dp).toPx()),
+            )
+        }
         // The forward bearing stays fixed while the grip follows the finger.
         val arrow = center - Offset(0f, radius * .73f)
         val flank = Offset(radius * .062f, radius * .069f)
@@ -203,16 +226,18 @@ private fun StickFace(stick: StickLease, enabled: Boolean, generation: Long, act
             drawLine(Ice, center, knob, 3.dp.toPx(), cap = StrokeCap.Round)
             drawCircle(Ice, 4.dp.toPx(), center)
         }
-        val grip = radius * .25f
-        drawCircle(Hull, grip * 1.14f, knob)
-        drawCircle(if (enabled) Copper else KeyEdge, grip * 1.14f, knob, style = Stroke(1.dp.toPx()))
-        drawCircle(accent, grip, knob)
-        drawCircle(Hull, grip * .69f, knob, style = Stroke(2.dp.toPx()))
-        drawCircle(Hull, grip * .19f, knob)
+        val grip = radius * .285f
+        drawCircle(Hull, grip * 1.19f, knob + Offset(0f, 2.dp.toPx()))
+        drawCircle(if (enabled) White else KeyEdge, grip * 1.14f, knob)
         repeat(4) { i ->
-            rotate(90f * i, knob) {
-                drawRect(Hull, knob - Offset(grip * .075f, grip), Size(grip * .15f, grip * .38f))
-            }
+            drawArc(
+                accent, 90f * i + 8, 74f, true, topLeft = knob - Offset(grip, grip),
+                size = Size(grip * 2f, grip * 2f),
+            )
         }
+        drawCircle(Hull, grip * .65f, knob)
+        drawCircle(Brush.radialGradient(listOf(Steel, Hull), knob, grip), grip * .53f, knob)
+        drawCircle(if (held) Ice else accent, grip * .24f, knob)
+        drawCircle(White, grip * .063f, knob - Offset(grip * .075f, grip * .07f))
     }
 }

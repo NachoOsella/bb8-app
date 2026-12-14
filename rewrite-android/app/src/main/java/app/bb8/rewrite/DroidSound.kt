@@ -3,8 +3,9 @@ package app.bb8.rewrite
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import app.bb8.rewrite.personality.DroidVoice
 
-/** Phone UI effects only; audio availability is never used as motion or safety evidence. */
+/** One effect at a time, from the phone. Neither audio start nor end signals robot movement. */
 internal class DroidSound(context: Context) : AutoCloseable {
     enum class Cue { LAUNCH, ARRIVED, STOPPED }
 
@@ -14,14 +15,39 @@ internal class DroidSound(context: Context) : AutoCloseable {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build().also {
             it.setOnLoadCompleteListener { _, id, status -> if (status == 0) loaded.add(id) }
         }
-    private val keys = mapOf(
-        Cue.LAUNCH to pool.load(context, R.raw.survey_launch, 1),
-        Cue.ARRIVED to pool.load(context, R.raw.survey_arrived, 1),
-        Cue.STOPPED to pool.load(context, R.raw.survey_stop, 1),
+    private val cues = mapOf(
+        Cue.LAUNCH to load(context, R.raw.survey_launch),
+        Cue.ARRIVED to load(context, R.raw.survey_arrived),
+        Cue.STOPPED to load(context, R.raw.survey_stop),
     )
-    fun play(cue: Cue) {
-        val id = keys[cue] ?: return
-        if (id in loaded) pool.play(id, 0.55f, 0.55f, 1, 0, 1f)
+    private val voices = mapOf(
+        DroidVoice.HELLO to load(context, R.raw.droid_voice_hello),
+        DroidVoice.CURIOUS to load(context, R.raw.droid_voice_curious),
+        DroidVoice.HAPPY to load(context, R.raw.droid_voice_happy),
+    )
+    private var stream = 0
+    private var closed = false
+
+    fun play(cue: Cue) = playId(cues[cue])
+    fun play(voice: DroidVoice) = playId(voices[voice])
+
+    fun silence() {
+        if (!closed && stream != 0) pool.stop(stream)
+        stream = 0
     }
-    override fun close() { pool.release() }
+
+    override fun close() {
+        if (closed) return
+        silence()
+        closed = true
+        pool.release()
+    }
+
+    private fun load(context: Context, id: Int) = pool.load(context, id, 1)
+
+    private fun playId(id: Int?) {
+        if (closed || id == null || id !in loaded) return
+        silence()
+        stream = pool.play(id, 0.55f, 0.55f, 1, 0, 1f)
+    }
 }

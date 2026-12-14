@@ -1,6 +1,8 @@
 package app.bb8.rewrite.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,21 +11,20 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import app.bb8.rewrite.R
 import app.bb8.rewrite.UiActions
 import app.bb8.rewrite.UiState
 import kotlin.math.roundToInt
@@ -33,27 +34,39 @@ import kotlin.math.roundToInt
 internal fun Systems(state: UiState, actions: UiActions, backToMap: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         val ready = state.motionReady && !state.batteryLow
-        Column(Modifier.fillMaxWidth().background(Bay).padding(horizontal = 16.dp, vertical = 9.dp)) {
-            val status = when {
-                state.demo -> "SIMULADOR  /  SIN ROBOT REAL"
-                state.batteryLow -> "BATERÍA BAJA"
-                !ready -> "CONECTADO  /  MANDO EN PAUSA"
-                state.autonomyEnabled -> "RUTAS HABILITADAS"
-                else -> "MANDO DISPONIBLE"
-            }
-            InstrumentLabel(status, color = if (ready && !state.demo) Ice else Amber)
-            Readout(
-                if (state.message == "STOP") "Última orden: STOP" else state.message,
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, lines = 3,
-            )
-        }
         Column(
             Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val p = state.originPose
+            val (status, statusColor) = when {
+                state.demo -> "SIMULADOR" to Amber
+                state.batteryLow -> "BATERÍA BAJA" to Coral
+                !ready -> "MANDO EN PAUSA" to Amber
+                state.autonomyEnabled -> "RUTAS HABILITADAS" to Ice
+                else -> "MANDO DISPONIBLE" to Ice
+            }
+            Box(
+                Modifier.fillMaxWidth().clip(KeyShape).background(ConsoleFace).border(1.dp, Rail, KeyShape),
+            ) {
+                CircuitEtching(Modifier.matchParentSize())
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Image(painterResource(R.drawable.ic_droid), null, Modifier.size(56.dp))
+                    Column(Modifier.weight(1f)) {
+                        InstrumentLabel(status, color = statusColor, cap = 2)
+                        Readout(
+                            if (state.message == "STOP") "Freno solicitado." else state.message,
+                            Modifier.semantics { liveRegion = LiveRegionMode.Polite }, lines = 3,
+                        )
+                    }
+                }
+            }
             if (!state.demo || state.home == null) {
-                Section("Origen del mapa")
+                Section("Origen del mapa", "01")
                 if (state.demo) {
                     Readout("El simulador vuelve al punto y rumbo de inicio. No se mueve ningún robot real.", color = Mist)
                 } else {
@@ -71,7 +84,7 @@ internal fun Systems(state: UiState, actions: UiActions, backToMap: () -> Unit) 
             } else if (!state.demo && state.home != null) {
                 Control("Volver al mapa", Modifier.fillMaxWidth(), primary = true, icon = Mark.MAP, onClick = backToMap)
             }
-            Section("Mapa local")
+            Section("Mapa local", "03")
             Readout(
                 if (state.demo) "La práctica se guarda aparte. No se mezcla con tu habitación."
                 else "Se guarda un solo mapa en el teléfono. Para volver a usarlo, alineá el BB-8 en la misma marca y dirección.",
@@ -87,7 +100,11 @@ internal fun Systems(state: UiState, actions: UiActions, backToMap: () -> Unit) 
                 Readout("Sonidos del droide en el teléfono", Modifier.weight(1f).padding(end = 8.dp))
                 Switch(checked = state.soundEnabled, onCheckedChange = null)
             }
-            Section("Cómo leer el mapa")
+            Section("Mando y mapa", "04")
+            Readout(
+                "PS4: emparejá tu DualShock en los ajustes de Bluetooth de Android. Usá la palanca izquierda para manejar y círculo para STOP. Si previsualizás una ruta o editás zonas, el mando queda en pausa.",
+                color = Mist,
+            )
             Reference("BB-8 y rumbo. El halo estima el error de posición.") {
                 droid(center + Offset(0f, 4.dp.toPx()), 0.0, 14.dp.toPx())
             }
@@ -108,12 +125,10 @@ internal fun Systems(state: UiState, actions: UiActions, backToMap: () -> Unit) 
                 drawLine(Copper, center, Offset(size.width, center.y), 3.dp.toPx())
             }
             Readout("Arrastrá el mapa. Acercá con dos dedos y tocá la mira para volver a centrar.", color = Mist)
-            Section("Diagnóstico")
-            val p = state.originPose
+            Section("Diagnóstico", "05")
             if (p != null) {
                 InstrumentLabel(
-                    coordinates(p.point) +
-                        " cm    Error est. " + (p.uncertaintyM * 100).roundToInt() + " cm",
+                    coordinates(p.point) + "    Error est. " + (p.uncertaintyM * 100).roundToInt() + " cm",
                     color = Ice,
                 )
             } else {
@@ -128,7 +143,10 @@ internal fun Systems(state: UiState, actions: UiActions, backToMap: () -> Unit) 
                 Modifier.fillMaxWidth(), tint = Coral, onClick = actions::disconnect,
             )
             if (state.diagnostics.isNotEmpty()) {
-                SelectionContainer {
+                var open by remember { mutableStateOf(false) }
+                Control(if (open) "Ocultar registro" else "Ver registro de conexión",
+                    Modifier.fillMaxWidth(), icon = Mark.INFO) { open = !open }
+                if (open) SelectionContainer {
                     Column(Modifier.fillMaxWidth().background(Bay).padding(12.dp)) {
                         for (event in state.diagnostics.asReversed()) {
                             InstrumentLabel(event, Modifier.padding(vertical = 4.dp), cap = Int.MAX_VALUE)
@@ -152,24 +170,10 @@ private fun Reference(label: String, symbol: DrawScope.() -> Unit) {
 }
 
 @Composable
-private fun Section(title: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            title, Modifier.semantics { heading() }, color = White,
-            fontWeight = FontWeight.SemiBold, fontSize = 19.sp, lineHeight = 23.sp,
-        )
-        Registration(Modifier.weight(1f))
-    }
-}
-
-@Composable
 private fun ArmRoutes(state: UiState, actions: UiActions) {
     val ready = state.home != null && state.motionReady && state.stopTested && !state.batteryLow
     var checked by remember(ready, state.stopGeneration) { mutableStateOf(false) }
-    Section("Antes de salir")
+    Section("Antes de salir", "02")
     Readout(
         "Después de alinear, abrí Manejar. Movelo apenas y tocá STOP. Verificá que se haya detenido y no lo pierdas de vista durante el recorrido.",
         color = Mist,

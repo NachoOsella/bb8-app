@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
@@ -29,8 +30,8 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal val FloorInk = Color(0xFF427F83)
-private val GridInk = Color(0xFF203944)
+internal val FloorInk = Color(0xFF50AAA9)
+private val GridInk = Color(0xFF244B51)
 
 internal fun MapView.spokenSummary(): String {
     fun Int.items(one: String, many: String) = "$this " + if (this == 1) one else many
@@ -43,6 +44,7 @@ internal fun MapView.spokenSummary(): String {
 internal fun RoomPlot(
     modifier: Modifier, camera: PlotCamera, map: MapView, pose: Pose?, plan: Plan?,
     generation: Long, intent: String, centerAction: String?, pick: (Point) -> Unit,
+    topRecenter: Boolean = false, pickKey: Any? = null,
 ) {
     var extent by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current.density
@@ -66,7 +68,10 @@ internal fun RoomPlot(
             strokeCap = Paint.Cap.SQUARE
         }
     }
-    Box(modifier.background(Bay).clipToBounds()) {
+    Box(modifier.clipToBounds().drawWithCache {
+        val scan = Brush.verticalGradient(listOf(Color(0xFF12313A), Phosphor, Color(0xFF0B2028)))
+        onDrawBehind { drawRect(scan) }
+    }) {
         Canvas(
             Modifier.fillMaxSize().onSizeChanged { extent = it }
                 .semantics {
@@ -99,7 +104,7 @@ internal fun RoomPlot(
                         }
                     }
                 }
-                .pointerInput(camera, generation, intent) {
+                .pointerInput(camera, generation, centerAction, pickKey) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
@@ -112,7 +117,7 @@ internal fun RoomPlot(
                                 (first.position - down.position).getDistance() > viewConfiguration.touchSlop
                             ) transform = true
                             if (event.changes.none { it.pressed }) {
-                                if (!transform && first != null && size.width > 0) {
+                                if (!transform && first != null && size.width > 0 && centerAction != null) {
                                     first.consume()
                                     latestPick(camera.view.world(first.position, size))
                                 }
@@ -133,6 +138,7 @@ internal fun RoomPlot(
             val ppm = (size.width / view.spanM).toFloat()
             val origin = center + Offset(-view.center.x.toFloat(), view.center.y.toFloat()) * ppm
             fun screen(p: Point) = origin + Offset(p.x.toFloat(), -p.y.toFloat()) * ppm
+            drawRect(Ice.copy(alpha = .03f), topLeft = Offset(0f, size.height * .54f), size = Size(size.width, 2.dp.toPx()))
             grid(origin, ppm)
             if (floor.isNotEmpty()) {
                 val canvas = drawContext.canvas.nativeCanvas
@@ -147,8 +153,13 @@ internal fun RoomPlot(
                 val radius = zone.radiusM.toFloat() * ppm
                 drawCircle(Coral.copy(alpha = .16f), radius, point)
                 drawCircle(Coral, radius, point, style = Stroke(1.5.dp.toPx()))
-                val edge = Offset(radius, radius) * .707f
-                drawLine(Coral, point - edge, point + edge, 1.5.dp.toPx())
+                for (i in -2..2) {
+                    // Hatching makes exclusions distinguishable without red color.
+                    val shift = i * radius * .25f
+                    val edge = Offset(radius, radius) * (.68f - kotlin.math.abs(i) * .12f)
+                    val at = point + Offset(shift, -shift)
+                    drawLine(Coral.copy(alpha = .7f), at - edge, at + edge, 1.dp.toPx())
+                }
             }
             if (map.hypotheses.isNotEmpty()) {
                 val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 4.dp.toPx()))
@@ -170,7 +181,7 @@ internal fun RoomPlot(
         Scale(camera.view, extent, Modifier.align(Alignment.BottomStart).padding(8.dp))
         Punch(
             Mark.CENTER, "Centrar todo el mapa", Ice,
-            Modifier.align(Alignment.BottomEnd).padding(7.dp),
+            Modifier.align(if (topRecenter) Alignment.TopEnd else Alignment.BottomEnd).padding(7.dp),
         ) { camera.view = ViewBounds.fit(map, pose?.point, extent) }
     }
 }
@@ -182,7 +193,13 @@ private fun DrawScope.grid(origin: Offset, ppm: Float) {
         val right = ceil((max - axis) / spacing).toInt()
         for (tick in left..right) {
             val a = at(axis + tick * spacing)
-            drawLine(if (tick == 0) Rail else GridInk, a, a + shift, 1f)
+            val axisZero = tick == 0
+            drawLine(if (axisZero) Rail else GridInk, a, a + shift, if (axisZero) 1.5f else 1f)
+            if (shift.x == 0f) {
+                drawLine(KeyEdge.copy(alpha = .45f), a, a + Offset(0f, (if (axisZero) 11.dp else 4.dp).toPx()), 1f)
+            } else {
+                drawLine(KeyEdge.copy(alpha = .45f), a, a + Offset((if (axisZero) 11.dp else 4.dp).toPx(), 0f), 1f)
+            }
         }
     }
     rail(origin.x, size.width, { Offset(it, 0f) }, Offset(0f, size.height))
@@ -237,7 +254,10 @@ private fun DrawScope.preview(plan: Plan, screen: (Point) -> Offset) {
             val next = screen(path[i])
             val probe = plan.probeLast && i == path.lastIndex
             drawLine(Hull, previous, next, stroke * 1.9f, StrokeCap.Round)
-            drawLine(if (probe) Copper else Ice, previous, next, stroke, StrokeCap.Round)
+            drawLine(
+                if (probe) Copper else Ice, previous, next, stroke, StrokeCap.Round,
+                pathEffect = if (probe) PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 3.dp.toPx())) else null,
+            )
         }
         if (path.last() != plan.order.target) {
             drawCircle(Hull, 5.dp.toPx(), screen(path.last()))

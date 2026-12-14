@@ -1,65 +1,68 @@
 # Revisión visual y de uso
 
-La prioridad fue poder mirar al robot sin perder de vista el freno. Revisé la
-app como un mando Android nativo, no como una página de presentación. Apliqué
-la guía de diseño `design-taste-frontend` a la jerarquía, la legibilidad, el
-contraste y los estados vacíos. Conservé el dibujo original del droide y los
-dos soles, los botones de esquinas recortadas y el mismo orden de navegación.
+[Ver las capturas de la app](screens/README.md)
 
-[Ver las pantallas](screens/README.md)
+Consola de campo inspirada en Star Wars: placa marfil, controles con rebajes
+naranja, retícula de fósforo y un canal de radio para el BB-8. La ilustración
+del droide, los dos soles de Tatooine, los símbolos, el mando y la forma de
+onda son dibujos propios. No se incorporan fotogramas, tipografías ni audio
+de la película. El mapa dibuja evidencia sin efectos persistentes que
+compitan con la posición o el frenado.
 
-## Qué cambió en cada vista
+## Cambios por pantalla
 
-- **Conexión.** En pantallas altas se ve más cielo. En las bajas se recorta
-  arriba para conservar los dos soles y el BB-8. El botón naranja busca por
-  Bluetooth; el simulador se abre sin pedir permiso para usar el robot.
-- **Mapa.** Cada modo tiene una marca visible además del color. Los puntos
-  rojos son contactos, la línea amarilla es una hipótesis y la franja verde
-  marca piso recorrido. Un mapa guardado no ubica al robot hasta realinear.
-  Con las acciones de accesibilidad se puede mover el centro de la vista,
-  cambiar la escala y elegir un punto sin arrastrar ni iniciar el recorrido.
-- **Ruta y exploración.** La vista previa muestra el trayecto medido o el
-  tramo de prueba. Si no hay paso, una cruz reemplaza la mira y se bloquea
-  **Iniciar**. El espacio para instrucciones no cambia al elegir un destino.
-- **Zonas y paradas.** En la primera prueba, un toque en Zonas podía seguir
-  previsualizando un destino. Corregí cómo se conserva la herramienta activa.
-  Al repetir, el primer toque agregó una exclusión, Quitar la borró y Parada
-  agregó un punto intermedio al trayecto. Ningún toque inició el robot.
-- **Manejar.** El centro del mando queda fijo al cambiar el texto. La flecha
-  indica adelante. Cada cambio de dirección se envía al controlador en el
-  evento de toque, sin esperar al próximo refresco. Al soltar se cancela el
-  gesto. El mando recuerda que en manual no se evitan obstáculos.
-- **Sistemas.** La guía usa los símbolos reales del mapa. Guardar, cargar y
-  reiniciar piden confirmación en la misma pantalla. STOP queda fuera de la
-  zona de desplazamiento, incluso al confirmar un cambio.
+- **Conexión.** La escena se adapta al alto sin ocupar la pantalla completa.
+  Bluetooth y simulación conservan entradas distintas. La simulación no
+  solicita permiso para operar el robot físico.
+- **Mapa.** Los contactos, paredes probables, origen y zonas tienen
+  símbolos distintos. Solo los tramos recorridos se marcan como medidos.
+  La ruta aprobable es celeste; el tramo de prueba es discontinuo y naranja.
+  Abrir el mando no vuelve a centrar ni cambia la escala elegida.
+- **Mando dentro del mapa.** Abrí **Mando** para arrastrar el joystick sin
+  salir del plano. El mapa sigue admitiendo desplazamiento, zoom y
+  recenter. En ventanas muy bajas el mando pasa a una banda debajo del
+  plano. Soltar o salir de la zona de toque cancela el gesto. Un mando
+  PS4 emparejado puede manejar sobre el mapa sin abrir el joystick
+  táctil. La vista previa de una ruta bloquea ambos mandos hasta
+  descartarla o iniciar. Durante una ruta activa, el primer gesto
+  deliberado interrumpe el recorrido; hay que soltar o centrar antes de
+  asumir el control. Editar zonas y paradas no registra un movimiento.
+- **Manejo en pantalla completa.** Comparte el joystick de Mapa, con rumbo
+  hacia adelante y un centro que no se desplaza al cambiar el estado del
+  gesto. El manejo manual no evita obstáculos.
+- **Droide.** Tres voces del teléfono que no mueven el robot y tres bailes
+  seleccionables. Elegir un baile solo abre la confirmación. En sesión real
+  la app exige la preparación de movimiento y una confirmación nueva de
+  que el BB-8 está quieto y el piso está despejado. En simulador el baile
+  nunca envía movimiento al robot físico. Se ve cuál rutina corre y su
+  progreso por pasos.
+- **Sistemas.** Preparación del origen, guardado local y explicación del
+  mapa con los símbolos reales. El permiso de audio y el diagnóstico se
+  manejan acá.
 
-## Cómo se comprobó
+**STOP** queda siempre visible. El toque frena al apoyar el dedo, no al
+levantarlo. Sostenerlo no deja que otra mano retome el mando. Perder el
+foco o cambiar a una pantalla que no admite manejo cancela la entrada.
 
-En una copia de pruebas se abrió la **MainActivity** de la app mediante
-Robolectric, Android 35 y gráficos nativos. Las capturas de 412 × 854 dp usan
-la práctica de la app, no un mapa dibujado para la imagen. Se tocaron los
-controles Compose para revisar el inicio, la ruta de 183 cm, STOP, las zonas,
-el mando, Sistemas, la confirmación de guardado, el rechazo de una ruta, un
-tramo exploratorio y una parada intermedia.
+## Verificación
 
-También se recorrieron conexión, mapa, zonas, mando y Sistemas a 320 × 568 dp
-y a 360 × 640 dp con fuente al 180 %. En el segundo caso la primera pasada
-cortaba la etiqueta Manejar y parte de las instrucciones. Se redistribuyó el
-ancho de las pestañas y se dejó medir las líneas a Android. En la siguiente
-pasada ambos textos se leyeron completos y STOP siguió visible.
+Se abrió **MainActivity** con Robolectric, Android 35 y gráficos nativos,
+con la habitación real del simulador y eventos Compose. El recorrido
+verificó el mapa, una ruta de 183 cm, el mando en pausa durante esa vista
+previa, su reactivación al descartarla, la edición de zonas, el mando a
+pantalla completa, las voces, la confirmación de baile, un baile simulado,
+STOP y el guardado. Se usaron eventos táctiles Android para arrastrar el
+mando virtual y frenar con un segundo dedo. El dedo que seguía apoyado
+no pudo volver a iniciar el movimiento.
 
-Para probar dos dedos se inyectaron eventos táctiles de Android en la
-actividad del simulador. Con el joystick arrastrado, un segundo dedo pulsó
-STOP. Aunque el primero siguió moviéndose, el mando quedó centrado. Se
-revisaron por separado vistas con datos de prueba para permisos, Bluetooth,
-origen, precauciones, batería baja y mapa sin alinear. Esas vistas usaron
-acciones inertes, sin intentar conectar un robot.
+Se compararon capturas de 412 × 854 dp, 320 × 568 dp y 360 × 640 dp con
+fuente al 180 %. La primera pasada partía **Cerrar** al abrir el mando y
+mostraba en Droide el mensaje de una ruta anterior. La segunda pasó a una
+etiqueta condensada y descartó ese texto viejo. La vista previa conserva su
+aviso separado, incluso si el joystick está abierto.
 
-Las pruebas de `InteractionTest` cubren, entre otras cosas, la escala, las
-coordenadas, los textos del lector, el contraste y la cancelación del gesto.
-El color de texto se comprueba contra su fondo con una relación mínima de
-4,5:1. Las teclas tienen un objetivo táctil mínimo de 48 dp.
-
-Falta probar la app en el POCO con TalkBack y el BB-8 físico. Las capturas
-no miden latencia de radio, tracción ni distancia de frenado. Para eso está
-la [prueba de piso](manual-validation.md).
+Los tests JVM comprueban contraste, pan/zoom, escala, estado de controles,
+proyección de un toque de la demo y cancelación de dedos. Las capturas no
+prueban el estado de Bluetooth, la distancia de frenado, TalkBack en el
+POCO ni los giros del robot físico. Para eso, seguí la
+[prueba de piso](manual-validation.md).

@@ -59,13 +59,16 @@ internal data class ViewBounds(
 /** Snapshot the world bounds on entry, not every frame. Touch targets must not drift. */
 internal class PlotCamera {
     var view by mutableStateOf(ViewBounds())
-    private var previousSize = IntSize.Zero
+    private var initialized = false
     private var previousEpoch: Long? = null
 
     fun prepare(size: IntSize, epoch: Long?, map: MapView, robot: Point?) {
-        if (size == previousSize && epoch == previousEpoch) return
-        previousSize = size
+        if (size.width < 1 || size.height < 1) return
+        if (initialized && epoch == previousEpoch) return
+        initialized = true
         previousEpoch = epoch
+        // Opening the joystick or editing tray may change viewport height. Retain the
+        // user's pan/zoom in that case; only a new coordinate frame fits automatically.
         view = ViewBounds.fit(map, robot, size)
     }
 }

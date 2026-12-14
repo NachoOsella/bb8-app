@@ -50,7 +50,7 @@ internal class RobotSession(
         val retry: Boolean = true,
     )
     private data class Pending(val request: Request, val seq: Int, val since: Long)
-    private data class Drive(val target: Motion, val issued: Long, val manualUntil: Long?) {
+    private data class Drive(val target: Motion, val issued: Long, val manualUntil: Long?, val beatUntil: Long?) {
         val speed: Int = (MIN_ROLL + (MAX_ROLL - MIN_ROLL) * target.speed.coerceAtMost(1.0)).roundToInt()
         val heading: Int = Math.floorMod(Math.toDegrees(target.headingRad % (2 * Math.PI)).roundToInt(), 360)
     }
@@ -154,7 +154,7 @@ internal class RobotSession(
         diagnostic("Alineando · esperá la confirmación del localizador")
     }
 
-    fun roll(motion: Motion, issued: Long, now: Long, manualUntil: Long? = null) {
+    fun roll(motion: Motion, issued: Long, now: Long, manualUntil: Long? = null, beatUntil: Long? = null) {
         if (!ready) return
         if (!motion.speed.isFinite() || !motion.headingRad.isFinite() || motion.speed <= 0.0) {
             stop(now)
@@ -163,20 +163,21 @@ internal class RobotSession(
         if (!hasProtection || issued < controlBlockedUntil) return
         if (now - issued !in 0 until INTENT_MS || now - lastSampleAt !in 0 until SAMPLE_MS ||
             battery != 2 || lift.triggered || !usablePose() ||
-            manualUntil != null && (manualUntil <= now || manualUntil - issued > DriveSafety.MANUAL_MS)
+            manualUntil != null && (manualUntil <= now || manualUntil - issued > DriveSafety.MANUAL_MS) ||
+            beatUntil != null && (manualUntil != null || beatUntil <= now || beatUntil - issued > 230L)
         ) {
             diagnostic("Movimiento bloqueado · revisá la batería, la postura y la señal")
             stop(now)
             return
         }
-        if (manualUntil != null && (needStop || writingStop)) return
+        if ((manualUntil != null || beatUntil != null) && (needStop || writingStop)) return
         if (manualUntil != null && response.shape(motion, now, lastSampleAt, measuredSpeed).speed == 0.0) {
             // A reversal preempts spacing exactly like release. Do not cache a
             // GO while braking: after the hold only another live input can start.
             if (sent != null) stop(now) else intent = null
             return
         }
-        intent = Drive(motion, issued, manualUntil)
+        intent = Drive(motion, issued, manualUntil, beatUntil)
         tick(now)
     }
 
@@ -281,6 +282,11 @@ internal class RobotSession(
         // the finger/pad deadline. The independent transport lease still applies.
         if (intent?.manualUntil?.let { now >= it } == true) {
             diagnostic("STOP · mando sin entrada reciente")
+            stop(now)
+            return
+        }
+        if (intent?.beatUntil?.let { now >= it } == true) {
+            diagnostic("STOP · terminó el pulso del baile")
             stop(now)
             return
         }

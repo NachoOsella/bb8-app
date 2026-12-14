@@ -99,6 +99,8 @@ class InteractionTest {
             val updated = MapView(visited = floor + far)
             camera.prepare(size, 9, updated, far)
             assertEquals(view, camera.view)
+            camera.prepare(IntSize(size.width, size.height - 30), 9, updated, far)
+            assertEquals(view, camera.view) // an overlay may resize the viewport
             camera.prepare(size, 10, updated, far)
             assertNotEquals(view, camera.view)
         }
@@ -152,5 +154,42 @@ class InteractionTest {
         assertFalse(nav.preview(map, pose, Order(OrderKind.GOTO, edge)).allowed)
         val byProbe = nav.preview(map, pose, Order(OrderKind.EXPLORE, edge))
         assertTrue(byProbe.allowed && byProbe.probeLast)
+    }
+}
+
+class MapInputsTest {
+    private val sim = UiState(
+        connected = true, demo = true, motionReady = true, home = Point(.0, .0),
+        pose = Pose(Point(.0, .0), 0.0, .02),
+    )
+    private val plan = app.bb8.rewrite.core.Plan(
+        Order(OrderKind.GOTO, Point(.3, .2)), listOf(Point(.0, .0), Point(.3, .2)), "Ruta", true,
+    )
+
+    @Test fun physicalPadHasIndependentAccessWhenVirtualMandoIsHidden() {
+        assertEquals(MapInputs(false, true, true), mapInputs(sim, MapTool.PICK, true, false))
+        assertEquals(MapInputs(true, true, false), mapInputs(sim, MapTool.PICK, true, true))
+        assertEquals(MapInputs(false, true, true), mapInputs(sim, MapTool.PICK, true, false))
+    }
+
+    @Test fun previewAndMapEditingNeverAllowPadOrOverlayMovement() {
+        val preview = sim.copy(plan = plan)
+        assertEquals(MapInputs(false, false, false), mapInputs(preview, MapTool.PICK, true, true))
+        for (tool in listOf(MapTool.VIA, MapTool.EXCLUDE, MapTool.ERASE)) {
+            assertEquals(MapInputs(false, false, true), mapInputs(preview, tool, true, false))
+        }
+    }
+
+    @Test fun activeRouteAllowsAnExplicitManualOverrideButNotCoordinateEdits() {
+        val active = sim.copy(plan = plan, busy = true)
+        assertEquals(MapInputs(true, true, false), mapInputs(active, MapTool.PICK, true, true))
+        assertEquals(MapInputs(false, true, false), mapInputs(sim.copy(manualMoving = true), MapTool.PICK, true, false))
+    }
+
+    @Test fun lackOfOriginOrFocusDisablesBothDriveSurfacesAndMapEdits() {
+        assertEquals(MapInputs(false, false, false), mapInputs(sim.copy(home = null), MapTool.PICK, true, true))
+        assertEquals(MapInputs(false, false, false), mapInputs(sim, MapTool.PICK, false, true))
+        assertFalse(mapInputs(sim.copy(batteryLow = true), MapTool.PICK, true, true).touchStick)
+        assertFalse(mapInputs(sim.copy(motionReady = false), MapTool.PICK, true, false).pad)
     }
 }

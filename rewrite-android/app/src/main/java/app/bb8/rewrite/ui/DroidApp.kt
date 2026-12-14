@@ -24,7 +24,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,7 +51,7 @@ internal val UiState.originPose: Pose? get() = pose?.takeIf {
         it.uncertaintyM.isFinite() && it.uncertaintyM >= 0.0
 }
 
-private enum class Area { MAP, MANUAL, SYSTEMS }
+private enum class Area { MAP, MANUAL, DROID, SYSTEMS }
 
 private val deckColors = darkColorScheme(
     primary = Copper, onPrimary = Hull, secondary = Ice, background = Hull,
@@ -79,36 +81,45 @@ private fun Dock(state: UiState, actions: UiActions) {
         verticalArrangement = Arrangement.Center,
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(11.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "BB-8", color = White, fontSize = 20.sp, lineHeight = 24.sp,
-                letterSpacing = 1.sp, fontWeight = FontWeight.Black,
-            )
-            InstrumentLabel("SURVEY", color = Copper)
-            Registration(Modifier.weight(1f))
+            ModelTag()
+            Column(Modifier.weight(1f)) {
+                InstrumentLabel("SURVEY", color = White, cap = 1)
+                InstrumentLabel("TERMINAL DE CAMPO", color = Copper, cap = 1)
+            }
             if (!bigText) Glyph(Mark.LINK, Mist)
         }
         if (state.devices.isEmpty()) {
-            Box(Modifier.fillMaxWidth().aspectRatio(390f / if (tall) 304f else 210f).clipToBounds()) {
+            Box(Modifier.fillMaxWidth().aspectRatio(390f / if (tall) 302f else 217f).clipToBounds()) {
                 Image(
                     painterResource(R.drawable.binary_sunset), null,
                     Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.BottomCenter,
                 )
+                Canvas(Modifier.fillMaxSize()) {
+                    val frame = Path().apply {
+                        moveTo(0f, 0f); lineTo(size.width * .46f, 0f)
+                        lineTo(size.width * .39f, 16.dp.toPx()); lineTo(0f, 16.dp.toPx())
+                        close()
+                    }
+                    drawPath(frame, Hull)
+                    drawLine(Oxide, Offset.Zero, Offset(size.width * .33f, 0f), 3.dp.toPx())
+                }
                 Image(
                     painterResource(R.drawable.ic_droid), "BB-8",
-                    Modifier.align(Alignment.BottomStart).padding(start = 22.dp, bottom = 12.dp)
-                        .fillMaxHeight(if (tall) .68f else .83f).aspectRatio(1f),
+                    Modifier.align(Alignment.BottomStart).padding(start = if (tall) 20.dp else 10.dp, bottom = 6.dp)
+                        .fillMaxHeight(if (tall) .84f else .96f).aspectRatio(1f),
                 )
+                if (!bigText) {
+                    InstrumentLabel("TATOOINE", Modifier.align(Alignment.TopEnd).padding(13.dp)
+                        .background(Hull).padding(horizontal = 7.dp, vertical = 4.dp), color = Amber, cap = 1)
+                }
             }
         }
-        Column(Modifier.padding(horizontal = 22.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                if (state.devices.isEmpty()) "Conectá tu BB-8" else "Elegí tu BB-8",
-                modifier = Modifier.semantics { heading() },
-                color = White, fontWeight = FontWeight.Bold, fontSize = 31.sp, lineHeight = 36.sp,
-            )
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            PanelStripe(Modifier.fillMaxWidth())
+            DeckTitle(if (state.devices.isEmpty()) "Conectá tu BB-8" else "Elegí tu BB-8")
             if (state.devices.isEmpty() && state.diagnostics.isEmpty() && state.message == UiState().message) {
                 Readout("Sacalo de la base y activá Bluetooth. Sin el robot, probá el mapa en el simulador.", color = Mist)
             } else {
@@ -139,6 +150,16 @@ private fun Dock(state: UiState, actions: UiActions) {
 }
 
 @Composable
+private fun ModelTag(modifier: Modifier = Modifier) {
+    Box(modifier.clip(KeyShape).background(White).padding(horizontal = 11.dp, vertical = 7.dp)) {
+        Text(
+            "BB-8", color = Hull, fontFamily = DisplayFont, fontWeight = FontWeight.Black,
+            fontSize = 23.sp, lineHeight = 24.sp, letterSpacing = .5.sp, maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun Cockpit(state: UiState, actions: UiActions) {
     var area by remember { mutableStateOf(Area.MAP) }
     val focus = LocalWindowInfo.current.isWindowFocused
@@ -153,70 +174,79 @@ private fun Cockpit(state: UiState, actions: UiActions) {
 
     fun switch(next: Area) {
         if (next == area) return
-        if (area == Area.MANUAL) {
-            // A tab switch stops motion but isn't a successful physical STOP test.
-            screenStick.cancel()
-            actions.setManualMode(false)
-        } else if (state.busy) emergencyStop()
+        screenStick.cancel()
+        actions.setManualMode(false)
+        actions.setMapManualMode(false)
+        if (state.busy || state.dance != null) actions.pauseForPanel()
         area = next
     }
 
     val manual = area == Area.MANUAL && focus
     DisposableEffect(manual, actions) {
-        actions.setManualMode(manual)
+        if (manual) actions.setManualMode(true)
         onDispose {
-            screenStick.cancel()
-            if (manual) actions.setManualMode(false)
+            if (manual) {
+                screenStick.cancel()
+                actions.setManualMode(false)
+            }
         }
     }
     BackHandler(enabled = area != Area.MAP || state.busy || state.plan != null) {
-        if (area != Area.MAP) switch(Area.MAP) else emergencyStop()
+        if (area != Area.MAP) switch(Area.MAP) else actions.pauseForPanel()
     }
 
     Column(Modifier.widthIn(max = 780.dp).fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().padding(start = 12.dp, top = 5.dp, end = 12.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            if (!bigText) {
-                Image(painterResource(R.drawable.ic_droid), null, Modifier.size(46.dp))
-                Spacer(Modifier.width(7.dp))
-            }
+            if (!bigText) ModelTag()
             Column(Modifier.weight(1f)) {
-                Text(
-                    when (area) {
-                        Area.MAP -> "Mapa"
-                        Area.MANUAL -> "Manejo"
-                        Area.SYSTEMS -> "Sistemas"
-                    }, modifier = Modifier.semantics { heading() },
-                    color = White, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold,
-                )
-                InstrumentLabel(
-                    if (state.demo) "SIMULADOR" else if (bigText) "BLUETOOTH" else "BB-8  /  BLUETOOTH",
-                    color = if (state.demo) Amber else Ice,
-                )
+                val title = when (area) {
+                    Area.MAP -> "Mapa"
+                    Area.MANUAL -> "Manejo"
+                    Area.DROID -> "Droide"
+                    Area.SYSTEMS -> "Sistemas"
+                }
+                DeckTitle(title, compact = true)
+                val signal = when {
+                    state.batteryLow -> "BATERÍA BAJA" to Coral
+                    state.demo -> "SIMULADOR" to Amber
+                    !state.motionReady -> "MANDO EN PAUSA" to Amber
+                    else -> "ENLACE BLUETOOTH" to Ice
+                }
+                InstrumentLabel(signal.first, color = signal.second)
             }
-            if (state.batteryLow) InstrumentLabel("BATERÍA\nBAJA", Modifier.padding(end = 10.dp), Coral)
             if (area == Area.SYSTEMS) {
                 Punch(Mark.CLOSE, "Volver al mapa") { switch(Area.MAP) }
             } else {
                 Punch(Mark.MENU, "Sistemas, conexión y diagnóstico") { switch(Area.SYSTEMS) }
             }
         }
+
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (area) {
-                Area.MAP -> MapPanel(state, actions, camera, openSetup = { switch(Area.SYSTEMS) })
+                Area.MAP -> MapPanel(state, actions, camera, screenStick, focus, openSetup = { switch(Area.SYSTEMS) })
                 Area.MANUAL -> ManualPanel(state, actions, screenStick, manual)
+                Area.DROID -> DroidBay(state, actions, focus, openSetup = { switch(Area.SYSTEMS) })
                 Area.SYSTEMS -> Systems(state, actions, backToMap = { switch(Area.MAP) })
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            DeckTab("Mapa", Mark.MAP, area == Area.MAP, if (bigText) .9f else 1f) { switch(Area.MAP) }
-            DeckTab("Manejar", Mark.STICK, area == Area.MANUAL, if (bigText) 1.25f else 1f) { switch(Area.MANUAL) }
-            Emergency(Modifier.weight(1.45f), ::emergencyStop)
+
+        Column(Modifier.fillMaxWidth().background(Bay)) {
+            PanelStripe(Modifier.fillMaxWidth())
+            Row(
+                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                DeckTab("Mapa", Mark.MAP, area == Area.MAP, .88f) { switch(Area.MAP) }
+                DeckTab("Manejar", Mark.STICK, area == Area.MANUAL, if (bigText) 1.22f else 1f) { switch(Area.MANUAL) }
+                DeckTab("Droide", Mark.DROID, area == Area.DROID, if (bigText) 1.04f else .95f) { switch(Area.DROID) }
+                Emergency(Modifier.weight(1.42f), stop = ::emergencyStop) { down ->
+                    if (down) screenStick.cancel()
+                    actions.stopHeld(down)
+                }
+            }
         }
     }
 }
@@ -225,30 +255,33 @@ private fun Cockpit(state: UiState, actions: UiActions) {
 private fun RowScope.DeckTab(label: String, mark: Mark, current: Boolean, width: Float, choose: () -> Unit) {
     val tint = if (current) Ice else Mist
     Column(
-        Modifier.weight(width).clip(KeyShape).background(if (current) Steel else Hull).keyNotch(current)
+        Modifier.weight(width).clip(KeyShape).background(if (current) Steel else Bay).keyNotch(current)
             .semantics { selected = current }
             .clickable(role = Role.Tab, onClick = choose)
-            .heightIn(min = 56.dp).padding(vertical = 5.dp),
+            .heightIn(min = 55.dp).padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
-        Glyph(mark, tint)
+        Glyph(mark, tint, 18.dp)
         Text(
-            label, fontSize = if (LocalDensity.current.fontScale > 1.5f) 12.sp else 13.sp,
-            lineHeight = 17.sp, maxLines = 1, fontWeight = FontWeight.SemiBold,
+            label, fontFamily = DisplayFont, fontSize = if (LocalDensity.current.fontScale > 1.5f) 12.sp else 14.sp,
+            lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
             color = tint, textAlign = TextAlign.Center,
         )
     }
 }
 
 @Composable
-private fun Emergency(modifier: Modifier, stop: () -> Unit) {
+private fun Emergency(modifier: Modifier, stop: () -> Unit, hold: (Boolean) -> Unit) {
     val latest by rememberUpdatedState(stop)
+    val latestHold by rememberUpdatedState(hold)
     var pressed by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val bigText = LocalDensity.current.fontScale > 1.25f
     // Do not wait for ACTION_UP. Other fingers may still be steering.
     Row(
-        modifier.heightIn(min = 56.dp).clip(KeyShape).background(if (pressed) White else Coral)
+        modifier.heightIn(min = 56.dp).clip(KeyShape)
+            .background(Brush.verticalGradient(if (pressed) listOf(White, White) else listOf(Coral, Color(0xFFFF715E))))
+            .border(1.dp, if (pressed) White else Color(0xFFFFB8A7), KeyShape)
             .then(if (focused) Modifier.border(3.dp, White, KeyShape) else Modifier)
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -269,11 +302,14 @@ private fun Emergency(modifier: Modifier, stop: () -> Unit) {
                     down.consume()
                     pressed = true
                     try {
-                        latest()
+                        latestHold(true)
                         do {
                             val pointers = awaitPointerEvent(PointerEventPass.Initial).changes
                         } while (pointers.any { it.id == down.id && it.pressed })
-                    } finally { pressed = false }
+                    } finally {
+                        latestHold(false)
+                        pressed = false
+                    }
                 }
             },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
@@ -282,7 +318,7 @@ private fun Emergency(modifier: Modifier, stop: () -> Unit) {
             Canvas(Modifier.size(13.dp)) { drawRect(Color(0xFF2E100D), Offset.Zero, Size(size.width, size.height)) }
             Spacer(Modifier.width(7.dp))
         }
-        Text("STOP", color = Color(0xFF2E100D), fontWeight = FontWeight.Black,
+        Text("STOP", color = Color(0xFF2E100D), fontFamily = DisplayFont, fontWeight = FontWeight.Black,
             fontSize = 18.sp, lineHeight = 22.sp, maxLines = 1, letterSpacing = 1.sp)
     }
 }

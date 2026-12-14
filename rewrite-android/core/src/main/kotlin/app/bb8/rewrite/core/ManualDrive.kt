@@ -16,6 +16,8 @@ class ManualDrive(private val safety: DriveSafety) {
     sealed interface Change {
         /** Only a fresh neutral axis release can re-arm the same physical pad. */
         data class Stop(val centeredDevice: Int? = null) : Change
+        /** Cancel another owner without starting manual movement under a stale gesture. */
+        data object Takeover : Change
         data class Roll(val target: Motion, val expiresAt: Long) : Change
     }
 
@@ -26,8 +28,30 @@ class ManualDrive(private val safety: DriveSafety) {
     private var pad: Int? = null
     private var lastEvent = -1L
     private var stoppedAt = -1L
+    private var touchEnabled = false
+    private var padEnabled = false
+    private var touchSince = -1L
+    private var padSince = -1L
 
     fun usesDevice(id: Int) = pad == id
+
+    /** Return true if closing a surface revoked the *current* owner's lease. */
+    fun setSources(touch: Boolean, gamepad: Boolean, uptime: Long): Boolean {
+        val ownedByPad = pad != null
+        val mustStop = active && if (ownedByPad) !gamepad else !touch
+        if (touchEnabled != touch) {
+            touchSince = uptime
+            generation++ // Invalidate Compose jobs and gestures from the previous surface.
+        }
+        if (padEnabled != gamepad) {
+            padSince = uptime
+            if (!active) pad = null // A neutral from a hidden panel does not authorize driving.
+        }
+        touchEnabled = touch
+        padEnabled = gamepad
+        if (mustStop) cancel(uptime)
+        return mustStop
+    }
 
     /** Called on *all* stops, including cancellation, focus loss and lost telemetry. */
     fun cancel(uptime: Long, centeredDevice: Int? = null) {
@@ -43,24 +67,30 @@ class ManualDrive(private val safety: DriveSafety) {
     fun input(
         x: Float, y: Float, device: Int?, token: Long, eventUptime: Long?,
         uptime: Long, now: Long, frame: MotionFrame?, enabled: Boolean,
+        otherOwner: Boolean = false,
+        axisFlat: Double = 0.0,
     ): Change? {
-        if (token != generation) return null
         val touch = device == null
+        if (touch && (!touchEnabled || token != generation) || !touch && !padEnabled) return null
         if (!enabled && !touch && !active && pad == null) return null
-        if (!x.isFinite() || !y.isFinite()) return Change.Stop()
+        // A late or malformed sample must not cancel a route or a performance.
+        fun invalid() = if (otherOwner && !active) null else Change.Stop()
+        if (!x.isFinite() || !y.isFinite()) return invalid()
         val radius = hypot(x.toDouble(), y.toDouble())
-        if (touch && radius < DEAD_ZONE) return if (active && pad == null) Change.Stop() else null
+        val deadZone = if (touch) DEAD_ZONE else maxOf(PAD_DEAD_ZONE, axisFlat.takeIf { it.isFinite() } ?: 1.0)
+        if (touch && radius < deadZone) return if (active && pad == null) Change.Stop() else null
 
         // A touch heartbeat can renew a live pointer, never create or restore one.
         if (eventUptime == null && (!touch || !active || pad != null)) return null
         val age = if (eventUptime == null) 0L else uptime - eventUptime
         if (eventUptime != null && (age !in 0..MAX_EVENT_AGE_MS ||
-                eventUptime <= stoppedAt || eventUptime < lastEvent)) return Change.Stop()
+                eventUptime <= maxOf(stoppedAt, if (touch) touchSince else padSince) ||
+                eventUptime < lastEvent)) return invalid()
 
         // Reject the whole gesture after a stall. A delayed MOVE must not renew
         // an expired lease before the next periodic UI check gets a chance.
-        if (!enabled || active && !safety.manualValid(frame, now)) return Change.Stop()
-        if (!touch && radius < DEAD_ZONE) {
+        if (!enabled || active && !safety.manualValid(frame, now)) return invalid()
+        if (!touch && (radius <= deadZone || deadZone >= 1.0)) {
             if (active) return if (device == pad) Change.Stop(device) else null
             pad = device
             lastEvent = checkNotNull(eventUptime)
@@ -68,11 +98,12 @@ class ManualDrive(private val safety: DriveSafety) {
         }
         if (active && device != pad) return Change.Stop() // No implicit takeover.
         if (!touch && pad != device) return null // First observe this pad at rest.
+        if (otherOwner) return Change.Takeover
         if (!safety.manualInput(frame, now, now - age)) return Change.Stop()
         if (eventUptime != null) lastEvent = eventUptime
         active = true
         pad = device
-        val fraction = ((radius - DEAD_ZONE) / (1.0 - DEAD_ZONE)).coerceIn(0.0, 1.0)
+        val fraction = ((radius - deadZone) / (1.0 - deadZone)).coerceIn(0.0, 1.0)
         // Radial gain: finer small movements, no diagonal bonus, no launch kick.
         val gain = fraction * (.66 + .34 * fraction)
         return Change.Roll(
@@ -83,6 +114,7 @@ class ManualDrive(private val safety: DriveSafety) {
 
     companion object {
         const val DEAD_ZONE = 0.10
+        private const val PAD_DEAD_ZONE = 0.15
         const val MAX_EVENT_AGE_MS = 120L
     }
 }

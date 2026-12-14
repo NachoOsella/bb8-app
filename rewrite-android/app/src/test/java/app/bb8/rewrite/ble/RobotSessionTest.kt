@@ -106,6 +106,41 @@ class RobotSessionTest {
         }
     }
 
+    @Test fun lateGattCompletionCannotStartAnExpiredDanceBeat() = with(Rig()) {
+        live()
+        drive(0.0)
+        assertTrue(writes.last().go)
+        val before = writes.count { it.go }
+        session.roll(Motion(Math.PI / 2.0, .35), at, at, beatUntil = at + 100)
+        writeFinished(110)
+        assertEquals(before, writes.count { it.go })
+        assertTrue(writes.last().op == 0x0230 && !writes.last().go)
+        assertTrue(diagnostics.any { it.contains("pulso del baile") })
+    }
+
+    @Test fun aDanceBeatStopsEvenIfAppTickerNeverRenews() = with(Rig()) {
+        live()
+        session.roll(Motion(0.0, .35), at, at, beatUntil = at + 160)
+        assertTrue(writes.last().go)
+        writeFinished()
+        stream(y = 2, vy = 14)
+        timer(159)
+        assertTrue(writes.last().go)
+        timer(1)
+        assertTrue(writes.last().op == 0x0230 && !writes.last().go)
+        assertTrue(manualProgress.isEmpty())
+    }
+
+    @Test fun pendingStopNeverStartsADanceRollWithoutAnotherBeatUpdate() = with(Rig()) {
+        live()
+        session.stop(at)
+        assertTrue(writes.last().op == 0x0230 && !writes.last().go)
+        session.roll(Motion(0.0, .35), at, at, beatUntil = at + 220)
+        writeFinished(30)
+        timer(70)
+        assertTrue(writes.none { it.go })
+    }
+
     @Test fun noDrivingBeforeFullHandshakeAndAFreshPose() = with(Rig()) {
         drive()
         configure()
